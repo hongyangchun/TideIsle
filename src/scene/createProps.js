@@ -5,10 +5,15 @@ import {
   createRng,
   fbm2D,
   getBiome,
+  getCreekProximity,
+  getFootpathMask,
   getIslandHeight,
+  getSeaArchInfo,
+  getTidePoolInfo,
   getWaveHeight,
   lerp,
 } from '../data/islandMath.js';
+import { createStratifiedRockGeometry } from './createLandforms.js';
 
 /**
  * Generates a procedural red-and-white maritime striped plaster CanvasTexture for the lighthouse.
@@ -101,7 +106,7 @@ function createBeamMaterial() {
 /**
  * Hero Landmark 1: Cliffside Lighthouse + Attached Keeper's Cottage.
  */
-function createLighthouseAndCottage(disposables) {
+function createLighthouseAndCottage(textures, disposables) {
   const group = new THREE.Group();
   group.name = 'LighthouseComplex';
 
@@ -112,11 +117,24 @@ function createLighthouseAndCottage(disposables) {
   towerGroup.position.set(lhPos.x, lhY - 0.5, lhPos.z);
   group.add(towerGroup);
 
-  const stoneMat = new THREE.MeshStandardMaterial({ color: '#7a756c', roughness: 0.92 });
-  const darkIronMat = new THREE.MeshStandardMaterial({ color: '#242b33', roughness: 0.48, metalness: 0.65 });
-  const copperMat = new THREE.MeshStandardMaterial({ color: '#395a56', roughness: 0.45, metalness: 0.5 });
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: '#7e786e',
+    map: textures?.rock?.map || null,
+    normalMap: textures?.rock?.normalMap || null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures?.rock?.roughnessMap || null,
+    roughness: 0.9,
+  });
+  const darkIronMat = new THREE.MeshStandardMaterial({ color: '#242b33', roughness: 0.42, metalness: 0.72 });
+  const copperMat = new THREE.MeshStandardMaterial({ color: '#3b625c', roughness: 0.38, metalness: 0.58 });
   const towerTex = createLighthouseTexture();
-  const towerMat = new THREE.MeshStandardMaterial({ map: towerTex, roughness: 0.78 });
+  const towerMat = new THREE.MeshStandardMaterial({
+    map: towerTex,
+    normalMap: textures?.plaster?.normalMap || null,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: textures?.plaster?.roughnessMap || null,
+    roughness: 0.78,
+  });
   const glassMat = new THREE.MeshStandardMaterial({
     color: '#d8ecf4',
     roughness: 0.12,
@@ -276,9 +294,26 @@ function createLighthouseAndCottage(disposables) {
   cottage.rotation.y = -0.35;
   group.add(cottage);
 
-  const stuccoMat = new THREE.MeshStandardMaterial({ color: '#ece3d2', roughness: 0.88 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#9c4430', roughness: 0.82 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.85 });
+  const stuccoMat = new THREE.MeshStandardMaterial({
+    color: '#efe6d5',
+    normalMap: textures?.plaster?.normalMap || null,
+    normalScale: new THREE.Vector2(0.4, 0.4),
+    roughnessMap: textures?.plaster?.roughnessMap || null,
+    roughness: 0.86,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: '#a34631',
+    normalMap: textures?.plaster?.normalMap || null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.78,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: '#634128',
+    map: textures?.wood?.map || null,
+    normalMap: textures?.wood?.normalMap || null,
+    roughnessMap: textures?.wood?.roughnessMap || null,
+    roughness: 0.84,
+  });
   disposables.push(stuccoMat, roofMat, woodMat);
 
   const cotBaseGeo = new THREE.BoxGeometry(5.6, 1.2, 4.2);
@@ -364,7 +399,7 @@ function createLighthouseAndCottage(disposables) {
 /**
  * Hero Landmark 2: Wooden Bay Jetty with Lantern Post & Gently Bobbing Rowboat.
  */
-function createJettyAndBoat(disposables) {
+function createJettyAndBoat(textures, disposables) {
   const group = new THREE.Group();
   group.name = 'JettyAndBoat';
 
@@ -381,8 +416,21 @@ function createJettyAndBoat(disposables) {
   jetty.rotation.y = yaw;
   group.add(jetty);
 
-  const plankMat = new THREE.MeshStandardMaterial({ color: '#7b5b3e', roughness: 0.88 });
-  const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#4c3828', roughness: 0.92 });
+  const plankMat = new THREE.MeshStandardMaterial({
+    color: '#886646',
+    map: textures?.wood?.map || null,
+    normalMap: textures?.wood?.normalMap || null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: textures?.wood?.roughnessMap || null,
+    roughness: 0.84,
+  });
+  const darkWoodMat = new THREE.MeshStandardMaterial({
+    color: '#523c2a',
+    map: textures?.wood?.map || null,
+    normalMap: textures?.wood?.normalMap || null,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.88,
+  });
   const ropeMat = new THREE.MeshStandardMaterial({ color: '#c4ab7e', roughness: 0.95 });
   const ironMat = new THREE.MeshStandardMaterial({ color: '#26292e', roughness: 0.5, metalness: 0.65 });
   const lanternGlowMat = new THREE.MeshStandardMaterial({
@@ -854,19 +902,32 @@ function createCurvedTrunkGeometry(height, bendX, bendZ) {
 }
 
 function isNearLandmark(x, z) {
+  const arch = getSeaArchInfo();
   const clearZones = [
-    { ...LANDMARKS.lighthouse, r: 7.2 },
+    { ...LANDMARKS.lighthouse, r: 7.4 },
     { ...LANDMARKS.cottage, r: 6.2 },
-    { ...LANDMARKS.campfire, r: 4.8 },
-    { ...LANDMARKS.jettyStart, r: 4.5 },
+    { ...LANDMARKS.campfire, r: 5.0 },
+    { ...LANDMARKS.jettyStart, r: 4.8 },
+    { ...LANDMARKS.waterfallTop, r: 5.2 },
+    { ...LANDMARKS.plungePool, r: 5.4 },
+    { ...LANDMARKS.streamMouth, r: 4.2 },
+    { ...LANDMARKS.sandSpit, r: 5.5 },
+    { ...arch.center, r: 9.0 },
+    { ...LANDMARKS.tidePool, r: 4.4 },
+    { ...LANDMARKS.tidePoolUpper, r: 3.6 },
     // Keep camera 2 beach foreground & camera 6 campfire sightline clear of obstructing trunks/boulders
-    { x: 20.0, z: 29.5, r: 7.5 },
-    { x: 14.5, z: 26.0, r: 5.5 },
-    { x: 0.6, z: 17.2, r: 4.4 },
+    { x: 16.5, z: 24.0, r: 6.2 },
+    { x: 8.5, z: 22.0, r: 4.6 },
   ];
   for (const zc of clearZones) {
     if (Math.hypot(x - zc.x, z - zc.z) < zc.r) return true;
   }
+  // Keep waterfall sightline corridor unobstructed from bay & jetty cameras
+  if (x > -6.2 && x < 2.2 && z > -3.0 && z < 11.5) return true;
+  const creek = getCreekProximity(x, z);
+  if (creek.dist < creek.width + 1.85) return true;
+  if (getFootpathMask(x, z) > 0.32) return true;
+  if (getTidePoolInfo(x, z).inPool) return true;
   return false;
 }
 
@@ -898,18 +959,19 @@ function createPalmTrees(disposables) {
   const crowns = [];
   const placed = [];
 
-  // Hand-picked scenic hero palms framing the cove, beach, and campfire
+  // Hand-picked scenic hero palms framing the crescent cove, creek banks, beach & hillside
   const heroCoords = [
-    [-16.5, 16.5],
-    [-12.5, 15.2],
-    [-7.5, 14.8],
-    [1.8, 17.5],
-    [5.8, 15.5],
-    [9.2, 13.5],
-    [-20.5, 12.2],
-    [-16.2, 8.8],
-    [-8.5, 10.2],
-    [2.5, 11.2],
+    [-17.2, 14.8],
+    [-13.5, 13.6],
+    [-9.2, 12.2],
+    [1.8, 12.6],
+    [6.8, 16.2],
+    [10.8, 16.8],
+    [13.4, 13.8],
+    [-20.8, 9.4],
+    [-14.5, 7.6],
+    [6.2, 8.8],
+    [11.2, 6.2],
   ];
 
   const candidates = [...heroCoords];
@@ -1004,7 +1066,7 @@ function createPalmTrees(disposables) {
 /**
  * Instanced tropical shrubs, coastal grass tufts, and sculpted faceted rocks.
  */
-function createVegetationAndRocks(disposables) {
+function createVegetationAndRocks(textures, disposables) {
   const group = new THREE.Group();
   group.name = 'VegetationAndRocks';
 
@@ -1086,57 +1148,51 @@ function createVegetationAndRocks(disposables) {
   group.add(tuftInst);
   disposables.push(tuftGeo, tuftMat);
 
-  // ---- 3. Sculpted Faceted Coastal Boulders & Reef Rocks (InstancedMesh) ----
-  const rockGeo = new THREE.IcosahedronGeometry(1.1, 1);
-  const rPos = rockGeo.attributes.position;
-  for (let i = 0; i < rPos.count; i += 1) {
-    const vx = rPos.getX(i);
-    const vy = rPos.getY(i);
-    const vz = rPos.getZ(i);
-    const n = 0.72 + 0.48 * (fbm2D(vx * 1.4 + 2.1, vz * 1.4 - vy * 1.2, 2) * 0.5 + 0.5);
-    rPos.setXYZ(i, vx * n * 1.15, vy * n * 0.78, vz * n);
-  }
-  rockGeo.computeVertexNormals();
+  // ---- 3. Sculpted Stratified Coastal Boulders & Reef Rocks (InstancedMesh) ----
+  const rockGeo = createStratifiedRockGeometry(1.0, 0.66, 307);
 
   const rockMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
-    roughness: 0.9,
-    metalness: 0.04,
-    flatShading: true,
+    map: textures?.rock?.map || null,
+    normalMap: textures?.rock?.normalMap || null,
+    normalScale: new THREE.Vector2(0.72, 0.72),
+    roughnessMap: textures?.rock?.roughnessMap || null,
+    roughness: 0.86,
+    metalness: 0.03,
   });
 
   const rockPlacements = [
-    // Curated dramatic boulders near lighthouse cliff base, coves & surf zones
-    { x: 32.5, z: 8.5, s: 2.8 },
-    { x: 34.2, z: -1.5, s: 2.3 },
-    { x: 16.5, z: 16.5, s: 2.0 },
-    { x: -24.5, z: 21.0, s: 2.4 },
-    { x: -27.5, z: 17.5, s: 1.9 },
-    { x: 8.5, z: 23.5, s: 1.8 },
+    // Curated low coastal limestone/slate boulders anchoring beach edges & reef ledges
+    { x: 16.5, z: 16.0, s: 1.55 },
+    { x: -20.5, z: 19.2, s: 1.75 },
+    { x: -22.8, z: 17.6, s: 1.45 },
+    { x: 11.2, z: 23.4, s: 1.25 },
+    { x: -3.2, z: 8.6, s: 0.95 },
+    { x: -6.4, z: 13.4, s: 0.9 },
   ];
 
-  for (let i = 0; i < 360 && rockPlacements.length < 78; i += 1) {
-    const x = lerp(-40, 42, rng());
-    const z = lerp(-36, 32, rng());
+  for (let i = 0; i < 360 && rockPlacements.length < 58; i += 1) {
+    const x = lerp(-36, 36, rng());
+    const z = lerp(-30, 26, rng());
     if (isNearLandmark(x, z)) continue;
     const b = getBiome(x, z);
-    // Cluster around shoreline, cliffs, and rocky highlands
-    const nearCoast = b.height > -1.4 && b.height < 2.2;
-    const onSlope = b.height > 2.5 && b.slope > 0.24;
-    if (!nearCoast && !onSlope) continue;
-    rockPlacements.push({ x, z, s: lerp(0.75, 2.35, rng()) });
+    // Keep boulders strictly low-profile around shoreline & lower rocky slopes (never on peak summits!)
+    const nearCoast = b.height > -1.0 && b.height < 2.2;
+    const onLowerSlope = b.height > 2.8 && b.height < 13.5 && b.slope > 0.25;
+    if (!nearCoast && !onLowerSlope) continue;
+    rockPlacements.push({ x, z, s: lerp(0.6, 1.55, rng()) });
   }
 
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockPlacements.length);
   rockInst.castShadow = true;
   rockInst.receiveShadow = true;
-  const rockPalette = ['#5c5a57', '#6c6860', '#4b4c4f', '#756f64', '#505352'];
+  const rockPalette = ['#9a948a', '#aba294', '#868482', '#b4aa98', '#8d8c86'];
 
   rockPlacements.forEach((p, idx) => {
     const y = getIslandHeight(p.x, p.z);
-    dummy.position.set(p.x, y - p.s * 0.24, p.z);
-    dummy.rotation.set(rng() * 0.5, rng() * Math.PI * 2, rng() * 0.5);
-    dummy.scale.set(p.s * lerp(0.85, 1.35, rng()), p.s * lerp(0.65, 1.15, rng()), p.s * lerp(0.85, 1.3, rng()));
+    dummy.position.set(p.x, y - p.s * 0.34, p.z);
+    dummy.rotation.set(rng() * 0.22, rng() * Math.PI * 2, rng() * 0.22);
+    dummy.scale.set(p.s * lerp(0.9, 1.35, rng()), p.s * lerp(0.55, 0.92, rng()), p.s * lerp(0.9, 1.3, rng()));
     dummy.updateMatrix();
     rockInst.setMatrixAt(idx, dummy.matrix);
     colorTmp.set(rockPalette[Math.floor(rng() * rockPalette.length)]);
@@ -1431,16 +1487,16 @@ function createFireflies(disposables) {
 /**
  * Builds and orchestrates all handcrafted procedural island props.
  */
-export function createProps() {
+export function createProps({ textures = null } = {}) {
   const group = new THREE.Group();
   group.name = 'IslandProps';
   const disposables = [];
 
-  const lighthouse = createLighthouseAndCottage(disposables);
-  const jettyAndBoat = createJettyAndBoat(disposables);
+  const lighthouse = createLighthouseAndCottage(textures, disposables);
+  const jettyAndBoat = createJettyAndBoat(textures, disposables);
   const campfire = createCampfire(disposables);
   const palms = createPalmTrees(disposables);
-  const vegRocks = createVegetationAndRocks(disposables);
+  const vegRocks = createVegetationAndRocks(textures, disposables);
   const seagulls = createSeagulls(disposables);
   const fireflies = createFireflies(disposables);
 

@@ -8,10 +8,22 @@ import {
   normalizeHours,
 } from './data/dayNight.js';
 import { CAMERA_PRESETS } from './data/cameras.js';
+import {
+  computeEffectiveDpr,
+  createAdaptiveQualityController,
+  detectQualityTier,
+  getQualityConfig,
+} from './data/quality.js';
+import {
+  createProceduralEnvironments,
+  createProceduralTextureLibrary,
+} from './scene/createProceduralTextures.js';
 import { createTerrain } from './scene/createTerrain.js';
+import { createLandforms } from './scene/createLandforms.js';
 import { createOcean } from './scene/createOcean.js';
 import { createSky } from './scene/createSky.js';
 import { createProps } from './scene/createProps.js';
+import { createPostProcessing } from './scene/createPostProcessing.js';
 import { createCameraRig } from './scene/createCameraRig.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
@@ -20,23 +32,36 @@ function initApp() {
   const canvas = document.getElementById('scene-canvas');
   if (!canvas) return;
 
-  // ---- Renderer Setup (ACESFilmic + PCFSoftShadowMap + capped DPR <= 2) ----
+  // ---- Quality Tier Detection & Adaptive Scaling ----
+  const initialTier = detectQualityTier({
+    width: window.innerWidth,
+    height: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio || 1,
+    isTouch: 'ontouchstart' in window || navigator.maxTouchPoints > 0,
+    userAgent: navigator.userAgent || '',
+    hardwareConcurrency: navigator.hardwareConcurrency || 8,
+  });
+  const quality = getQualityConfig(initialTier);
+  const adaptiveQuality = createAdaptiveQualityController(quality);
+  let activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, 1.0);
+
+  // ---- Renderer Setup (ACESFilmic + PCFSoftShadowMap + Quality-Capped DPR) ----
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !quality.usePostProcessing, // Post-processing target handles MSAA on WebGL2
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(activeDpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.08;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   // ---- Scene & Fog ----
   const scene = new THREE.Scene();
-  const fog = new THREE.FogExp2('#a67f6f', 0.0018);
+  const fog = new THREE.FogExp2('#a67f6f', 0.00165);
   scene.fog = fog;
 
   // ---- Camera ----
@@ -47,31 +72,47 @@ function initApp() {
     1200,
   );
 
-  // ---- Lighting System (Sun/Moon shadow directional + Hemisphere ambient) ----
-  const keyLight = new THREE.DirectionalLight('#ffd0a0', 2.0);
+  // ---- 3-Point Miniature-Diorama Lighting + Pre-baked PMREM IBL ----
+  const keyLight = new THREE.DirectionalLight('#ffd0a0', 2.4);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
   keyLight.shadow.camera.near = 10;
-  keyLight.shadow.camera.far = 260;
-  const shadowSpan = 68;
+  keyLight.shadow.camera.far = 250;
+  const shadowSpan = 58;
   keyLight.shadow.camera.left = -shadowSpan;
   keyLight.shadow.camera.right = shadowSpan;
   keyLight.shadow.camera.top = shadowSpan;
   keyLight.shadow.camera.bottom = -shadowSpan;
-  keyLight.shadow.bias = -0.00055;
-  keyLight.shadow.normalBias = 0.035;
+  keyLight.shadow.bias = -0.00045;
+  keyLight.shadow.normalBias = 0.04;
   scene.add(keyLight);
 
-  const hemiLight = new THREE.HemisphereLight('#8db2d6', '#3c4230', 0.72);
+  // Sculpted counter-rim bounce light (zero shadow cost, gives chiseled diorama contact & depth)
+  const rimLight = new THREE.DirectionalLight('#7db0e8', 0.52);
+  rimLight.position.set(-65, 32, -55);
+  scene.add(rimLight);
+
+  const hemiLight = new THREE.HemisphereLight('#8db2d6', '#3c4230', 0.78);
   scene.add(hemiLight);
 
-  // ---- Procedural World Modules ----
-  const sky = createSky();
-  const terrain = createTerrain();
-  const ocean = createOcean();
-  const props = createProps();
+  // ---- Procedural Textures, IBL Environments & World Modules ----
+  const textures = createProceduralTextureLibrary();
+  const environments = quality.enableEnvMap ? createProceduralEnvironments(renderer) : null;
 
-  scene.add(sky.group, terrain.mesh, ocean.mesh, props.group);
+  const sky = createSky();
+  const terrain = createTerrain({ segments: quality.terrainSegments });
+  const landforms = createLandforms({ textures, quality });
+  const ocean = createOcean({
+    radialRings: quality.oceanRings,
+    angularSegs: quality.oceanAngular,
+    heightMapSize: quality.heightMapSize,
+  });
+  const props = createProps({ textures });
+
+  scene.add(sky.group, terrain.mesh, landforms.group, ocean.mesh, props.group);
+
+  // ---- HDR Post-Processing Pipeline (Bloom + Cinematic Grade + ACES OutputPass) ----
+  const postProcessing = createPostProcessing(renderer, scene, camera, quality);
 
   // ---- Application State ----
   let currentHours = DEFAULT_START_HOUR;
@@ -165,35 +206,50 @@ function initApp() {
     const p = cel.palette;
 
     const dir = cel.useMoonShadow ? cel.moonDir : cel.sunDir;
-    const dist = 115;
-    keyLight.position.set(dir[0] * dist, Math.max(dir[1] * dist, 12), dir[2] * dist);
+    const dist = 112;
+    keyLight.position.set(dir[0] * dist, Math.max(dir[1] * dist, 14), dir[2] * dist);
 
     if (cel.useMoonShadow) {
       keyLight.color.setRGB(p.moonLight[0], p.moonLight[1], p.moonLight[2], THREE.SRGBColorSpace);
-      keyLight.intensity = cel.moonLightIntensity * 1.45;
+      keyLight.intensity = cel.moonLightIntensity * 1.55;
     } else {
       keyLight.color.setRGB(p.sunLight[0], p.sunLight[1], p.sunLight[2], THREE.SRGBColorSpace);
-      keyLight.intensity = cel.sunLightIntensity;
+      keyLight.intensity = cel.sunLightIntensity * 1.18;
     }
+
+    // Opposite-side sky/horizon bounce rim light sculpts rock strata & shaded cliff faces
+    rimLight.position.set(-dir[0] * 76, 36, -dir[2] * 76);
+    rimLight.color.setRGB(p.hemiSky[0], p.hemiSky[1], p.hemiSky[2], THREE.SRGBColorSpace);
+    rimLight.intensity = 0.28 + cel.dayFactor * 0.26 + cel.sunsetFactor * 0.24;
 
     hemiLight.color.setRGB(p.hemiSky[0], p.hemiSky[1], p.hemiSky[2], THREE.SRGBColorSpace);
     hemiLight.groundColor.setRGB(p.hemiGround[0], p.hemiGround[1], p.hemiGround[2], THREE.SRGBColorSpace);
-    hemiLight.intensity = cel.hemiIntensity;
+    hemiLight.intensity = cel.hemiIntensity * 0.88;
 
     fog.color.setRGB(p.fog[0], p.fog[1], p.fog[2], THREE.SRGBColorSpace);
-    fog.density = cel.fogDensity;
+    fog.density = cel.fogDensity * 0.94;
 
-    renderer.toneMappingExposure = 1.04 + cel.nightFactor * 0.14;
+    if (environments) {
+      environments.update(scene, cel);
+    }
+
+    renderer.toneMappingExposure = 1.08 + cel.sunsetFactor * 0.06 + cel.nightFactor * 0.14;
   }
 
   // ---- Resize & Visibility Handling (cancels rAF in background tabs to save CPU/GPU) ----
-  function handleResize() {
+  function applyRendererSize(dprScale = adaptiveQuality.getState().dprScale) {
     const w = window.innerWidth;
     const h = Math.max(window.innerHeight, 1);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, dprScale);
+    renderer.setPixelRatio(activeDpr);
     renderer.setSize(w, h, false);
+    postProcessing.setSize(w, h, activeDpr);
+  }
+
+  function handleResize() {
+    applyRendererSize();
   }
   window.addEventListener('resize', handleResize);
 
@@ -220,6 +276,8 @@ function initApp() {
     applyCelestialLighting(celestialState);
 
     sky.update(elapsedTime, dt, celestialState);
+    terrain.update(elapsedTime, celestialState);
+    landforms.update(elapsedTime, celestialState);
     ocean.update(elapsedTime, celestialState);
     props.update(elapsedTime, celestialState);
     cameraRig.update(dt, elapsedTime);
@@ -234,7 +292,7 @@ function initApp() {
       soundEngine.updateAtmosphere(celestialState.dayFactor);
     }
 
-    renderer.render(scene, camera);
+    postProcessing.render(elapsedTime, celestialState);
 
     fpsFrameCount += 1;
     const fpsElapsed = nowMs - fpsWindowStart;
@@ -242,6 +300,12 @@ function initApp() {
       measuredFps = Math.round((fpsFrameCount * 1000) / fpsElapsed);
       fpsFrameCount = 0;
       fpsWindowStart = nowMs;
+
+      const decision = adaptiveQuality.evaluate(measuredFps);
+      if (decision.changed) {
+        postProcessing.setBloomEnabled(decision.bloomActive);
+        applyRendererSize(decision.dprScale);
+      }
     }
   }
 
@@ -291,6 +355,14 @@ function initApp() {
     getAudioState: () => soundEngine.getState(),
     toggleAudio: () => soundEngine.toggleMute(),
     getHudDebugState: () => hud.getDebugState(),
+    getQualityInfo: () => ({
+      tier: quality.tier,
+      dpr: activeDpr,
+      terrainSegments: quality.terrainSegments,
+      shadowMapSize: quality.shadowMapSize,
+      postProcessing: postProcessing.enabled,
+      bloom: postProcessing.bloomEnabled,
+    }),
   };
 
   startRenderLoop();
@@ -304,10 +376,14 @@ function initApp() {
     hud.dispose();
     cameraRig.dispose();
     soundEngine.dispose();
+    postProcessing.dispose();
     sky.dispose();
     terrain.dispose();
+    landforms.dispose();
     ocean.dispose();
     props.dispose();
+    if (environments) environments.dispose();
+    textures.dispose();
     renderer.dispose();
   });
 }

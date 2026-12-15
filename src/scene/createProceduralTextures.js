@@ -1,0 +1,365 @@
+import * as THREE from 'three';
+import { clamp, createRng, fbm2D, lerp } from '../data/islandMath.js';
+
+/**
+ * Converts a scalar heightfield (Float32Array size*size) into a tileable tangent-space NormalMap DataTexture.
+ */
+function buildNormalMapFromHeight(heights, size, strength = 2.6) {
+  const data = new Uint8Array(size * size * 4);
+  const sample = (x, y) => {
+    const wx = ((x % size) + size) % size;
+    const wy = ((y % size) + size) % size;
+    return heights[wy * size + wx];
+  };
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const hL = sample(x - 1, y);
+      const hR = sample(x + 1, y);
+      const hD = sample(x, y - 1);
+      const hU = sample(x, y + 1);
+
+      const dx = (hL - hR) * strength;
+      const dy = (hD - hU) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(clamp((dx * invLen) * 0.5 + 0.5, 0, 1) * 255);
+      data[idx + 1] = Math.round(clamp((dy * invLen) * 0.5 + 0.5, 0, 1) * 255);
+      data[idx + 2] = Math.round(clamp((dz * invLen) * 0.5 + 0.5, 0, 1) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Seamless 2D periodic noise helper so procedural textures tile cleanly without visible seams.
+ */
+function periodicNoise(u, v, freqX, freqY, seedOffset = 0) {
+  const ax = u * Math.PI * 2;
+  const ay = v * Math.PI * 2;
+  const cx = Math.cos(ax) * freqX;
+  const sx = Math.sin(ax) * freqX;
+  const cy = Math.cos(ay) * freqY;
+  const sy = Math.sin(ay) * freqY;
+  return (
+    fbm2D(cx + sy * 0.5 + seedOffset, sx + cy * 0.5 - seedOffset, 3) * 0.65 +
+    fbm2D(cx * 2.1 - cy * 0.4 + seedOffset * 1.7, sx * 2.1 + sy * 0.4, 2) * 0.35
+  );
+}
+
+/**
+ * Generates stratified coastal basalt / sandstone PBR textures (albedo, normal, roughness).
+ */
+function createStratifiedRockTextures(size = 256) {
+  const heights = new Float32Array(size * size);
+  const albedoData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const warp = periodicNoise(u, v, 1.4, 1.4, 3.1) * 0.14;
+      const strataWave = Math.sin((v + warp) * Math.PI * 14.0) * 0.5 + 0.5;
+      const fineStrata = Math.sin((v + warp * 1.4) * Math.PI * 34.0) * 0.5 + 0.5;
+      const grain = periodicNoise(u, v, 4.8, 4.8, 11.4) * 0.5 + 0.5;
+      const crack = Math.pow(clamp(1.0 - Math.abs(periodicNoise(u, v, 3.2, 1.8, 7.2)), 0, 1), 6.0);
+
+      const h = clamp(strataWave * 0.52 + fineStrata * 0.16 + grain * 0.32 - crack * 0.42, 0, 1);
+      heights[y * size + x] = h;
+
+      // Sun-bleached coastal limestone & slate strata coloring (bright enough to blend cleanly with terrain cliffs)
+      const warmTint = strataWave * 0.58 + grain * 0.42;
+      const shade = clamp(0.76 + h * 0.24 - crack * 0.22, 0.48, 1.0);
+      const r = clamp(shade * lerp(0.95, 1.07, warmTint), 0, 1);
+      const g = clamp(shade * lerp(0.95, 1.03, warmTint), 0, 1);
+      const b = clamp(shade * lerp(0.99, 0.94, warmTint), 0, 1);
+
+      const idx = (y * size + x) * 4;
+      albedoData[idx] = Math.round(r * 255);
+      albedoData[idx + 1] = Math.round(g * 255);
+      albedoData[idx + 2] = Math.round(b * 255);
+      albedoData[idx + 3] = 255;
+
+      const rough = clamp(0.76 + (1.0 - h) * 0.18 + crack * 0.1, 0.55, 0.98);
+      const rByte = Math.round(rough * 255);
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const map = new THREE.DataTexture(albedoData, size, size, THREE.RGBAFormat);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.needsUpdate = true;
+
+  const normalMap = buildNormalMapFromHeight(heights, size, 3.4);
+
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Generates weathered maritime timber wood PBR textures (albedo, normal, roughness).
+ */
+function createWoodTextures(size = 256) {
+  const heights = new Float32Array(size * size);
+  const albedoData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      // Elongated wood fibers along X with subtle knot undulations
+      const fiber = Math.sin(v * Math.PI * 36.0 + periodicNoise(u, v, 1.2, 3.2, 2.5) * 4.5) * 0.5 + 0.5;
+      const micro = periodicNoise(u, v, 2.2, 7.5, 9.1) * 0.5 + 0.5;
+      const seam = Math.min(Math.abs(((v * 4) % 1) - 0.5) * 2, 1);
+      const groove = seam > 0.94 ? 0.35 : 0.0;
+
+      const h = clamp(fiber * 0.55 + micro * 0.45 - groove, 0, 1);
+      heights[y * size + x] = h;
+
+      const shade = clamp(0.68 + h * 0.32 - groove * 0.45, 0.3, 1.0);
+      const idx = (y * size + x) * 4;
+      albedoData[idx] = Math.round(clamp(shade * 1.05, 0, 1) * 255);
+      albedoData[idx + 1] = Math.round(clamp(shade * 0.96, 0, 1) * 255);
+      albedoData[idx + 2] = Math.round(clamp(shade * 0.86, 0, 1) * 255);
+      albedoData[idx + 3] = 255;
+
+      const rough = clamp(0.74 + (1.0 - fiber) * 0.2 + groove * 0.2, 0.6, 0.96);
+      const rByte = Math.round(rough * 255);
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const map = new THREE.DataTexture(albedoData, size, size, THREE.RGBAFormat);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.needsUpdate = true;
+
+  const normalMap = buildNormalMapFromHeight(heights, size, 2.4);
+
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Generates tactile lime-plaster / stucco micro-normal & roughness maps for lighthouse & cottage.
+ */
+function createPlasterTextures(size = 128) {
+  const heights = new Float32Array(size * size);
+  const roughData = new Uint8Array(size * size * 4);
+  const rng = createRng(6021);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const n = periodicNoise(u, v, 3.6, 3.6, 4.7) * 0.5 + 0.5;
+      const grit = rng() * 0.2;
+      const h = clamp(n * 0.8 + grit, 0, 1);
+      heights[y * size + x] = h;
+
+      const rough = clamp(0.72 + (1.0 - h) * 0.24, 0.62, 0.96);
+      const rByte = Math.round(rough * 255);
+      const idx = (y * size + x) * 4;
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.needsUpdate = true;
+
+  const normalMap = buildNormalMapFromHeight(heights, size, 1.5);
+  return { normalMap, roughnessMap };
+}
+
+/**
+ * Creates a soft painterly radial cloud/mist sprite texture for waterfall mist & sea spray.
+ */
+function createSoftMistTexture(size = 96) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const grad = ctx.createRadialGradient(cx, cx, size * 0.04, cx, cx, cx);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+  grad.addColorStop(0.38, 'rgba(244, 250, 255, 0.52)');
+  grad.addColorStop(0.72, 'rgba(225, 240, 255, 0.16)');
+  grad.addColorStop(1.0, 'rgba(220, 238, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Creates the shared procedural PBR texture library (100% zero external files).
+ */
+export function createProceduralTextureLibrary() {
+  const rock = createStratifiedRockTextures(256);
+  const wood = createWoodTextures(256);
+  const plaster = createPlasterTextures(128);
+  const mistSprite = createSoftMistTexture(96);
+
+  function dispose() {
+    rock.map.dispose();
+    rock.normalMap.dispose();
+    rock.roughnessMap.dispose();
+    wood.map.dispose();
+    wood.normalMap.dispose();
+    wood.roughnessMap.dispose();
+    plaster.normalMap.dispose();
+    plaster.roughnessMap.dispose();
+    mistSprite.dispose();
+  }
+
+  return { rock, wood, plaster, mistSprite, dispose };
+}
+
+/**
+ * Generates a single procedural atmospheric cubemap via PMREMGenerator (zero external HDRI).
+ */
+function bakeAtmosphericEnvMap(pmrem, { zenith, horizon, ground, sunColor, sunPos }) {
+  const envScene = new THREE.Scene();
+
+  const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+  const domeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uZenith: { value: new THREE.Color().setRGB(zenith[0], zenith[1], zenith[2], THREE.SRGBColorSpace) },
+      uHorizon: { value: new THREE.Color().setRGB(horizon[0], horizon[1], horizon[2], THREE.SRGBColorSpace) },
+      uGround: { value: new THREE.Color().setRGB(ground[0], ground[1], ground[2], THREE.SRGBColorSpace) },
+      uSunColor: { value: new THREE.Color().setRGB(sunColor[0], sunColor[1], sunColor[2], THREE.SRGBColorSpace) },
+      uSunDir: { value: new THREE.Vector3(sunPos[0], sunPos[1], sunPos[2]).normalize() },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uZenith;
+      uniform vec3 uHorizon;
+      uniform vec3 uGround;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        vec3 col = d.y >= 0.0
+          ? mix(uHorizon, uZenith, pow(max(d.y, 1e-4), 0.6))
+          : mix(uHorizon * 0.72, uGround, pow(max(-d.y, 1e-4), 0.55));
+        float sunAmt = pow(max(dot(d, uSunDir), 1e-4), 24.0) * 1.85;
+        col += uSunColor * sunAmt;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  const dome = new THREE.Mesh(domeGeo, domeMat);
+  envScene.add(dome);
+
+  const rt = pmrem.fromScene(envScene, 0.04, 0.1, 60);
+  domeGeo.dispose();
+  domeMat.dispose();
+  return rt;
+}
+
+/**
+ * Pre-bakes 3 atmospheric PMREM IBL environment maps (Day, Golden Hour, Starlit Night)
+ * at startup for physically-based sky/ocean reflections & soft bounce light with zero per-frame cost.
+ */
+export function createProceduralEnvironments(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const dayRT = bakeAtmosphericEnvMap(pmrem, {
+    zenith: [0.22, 0.52, 0.92],
+    horizon: [0.82, 0.92, 0.98],
+    ground: [0.16, 0.34, 0.42],
+    sunColor: [1.0, 0.96, 0.86],
+    sunPos: [0.35, 0.78, 0.45],
+  });
+
+  const goldenRT = bakeAtmosphericEnvMap(pmrem, {
+    zenith: [0.16, 0.28, 0.56],
+    horizon: [0.98, 0.68, 0.44],
+    ground: [0.18, 0.24, 0.32],
+    sunColor: [1.0, 0.82, 0.52],
+    sunPos: [-0.82, 0.22, 0.48],
+  });
+
+  const nightRT = bakeAtmosphericEnvMap(pmrem, {
+    zenith: [0.04, 0.09, 0.22],
+    horizon: [0.14, 0.24, 0.42],
+    ground: [0.05, 0.1, 0.18],
+    sunColor: [0.72, 0.84, 1.0],
+    sunPos: [0.45, 0.65, 0.55],
+  });
+
+  pmrem.dispose();
+
+  let activeMode = '';
+
+  function update(scene, celestial) {
+    let targetMode = 'day';
+    if (celestial.nightFactor > 0.58) {
+      targetMode = 'night';
+    } else if (celestial.sunsetFactor > 0.36) {
+      targetMode = 'golden';
+    }
+
+    if (targetMode !== activeMode) {
+      activeMode = targetMode;
+      if (targetMode === 'night') scene.environment = nightRT.texture;
+      else if (targetMode === 'golden') scene.environment = goldenRT.texture;
+      else scene.environment = dayRT.texture;
+    }
+
+    // Subtle intensity modulation for miniature-diorama luster without washing out shadows
+    scene.environmentIntensity = lerp(0.55, 0.92, celestial.dayFactor) + celestial.sunsetFactor * 0.18;
+  }
+
+  function dispose() {
+    dayRT.dispose();
+    goldenRT.dispose();
+    nightRT.dispose();
+  }
+
+  return { update, dispose };
+}
