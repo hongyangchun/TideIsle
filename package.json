@@ -1,0 +1,22 @@
+{
+  "name": "tide-isle",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TideIsle — Interactive procedural 3D island experience built with Three.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
