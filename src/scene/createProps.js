@@ -694,18 +694,21 @@ function createCampfire(disposables) {
   group.add(sparks);
   disposables.push(sparkGeo, sparkMat);
 
-  const fireLight = new THREE.PointLight('#ff7e2b', 4, 24, 1.6);
-  fireLight.position.set(0, 1.45, 0);
-  group.add(fireLight);
+  const fireLight = new THREE.PointLight('#ff8630', 4, 36, 1.4);
+  fireLight.position.set(0, 1.65, 0);
+  const sandBounceLight = new THREE.PointLight('#ffaa55', 1.5, 16, 1.6);
+  sandBounceLight.position.set(0, 0.85, 1.2);
+  group.add(fireLight, sandBounceLight);
 
   function update(elapsedTime, celestial) {
-    const power = lerp(0.45, 1.25, celestial.nightLightsIntensity);
+    const power = lerp(0.45, 1.32, celestial.nightLightsIntensity);
     flameUniforms.uTime.value = elapsedTime;
     flameUniforms.uPower.value = power;
 
-    const flicker = 0.86 + 0.14 * Math.sin(elapsedTime * 11.3) * Math.cos(elapsedTime * 7.1);
-    emberMat.emissiveIntensity = lerp(0.8, 3.2, celestial.nightLightsIntensity) * flicker;
-    fireLight.intensity = lerp(1.5, 16.5, celestial.nightLightsIntensity) * flicker;
+    const flicker = 0.88 + 0.12 * Math.sin(elapsedTime * 11.3) * Math.cos(elapsedTime * 7.1);
+    emberMat.emissiveIntensity = lerp(0.85, 3.6, celestial.nightLightsIntensity) * flicker;
+    fireLight.intensity = lerp(2.2, 26.0, celestial.nightLightsIntensity) * flicker;
+    sandBounceLight.intensity = lerp(0.6, 8.5, celestial.nightLightsIntensity) * flicker;
 
     const attr = sparkGeo.attributes.position;
     for (let i = 0; i < sparkCount; i += 1) {
@@ -818,8 +821,12 @@ function isNearLandmark(x, z) {
   const clearZones = [
     { ...LANDMARKS.lighthouse, r: 7.2 },
     { ...LANDMARKS.cottage, r: 6.2 },
-    { ...LANDMARKS.campfire, r: 4.5 },
-    { ...LANDMARKS.jettyStart, r: 4.2 },
+    { ...LANDMARKS.campfire, r: 4.8 },
+    { ...LANDMARKS.jettyStart, r: 4.5 },
+    // Keep camera 2 beach foreground & camera 6 campfire sightline clear of obstructing trunks/boulders
+    { x: 20.0, z: 29.5, r: 7.5 },
+    { x: 14.5, z: 26.0, r: 5.5 },
+    { x: 0.6, z: 17.2, r: 4.4 },
   ];
   for (const zc of clearZones) {
     if (Math.hypot(x - zc.x, z - zc.z) < zc.r) return true;
@@ -1108,83 +1115,157 @@ function createVegetationAndRocks(disposables) {
 }
 
 /**
- * Handcrafted articulated soaring seagulls circling the bay, cliffs, and summit.
+ * Builds sculpted organic wing segment geometry (swept tapered airfoil feather blade).
+ */
+function createGullWingSegmentGeo(span, rootChord, tipChord, sweepBack, droopY) {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, rootChord * 0.5);
+  shape.quadraticCurveTo(span * 0.45, rootChord * 0.56 - sweepBack * 0.25, span, tipChord * 0.4 - sweepBack);
+  shape.lineTo(span, -tipChord * 0.6 - sweepBack);
+  shape.quadraticCurveTo(span * 0.5, -rootChord * 0.42 - sweepBack * 0.35, 0, -rootChord * 0.5);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.026,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.008,
+    bevelSegments: 1,
+    curveSegments: 6,
+  });
+  // Orient flat in XZ plane (X = span outward, Z = forward/back, Y = thickness + gentle arch/droop)
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const t = clamp(vx / Math.max(span, 0.001), 0, 1);
+    // Natural cambered curve along span
+    pos.setY(i, vy + droopY * t * t);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Handcrafted organic articulated seagulls (streamlined body, 2-segment bent swept wings,
+ * feathered tail fan, phase-delayed wingtip flapping) flying on scenic coastal loops
+ * clear of camera perches.
  */
 function createSeagulls(disposables) {
   const group = new THREE.Group();
   group.name = 'SeagullFlock';
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: '#f7f8fa', roughness: 0.7 });
-  const tipMat = new THREE.MeshStandardMaterial({ color: '#2b323b', roughness: 0.8 });
-  const beakMat = new THREE.MeshStandardMaterial({ color: '#e6a22e', roughness: 0.6 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: '#f8f9fb', roughness: 0.65 });
+  const mantleMat = new THREE.MeshStandardMaterial({ color: '#cfd7e0', roughness: 0.72 });
+  const tipMat = new THREE.MeshStandardMaterial({ color: '#27303a', roughness: 0.78 });
+  const beakMat = new THREE.MeshStandardMaterial({ color: '#e8a832', roughness: 0.55 });
 
-  const bodyGeo = new THREE.ConeGeometry(0.14, 0.92, 6);
+  // Streamlined teardrop avian torso + slender neck/head via LatheGeometry
+  const lathePts = [
+    new THREE.Vector2(0.005, -0.46), // tail root
+    new THREE.Vector2(0.055, -0.32),
+    new THREE.Vector2(0.115, -0.1), // sleek mid-body
+    new THREE.Vector2(0.132, 0.08), // rounded chest
+    new THREE.Vector2(0.095, 0.24), // neck taper
+    new THREE.Vector2(0.072, 0.34), // head
+    new THREE.Vector2(0.032, 0.43), // forehead
+    new THREE.Vector2(0.004, 0.46),
+  ];
+  const bodyGeo = new THREE.LatheGeometry(lathePts, 10);
   bodyGeo.rotateX(Math.PI / 2);
-  const beakGeo = new THREE.ConeGeometry(0.045, 0.22, 5);
+
+  const beakGeo = new THREE.ConeGeometry(0.026, 0.16, 6);
   beakGeo.rotateX(Math.PI / 2);
-  const tailGeo = new THREE.BoxGeometry(0.28, 0.03, 0.26);
 
-  // Swept wing half (pivots at x=0)
-  const wingInnerGeo = new THREE.BoxGeometry(0.68, 0.035, 0.26);
-  wingInnerGeo.translate(0.34, 0, 0);
-  const wingTipGeo = new THREE.BoxGeometry(0.46, 0.03, 0.18);
-  wingTipGeo.translate(0.86, -0.02, -0.06);
+  // V-shaped fanned tail feathers
+  const tailShape = new THREE.Shape();
+  tailShape.moveTo(0, 0);
+  tailShape.lineTo(0.17, -0.26);
+  tailShape.quadraticCurveTo(0, -0.22, -0.17, -0.26);
+  tailShape.closePath();
+  const tailGeo = new THREE.ExtrudeGeometry(tailShape, { depth: 0.016, bevelEnabled: false });
+  tailGeo.rotateX(-Math.PI / 2);
 
-  disposables.push(bodyMat, tipMat, beakMat, bodyGeo, beakGeo, tailGeo, wingInnerGeo, wingTipGeo);
+  // 2-segment swept gull wing: arched inner arm + backward-swept tapering outer primary
+  const innerWingGeo = createGullWingSegmentGeo(0.46, 0.25, 0.2, 0.06, 0.06);
+  const outerWingGeo = createGullWingSegmentGeo(0.52, 0.19, 0.055, 0.22, -0.1);
+
+  disposables.push(bodyMat, mantleMat, tipMat, beakMat, bodyGeo, beakGeo, tailGeo, innerWingGeo, outerWingGeo);
 
   const rng = createRng(7177);
   const gulls = [];
-  const count = 12;
 
-  for (let i = 0; i < count; i += 1) {
+  // Curated scenic coastal flight orbits (framing lighthouse, outer bay, and high horizon,
+  // deliberately staying well clear of Summit Overlook Cam 5 and Beach Cam 2)
+  const orbitSpecs = [
+    { cx: 22, cz: 4, rx: 19, rz: 16, alt: 23, speed: 0.22 },
+    { cx: 26, cz: -4, rx: 24, rz: 19, alt: 27, speed: -0.19 },
+    { cx: 14, cz: 22, rx: 22, rz: 16, alt: 17, speed: 0.24 },
+    { cx: -14, cz: 34, rx: 24, rz: 15, alt: 16, speed: -0.21 },
+    { cx: -28, cz: 14, rx: 20, rz: 18, alt: 21, speed: 0.2 },
+    { cx: 6, cz: 30, rx: 28, rz: 14, alt: 20, speed: 0.18 },
+    { cx: 34, cz: 14, rx: 18, rz: 20, alt: 25, speed: -0.23 },
+    { cx: -8, cz: 26, rx: 32, rz: 18, alt: 28, speed: 0.16 },
+    { cx: 18, cz: -14, rx: 22, rz: 16, alt: 30, speed: -0.17 },
+    { cx: -22, cz: 30, rx: 18, rz: 14, alt: 15, speed: 0.25 },
+  ];
+
+  for (let i = 0; i < orbitSpecs.length; i += 1) {
+    const spec = orbitSpecs[i];
     const bird = new THREE.Group();
-    const scale = lerp(0.85, 1.25, rng());
+    const scale = lerp(0.58, 0.84, rng());
     bird.scale.setScalar(scale);
 
     const body = new THREE.Mesh(bodyGeo, bodyMat);
     const beak = new THREE.Mesh(beakGeo, beakMat);
-    beak.position.z = 0.54;
+    beak.position.set(0, -0.01, 0.5);
     const tail = new THREE.Mesh(tailGeo, bodyMat);
-    tail.position.z = -0.45;
+    tail.position.set(0, 0.01, -0.4);
     bird.add(body, beak, tail);
 
-    const leftWing = new THREE.Group();
-    leftWing.add(new THREE.Mesh(wingInnerGeo, bodyMat), new THREE.Mesh(wingTipGeo, tipMat));
-    leftWing.scale.x = -1;
+    // Right 2-segment wing
+    const rightInner = new THREE.Group();
+    rightInner.position.set(0.06, 0.04, 0.06);
+    rightInner.add(new THREE.Mesh(innerWingGeo, mantleMat));
+    const rightOuter = new THREE.Group();
+    rightOuter.position.set(0.45, 0.06, -0.06);
+    rightOuter.add(new THREE.Mesh(outerWingGeo, tipMat));
+    rightInner.add(rightOuter);
 
-    const rightWing = new THREE.Group();
-    rightWing.add(new THREE.Mesh(wingInnerGeo, bodyMat), new THREE.Mesh(wingTipGeo, tipMat));
+    // Left 2-segment wing (mirrored)
+    const leftInner = new THREE.Group();
+    leftInner.position.set(-0.06, 0.04, 0.06);
+    leftInner.scale.x = -1;
+    leftInner.add(new THREE.Mesh(innerWingGeo, mantleMat));
+    const leftOuter = new THREE.Group();
+    leftOuter.position.set(0.45, 0.06, -0.06);
+    leftOuter.add(new THREE.Mesh(outerWingGeo, tipMat));
+    leftInner.add(leftOuter);
 
-    bird.add(leftWing, rightWing);
+    bird.add(leftInner, rightInner);
     group.add(bird);
-
-    // Varied flight orbits: some circling the bay/jetty, some soaring high near lighthouse & summit
-    const centerX = lerp(-12, 18, rng());
-    const centerZ = lerp(-6, 22, rng());
-    const radiusX = lerp(16, 38, rng());
-    const radiusZ = lerp(14, 34, rng());
-    const altitude = lerp(14, 32, rng());
-    const angularSpeed = lerp(0.16, 0.3, rng()) * (rng() > 0.5 ? 1 : -1);
 
     gulls.push({
       bird,
-      leftWing,
-      rightWing,
-      centerX,
-      centerZ,
-      radiusX,
-      radiusZ,
-      altitude,
-      angularSpeed,
+      leftInner,
+      leftOuter,
+      rightInner,
+      rightOuter,
+      centerX: spec.cx,
+      centerZ: spec.cz,
+      radiusX: spec.rx,
+      radiusZ: spec.rz,
+      altitude: spec.alt,
+      angularSpeed: spec.speed,
       phase: rng() * Math.PI * 2,
-      flapSpeed: lerp(5.2, 7.6, rng()),
-      bobAmp: lerp(0.8, 2.2, rng()),
+      flapSpeed: lerp(4.8, 6.8, rng()),
+      bobAmp: lerp(0.65, 1.5, rng()),
     });
   }
 
   function update(elapsedTime, celestial) {
-    // Seagulls fly calmer and slightly wider at night
-    const speedScale = lerp(0.65, 1.0, celestial.dayFactor);
+    const speedScale = lerp(0.62, 1.0, celestial.dayFactor);
     for (let i = 0; i < gulls.length; i += 1) {
       const g = gulls[i];
       const t = elapsedTime * g.angularSpeed * speedScale + g.phase;
@@ -1192,20 +1273,25 @@ function createSeagulls(disposables) {
       const z = g.centerZ + Math.sin(t) * g.radiusZ;
       const y = g.altitude + Math.sin(t * 2.0 + g.phase) * g.bobAmp;
 
-      // Velocity tangent for natural banking & heading
       const vx = -Math.sin(t) * g.radiusX * g.angularSpeed;
       const vz = Math.cos(t) * g.radiusZ * g.angularSpeed;
 
       g.bird.position.set(x, y, z);
       g.bird.rotation.y = Math.atan2(vx, vz);
-      g.bird.rotation.z = Math.sign(g.angularSpeed) * 0.22;
+      g.bird.rotation.z = Math.sign(g.angularSpeed) * 0.2;
 
-      // Alternate active flapping bursts with smooth thermal gliding
-      const glideCycle = Math.sin(elapsedTime * 0.55 + g.phase * 2.1);
-      const flapAmp = glideCycle > -0.25 ? 0.44 : 0.08;
-      const flapAngle = Math.sin(elapsedTime * g.flapSpeed + g.phase) * flapAmp + 0.08;
-      g.rightWing.rotation.z = flapAngle;
-      g.leftWing.rotation.z = -flapAngle;
+      // Natural alternation between fluid phase-delayed wingbeats and arched M-dihedral gliding
+      const glideCycle = Math.sin(elapsedTime * 0.48 + g.phase * 2.1);
+      const flapBlend = clamp((glideCycle + 0.2) * 1.4, 0, 1);
+      const beatPhase = elapsedTime * g.flapSpeed + g.phase;
+
+      const innerAngle = lerp(0.24, Math.sin(beatPhase) * 0.42 + 0.14, flapBlend);
+      const outerAngle = lerp(-0.36, Math.sin(beatPhase - 0.6) * 0.48 - 0.24, flapBlend);
+
+      g.rightInner.rotation.z = innerAngle;
+      g.rightOuter.rotation.z = outerAngle;
+      g.leftInner.rotation.z = -innerAngle;
+      g.leftOuter.rotation.z = outerAngle; // mirrored via leftInner.scale.x = -1
     }
   }
 

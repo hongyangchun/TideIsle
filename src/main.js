@@ -157,8 +157,8 @@ function initApp() {
     fog.color.setRGB(p.fog[0], p.fog[1], p.fog[2], THREE.SRGBColorSpace);
     fog.density = cel.fogDensity;
 
-    // Slight exposure boost at deep night so moonlit terrain & sea remain rich and cinematic
-    renderer.toneMappingExposure = 1.04 + cel.nightFactor * 0.16;
+    // Gentle exposure lift at deep night so moonlit terrain, waves, stars & campfire glow richly
+    renderer.toneMappingExposure = 1.05 + cel.nightFactor * 0.24;
   }
 
   // ---- Resize & Visibility Handling ----

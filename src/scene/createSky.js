@@ -12,6 +12,7 @@ const SKY_VERTEX_SHADER = /* glsl */ `
 
 const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uZenithColor;
+  uniform vec3 uMidColor;
   uniform vec3 uHorizonColor;
   uniform vec3 uSunGlowColor;
   uniform vec3 uSunDir;
@@ -26,36 +27,45 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     vec3 dir = normalize(vWorldDir);
     float up = clamp(dir.y, 0.0, 1.0);
 
-    // Smooth atmospheric vertical gradient
-    float horizonCurve = pow(1.0 - up, 2.35);
-    vec3 sky = mix(uZenithColor, uHorizonColor, horizonCurve);
+    // 3-stop atmospheric sky gradient:
+    // Horizon (warm gold/apricot) -> Mid Band (peach/rose/lavender) -> Zenith (deep cobalt/indigo)
+    float lowerBand = smoothstep(0.0, 0.26, up);
+    float upperBand = smoothstep(0.18, 0.78, up);
+    vec3 sky = mix(uHorizonColor, uMidColor, lowerBand);
+    sky = mix(sky, uZenithColor, upperBand);
 
     // Subtle below-horizon blend so distant water/sky never seam
     if (dir.y < 0.0) {
-      sky = mix(uHorizonColor, uZenithColor * 0.45, clamp(-dir.y * 4.0, 0.0, 1.0));
+      sky = mix(uHorizonColor, uMidColor * 0.65, clamp(-dir.y * 4.5, 0.0, 1.0));
     }
 
-    // Solar atmospheric scatter halo + crisp sun disc
+    // Solar atmospheric scatter halo + luminous solar disc (warm gold, never flat red)
     float sunCos = max(dot(dir, normalize(uSunDir)), 0.0);
-    float sunHaloWide = pow(sunCos, 6.0) * (0.25 + 0.55 * uSunsetFactor);
-    float sunHaloTight = pow(sunCos, 48.0) * 0.65;
-    float sunDisc = smoothstep(0.9986, 0.99945, sunCos) * 2.4;
+    float sunHaloWide = pow(sunCos, 7.0) * (0.18 + 0.36 * uSunsetFactor);
+    float sunHaloTight = pow(sunCos, 54.0) * 0.58;
+    float sunDisc = smoothstep(0.9985, 0.99945, sunCos) * 2.2;
     float sunVisibility = smoothstep(-0.08, 0.04, uSunDir.y);
 
     sky += uSunGlowColor * (sunHaloWide + sunHaloTight) * sunVisibility;
-    sky += vec3(1.0, 0.96, 0.86) * sunDisc * sunVisibility;
+    sky += vec3(1.0, 0.97, 0.88) * sunDisc * sunVisibility;
 
-    // Warm horizon band glow near the sun azimuth at sunrise/sunset
-    float sunAzimuthGlow = pow(sunCos, 2.5) * pow(1.0 - up, 5.0) * uSunsetFactor * 0.55;
+    // Gentle directional horizon warmth concentrated near the sun azimuth
+    float sunAzimuthGlow = pow(sunCos, 3.2) * pow(1.0 - up, 5.5) * uSunsetFactor * 0.42;
     sky += uSunGlowColor * sunAzimuthGlow;
 
-    // Lunar disc & cool silver moon halo at night
+    // Luminous full moon disc & dreamy silver-blue night halo
     float moonCos = max(dot(dir, normalize(uMoonDir)), 0.0);
-    float moonVis = smoothstep(-0.05, 0.08, uMoonDir.y) * (0.25 + 0.75 * uNightFactor);
-    float moonHalo = pow(moonCos, 24.0) * 0.28 + pow(moonCos, 160.0) * 0.45;
-    float moonDisc = smoothstep(0.9991, 0.99955, moonCos) * 1.45;
-    sky += vec3(0.72, 0.84, 1.0) * moonHalo * moonVis;
-    sky += vec3(0.95, 0.97, 1.0) * moonDisc * moonVis;
+    float moonVis = smoothstep(-0.05, 0.08, uMoonDir.y) * (0.3 + 0.7 * uNightFactor);
+    float moonHaloWide = pow(moonCos, 10.0) * 0.24;
+    float moonHaloTight = pow(moonCos, 85.0) * 0.58;
+    float moonDisc = smoothstep(0.9982, 0.99905, moonCos) * 1.95;
+    sky += vec3(0.66, 0.82, 1.0) * (moonHaloWide + moonHaloTight) * moonVis;
+    sky += vec3(0.96, 0.98, 1.0) * moonDisc * moonVis;
+
+    // Soft Milky Way band glow at deep night
+    float mwCoord = abs(dot(dir, normalize(vec3(0.42, 0.25, -0.87))));
+    float milkyWay = exp(-mwCoord * mwCoord * 16.0) * smoothstep(0.04, 0.45, up) * uNightFactor;
+    sky += vec3(0.08, 0.13, 0.24) * milkyWay * 0.75;
 
     gl_FragColor = vec4(sky, 1.0);
   }
@@ -71,10 +81,10 @@ const STAR_VERTEX_SHADER = /* glsl */ `
 
   void main() {
     vColor = color;
-    float twinkle = 0.72 + 0.28 * sin(uTime * 1.9 + aPhase);
+    float twinkle = 0.68 + 0.32 * sin(uTime * 2.1 + aPhase);
     vAlpha = uOpacity * twinkle;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = clamp(aSize * (420.0 / max(-mvPos.z, 1.0)), 1.5, 7.5);
+    gl_PointSize = clamp(aSize * (440.0 / max(-mvPos.z, 1.0)), 1.6, 8.0);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -87,14 +97,15 @@ const STAR_FRAGMENT_SHADER = /* glsl */ `
     vec2 c = gl_PointCoord - 0.5;
     float d = length(c);
     if (d > 0.5) discard;
-    float core = smoothstep(0.5, 0.05, d);
-    gl_FragColor = vec4(vColor, core * vAlpha);
+    float core = smoothstep(0.5, 0.04, d);
+    float glow = exp(-d * d * 14.0);
+    gl_FragColor = vec4(vColor * (0.9 + 0.5 * glow), core * vAlpha);
   }
 `;
 
 function createStarfield() {
   const rng = createRng(90421);
-  const count = 1500;
+  const count = 2100;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -103,16 +114,17 @@ function createStarfield() {
   const radius = 440;
   const palette = [
     new THREE.Color('#ffffff'),
-    new THREE.Color('#dce8ff'),
+    new THREE.Color('#dceaff'),
     new THREE.Color('#fff2d6'),
-    new THREE.Color('#b9d4ff'),
+    new THREE.Color('#b6d4ff'),
+    new THREE.Color('#ffe8f2'),
   ];
 
   for (let i = 0; i < count; i += 1) {
     const theta = rng() * Math.PI * 2;
     const u = rng();
-    // Concentrate stars across upper sky dome (y >= 0.04)
-    const y = 0.04 + Math.pow(u, 0.68) * 0.96;
+    // Spread crisp stars all the way down near horizon (y >= 0.03) so low-angle night shots see rich stars
+    const y = 0.03 + Math.pow(u, 0.78) * 0.97;
     const r = Math.sqrt(Math.max(0, 1 - y * y));
 
     positions[i * 3] = Math.cos(theta) * r * radius;
@@ -124,7 +136,7 @@ function createStarfield() {
     colors[i * 3 + 1] = c.g;
     colors[i * 3 + 2] = c.b;
 
-    sizes[i] = lerp(2.2, 6.2, Math.pow(rng(), 2.0));
+    sizes[i] = lerp(2.2, 6.8, Math.pow(rng(), 2.1));
     phases[i] = rng() * Math.PI * 2;
   }
 
@@ -156,46 +168,137 @@ function createStarfield() {
   return { points, uniforms, dispose: () => { geo.dispose(); mat.dispose(); } };
 }
 
+const CLOUD_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  varying float vLocalY;
+
+  void main() {
+    vLocalY = position.y;
+    vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
+    vWorldPos = worldPos.xyz;
+    mat3 normalMat = mat3(modelMatrix) * mat3(instanceMatrix);
+    vWorldNormal = normalize(normalMat * normal);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const CLOUD_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uTopColor;
+  uniform vec3 uBottomColor;
+  uniform vec3 uRimColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+  uniform float uOpacity;
+  uniform float uSunsetFactor;
+
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  varying float vLocalY;
+
+  void main() {
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 L = normalize(uSunDir);
+
+    // Soft wrap-lit cumulus shading: luminous sunlit domes + airy sky-tinted underside (never muddy brown)
+    float sunWrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+    float verticalGrad = smoothstep(-0.55, 0.72, N.y * 0.65 + vLocalY * 0.45);
+    vec3 col = mix(uBottomColor, uTopColor, clamp(verticalGrad * 0.72 + sunWrap * 0.35, 0.0, 1.0));
+
+    // Silver-gold backlit scattering rim near the sun
+    float forwardScatter = pow(clamp(dot(-V, L), 0.0, 1.0), 3.0);
+    float rimEdge = pow(1.0 - abs(dot(N, V)), 2.2);
+    col += uRimColor * (forwardScatter * 0.32 + rimEdge * 0.24 * (0.4 + 0.6 * uSunsetFactor));
+
+    // Soft painterly silhouette alpha feathering so puff clusters merge organically like cotton
+    float edgeSoft = smoothstep(0.06, 0.62, abs(dot(N, V)));
+    float camDist = length(cameraPosition - vWorldPos);
+    float fogFactor = 1.0 - exp(-pow(camDist * uFogDensity * 0.75, 2.0));
+    col = mix(col, uFogColor, clamp(fogFactor * 0.85, 0.0, 0.85));
+
+    float alpha = edgeSoft * uOpacity * (1.0 - fogFactor * 0.4);
+    if (alpha < 0.02) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
 /**
- * Creates stylized drifting 3D cumulus cloud clusters using a single InstancedMesh for 60 FPS.
+ * Creates painterly, softly backlit multi-turret cumulus cloud clusters (zero hard ellipsoids).
  */
 function createClouds() {
   const rng = createRng(7731);
-  const clusterCount = 16;
-  const puffsPerCluster = 6;
+  const clusterCount = 15;
+  const puffsPerCluster = 11;
   const totalPuffs = clusterCount * puffsPerCluster;
 
+  // Gently organic displaced low-poly cloud puff base (slightly flattened bottom like real cumulus)
   const geo = new THREE.IcosahedronGeometry(1, 2);
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.95,
-    metalness: 0.0,
+  const pAttr = geo.attributes.position;
+  for (let i = 0; i < pAttr.count; i += 1) {
+    const vx = pAttr.getX(i);
+    const vy = pAttr.getY(i);
+    const vz = pAttr.getZ(i);
+    const bumpy =
+      1.0 +
+      0.11 * Math.sin(vx * 3.2 + vz * 2.1) +
+      0.08 * Math.cos(vy * 3.8 - vx * 2.4);
+    const flatBottomY = vy < 0 ? vy * 0.56 : vy * 0.92;
+    pAttr.setXYZ(i, vx * bumpy, flatBottomY * bumpy, vz * bumpy);
+  }
+  geo.computeVertexNormals();
+
+  const uniforms = {
+    uTopColor: { value: new THREE.Color('#fff5e6') },
+    uBottomColor: { value: new THREE.Color('#7c7696') },
+    uRimColor: { value: new THREE.Color('#ffdba4') },
+    uSunDir: { value: new THREE.Vector3(0.5, 0.3, 0.5) },
+    uFogColor: { value: new THREE.Color('#c8a8a2') },
+    uFogDensity: { value: 0.0016 },
+    uOpacity: { value: 0.82 },
+    uSunsetFactor: { value: 0.5 },
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: CLOUD_VERTEX_SHADER,
+    fragmentShader: CLOUD_FRAGMENT_SHADER,
+    uniforms,
     transparent: true,
-    opacity: 0.86,
-    fog: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
   });
 
   const instanced = new THREE.InstancedMesh(geo, mat, totalPuffs);
   instanced.name = 'DriftingClouds';
-  instanced.castShadow = false;
-  instanced.receiveShadow = false;
+  instanced.frustumCulled = false;
 
   const clusters = [];
   for (let c = 0; c < clusterCount; c += 1) {
     const angle = (c / clusterCount) * Math.PI * 2 + rng() * 0.35;
-    const dist = lerp(75, 225, rng());
-    const baseY = lerp(50, 74, rng());
-    const speed = lerp(1.1, 2.4, rng());
+    const dist = lerp(95, 250, rng());
+    const baseY = lerp(54, 82, rng());
+    const speed = lerp(0.9, 2.0, rng());
     const puffs = [];
 
+    // Layered flat-bottom cumulus formation: wide base puffs + rising soft central turrets
     for (let p = 0; p < puffsPerCluster; p += 1) {
-      const spreadX = (p - (puffsPerCluster - 1) * 0.5) * lerp(4.2, 6.2, rng());
-      const spreadZ = (rng() - 0.5) * 9.5;
-      const spreadY = (1 - Math.abs(p - 2.5) / 3.0) * lerp(1.5, 3.6, rng());
-      const sx = lerp(6.0, 12.5, rng());
-      const sy = lerp(2.8, 5.2, rng());
-      const sz = lerp(5.0, 10.5, rng());
-      puffs.push({ ox: spreadX, oy: spreadY, oz: spreadZ, sx, sy, sz, rotY: rng() * Math.PI });
+      const isCrown = p >= 7;
+      const spreadX = isCrown
+        ? (rng() - 0.5) * 14
+        : (p - 3) * lerp(3.4, 4.8, rng()) + (rng() - 0.5) * 2.4;
+      const spreadZ = (rng() - 0.5) * (isCrown ? 7.5 : 10.5);
+      const spreadY = isCrown ? lerp(2.2, 4.8, rng()) : lerp(-0.4, 1.4, rng());
+      const radius = isCrown ? lerp(4.2, 6.8, rng()) : lerp(4.8, 8.2, rng());
+      puffs.push({
+        ox: spreadX,
+        oy: spreadY,
+        oz: spreadZ,
+        sx: radius * lerp(0.95, 1.35, rng()),
+        sy: radius * lerp(0.55, 0.82, rng()),
+        sz: radius * lerp(0.88, 1.25, rng()),
+        rotY: rng() * Math.PI * 2,
+      });
     }
 
     clusters.push({
@@ -211,12 +314,12 @@ function createClouds() {
 
   function update(dt, celestial) {
     let idx = 0;
-    const wrapLimit = 260;
+    const wrapLimit = 285;
 
     for (let c = 0; c < clusters.length; c += 1) {
       const cl = clusters[c];
       cl.x += cl.speed * dt;
-      cl.z += cl.speed * 0.22 * dt;
+      cl.z += cl.speed * 0.2 * dt;
       if (cl.x > wrapLimit) cl.x = -wrapLimit;
       if (cl.z > wrapLimit) cl.z = -wrapLimit;
 
@@ -232,15 +335,17 @@ function createClouds() {
     }
     instanced.instanceMatrix.needsUpdate = true;
 
-    const ct = celestial.palette.cloudTint;
-    mat.color.setRGB(ct[0], ct[1], ct[2], THREE.SRGBColorSpace);
-    mat.emissive.setRGB(
-      ct[0] * (0.16 + 0.14 * celestial.sunsetFactor),
-      ct[1] * (0.14 + 0.1 * celestial.sunsetFactor),
-      ct[2] * (0.15 + 0.08 * celestial.nightFactor),
-      THREE.SRGBColorSpace,
-    );
-    mat.opacity = lerp(0.55, 0.88, celestial.dayFactor * 0.7 + celestial.sunsetFactor * 0.3);
+    const pal = celestial.palette;
+    uniforms.uTopColor.value.setRGB(pal.cloudTop[0], pal.cloudTop[1], pal.cloudTop[2], THREE.SRGBColorSpace);
+    uniforms.uBottomColor.value.setRGB(pal.cloudBottom[0], pal.cloudBottom[1], pal.cloudBottom[2], THREE.SRGBColorSpace);
+    uniforms.uRimColor.value.setRGB(pal.sunGlow[0], pal.sunGlow[1], pal.sunGlow[2], THREE.SRGBColorSpace);
+    uniforms.uFogColor.value.setRGB(pal.fog[0], pal.fog[1], pal.fog[2], THREE.SRGBColorSpace);
+    uniforms.uFogDensity.value = celestial.fogDensity;
+    uniforms.uSunsetFactor.value = celestial.sunsetFactor;
+    uniforms.uOpacity.value = lerp(0.46, 0.86, celestial.dayFactor * 0.72 + celestial.sunsetFactor * 0.28);
+
+    const lightDir = celestial.useMoonShadow ? celestial.moonDir : celestial.sunDir;
+    uniforms.uSunDir.value.set(lightDir[0], lightDir[1], lightDir[2]);
   }
 
   return { mesh: instanced, update, dispose: () => { geo.dispose(); mat.dispose(); } };
@@ -252,11 +357,12 @@ export function createSky() {
 
   const domeGeo = new THREE.SphereGeometry(500, 48, 32);
   const uniforms = {
-    uZenithColor: { value: new THREE.Color(0.12, 0.36, 0.72) },
-    uHorizonColor: { value: new THREE.Color(0.95, 0.65, 0.45) },
-    uSunGlowColor: { value: new THREE.Color(1.0, 0.8, 0.48) },
+    uZenithColor: { value: new THREE.Color(0.12, 0.24, 0.54) },
+    uMidColor: { value: new THREE.Color(0.68, 0.48, 0.64) },
+    uHorizonColor: { value: new THREE.Color(1.0, 0.72, 0.44) },
+    uSunGlowColor: { value: new THREE.Color(1.0, 0.85, 0.52) },
     uSunDir: { value: new THREE.Vector3(0.5, 0.3, 0.5) },
-    uMoonDir: { value: new THREE.Vector3(-0.5, 0.3, -0.5) },
+    uMoonDir: { value: new THREE.Vector3(-0.5, 0.5, 0.5) },
     uSunsetFactor: { value: 0.5 },
     uDayFactor: { value: 0.5 },
     uNightFactor: { value: 0.0 },
@@ -284,6 +390,7 @@ export function createSky() {
   function update(elapsedTime, dt, celestial) {
     const p = celestial.palette;
     uniforms.uZenithColor.value.setRGB(p.skyZenith[0], p.skyZenith[1], p.skyZenith[2], THREE.SRGBColorSpace);
+    uniforms.uMidColor.value.setRGB(p.skyMid[0], p.skyMid[1], p.skyMid[2], THREE.SRGBColorSpace);
     uniforms.uHorizonColor.value.setRGB(p.skyHorizon[0], p.skyHorizon[1], p.skyHorizon[2], THREE.SRGBColorSpace);
     uniforms.uSunGlowColor.value.setRGB(p.sunGlow[0], p.sunGlow[1], p.sunGlow[2], THREE.SRGBColorSpace);
     uniforms.uSunDir.value.set(celestial.sunDir[0], celestial.sunDir[1], celestial.sunDir[2]);
@@ -294,7 +401,7 @@ export function createSky() {
 
     stars.uniforms.uTime.value = elapsedTime;
     stars.uniforms.uOpacity.value = celestial.starOpacity;
-    stars.points.rotation.y = elapsedTime * 0.003;
+    stars.points.rotation.y = elapsedTime * 0.0025;
 
     clouds.update(dt, celestial);
   }

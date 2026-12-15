@@ -17,7 +17,7 @@
 
 ### 昼夜光影变化
 
-| 白昼 · Daytime (`11:30`) | 黄昏 · Golden Hour (`17:45`) | 深夜 · Starlit Night (`22:30`) |
+| 白昼 · Daytime (`11:30`) | 黄昏 · Golden Hour (`17:40`) | 深夜 · Starlit Night (`22:30`) |
 | :---: | :---: | :---: |
 | ![白昼全景](docs/screenshots/time-day.png) | ![黄昏全景](docs/screenshots/time-dusk.png) | ![深夜全景](docs/screenshots/time-night.png) |
 

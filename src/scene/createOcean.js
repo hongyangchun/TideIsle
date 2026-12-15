@@ -188,11 +188,11 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       color += uSunColor * (glintSharp + glintBroad) * uSunIntensity;
     }
 
-    // Lunar silver shimmer across dark night waves
+    // Lunar silver shimmer across moonlit night waves
     if (uMoonIntensity > 0.01) {
       vec3 Hmoon = normalize(uMoonDir + V);
       float NdotHm = max(dot(N, Hmoon), 0.0);
-      float moonGlint = pow(NdotHm, 180.0) * 1.45 + pow(NdotHm, 24.0) * 0.16;
+      float moonGlint = pow(NdotHm, 140.0) * 1.9 + pow(NdotHm, 20.0) * 0.30;
       color += uMoonColor * moonGlint * uMoonIntensity;
     }
 

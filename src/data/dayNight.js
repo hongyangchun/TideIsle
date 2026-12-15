@@ -1,6 +1,6 @@
 /**
  * Pure 24-hour day/night celestial & atmosphere palette calculations for TideIsle.
- * Drives sun/moon arcs, sky dome shader, lighting, fog, ocean tint, and night landmarks.
+ * Drives sun/moon arcs, multi-stop sky dome shader, lighting, fog, ocean tint, and night landmarks.
  */
 
 import { clamp, lerp, smoothstep } from './islandMath.js';
@@ -40,157 +40,179 @@ function lerpColor(c1, c2, t) {
   ];
 }
 
-// Keyframed atmosphere presets across 24 hours (RGB in 0..1)
+// Multi-stop atmosphere keyframes across 24 hours (RGB in 0..1)
+// Designed for natural golden-apricot -> peach-rose -> lavender -> deep cobalt gradients
+// and luminous moonlit indigo nights.
 const KEYFRAMES = [
   {
     hour: 0.0, // Midnight
-    skyZenith: [0.025, 0.055, 0.145],
-    skyHorizon: [0.08, 0.14, 0.27],
-    sunGlow: [0.42, 0.56, 0.85],
-    fog: [0.068, 0.12, 0.235],
-    oceanDeep: [0.02, 0.072, 0.175],
-    oceanShallow: [0.055, 0.22, 0.34],
-    oceanFoam: [0.68, 0.78, 0.92],
-    sunLight: [0.35, 0.42, 0.6],
-    moonLight: [0.68, 0.82, 1.0],
-    hemiSky: [0.22, 0.33, 0.58],
-    hemiGround: [0.09, 0.12, 0.18],
-    cloudTint: [0.26, 0.34, 0.52],
+    skyZenith: [0.032, 0.072, 0.195],
+    skyMid: [0.068, 0.132, 0.295],
+    skyHorizon: [0.125, 0.215, 0.385],
+    sunGlow: [0.46, 0.62, 0.92],
+    fog: [0.095, 0.165, 0.305],
+    oceanDeep: [0.03, 0.105, 0.245],
+    oceanShallow: [0.085, 0.315, 0.455],
+    oceanFoam: [0.78, 0.86, 0.96],
+    sunLight: [0.38, 0.46, 0.66],
+    moonLight: [0.76, 0.88, 1.0],
+    hemiSky: [0.34, 0.47, 0.76],
+    hemiGround: [0.15, 0.18, 0.25],
+    cloudTop: [0.42, 0.54, 0.78],
+    cloudBottom: [0.14, 0.21, 0.37],
   },
   {
-    hour: 5.2, // Pre-dawn
-    skyZenith: [0.06, 0.09, 0.22],
-    skyHorizon: [0.42, 0.24, 0.33],
-    sunGlow: [0.95, 0.48, 0.32],
-    fog: [0.24, 0.19, 0.28],
-    oceanDeep: [0.03, 0.09, 0.19],
-    oceanShallow: [0.11, 0.26, 0.34],
-    oceanFoam: [0.85, 0.76, 0.78],
-    sunLight: [0.95, 0.52, 0.34],
-    moonLight: [0.45, 0.58, 0.85],
-    hemiSky: [0.38, 0.31, 0.48],
-    hemiGround: [0.14, 0.12, 0.16],
-    cloudTint: [0.78, 0.49, 0.5],
+    hour: 5.2, // Pre-dawn pastel lilac & apricot
+    skyZenith: [0.08, 0.14, 0.32],
+    skyMid: [0.38, 0.29, 0.49],
+    skyHorizon: [0.88, 0.58, 0.52],
+    sunGlow: [1.0, 0.72, 0.48],
+    fog: [0.44, 0.35, 0.46],
+    oceanDeep: [0.04, 0.13, 0.27],
+    oceanShallow: [0.14, 0.36, 0.44],
+    oceanFoam: [0.92, 0.86, 0.88],
+    sunLight: [1.0, 0.68, 0.46],
+    moonLight: [0.55, 0.68, 0.92],
+    hemiSky: [0.52, 0.46, 0.66],
+    hemiGround: [0.22, 0.19, 0.24],
+    cloudTop: [0.98, 0.75, 0.66],
+    cloudBottom: [0.38, 0.33, 0.5],
   },
   {
     hour: 6.4, // Sunrise Golden Hour
-    skyZenith: [0.16, 0.34, 0.64],
-    skyHorizon: [0.98, 0.63, 0.4],
-    sunGlow: [1.0, 0.8, 0.48],
-    fog: [0.76, 0.62, 0.56],
-    oceanDeep: [0.04, 0.2, 0.36],
-    oceanShallow: [0.12, 0.55, 0.58],
-    oceanFoam: [1.0, 0.94, 0.88],
-    sunLight: [1.0, 0.76, 0.52],
-    moonLight: [0.2, 0.3, 0.5],
-    hemiSky: [0.68, 0.62, 0.72],
-    hemiGround: [0.32, 0.26, 0.22],
-    cloudTint: [1.0, 0.8, 0.65],
+    skyZenith: [0.16, 0.36, 0.68],
+    skyMid: [0.58, 0.56, 0.74],
+    skyHorizon: [1.0, 0.76, 0.52],
+    sunGlow: [1.0, 0.88, 0.6],
+    fog: [0.82, 0.73, 0.68],
+    oceanDeep: [0.04, 0.22, 0.4],
+    oceanShallow: [0.12, 0.6, 0.62],
+    oceanFoam: [1.0, 0.96, 0.92],
+    sunLight: [1.0, 0.82, 0.6],
+    moonLight: [0.22, 0.32, 0.52],
+    hemiSky: [0.74, 0.7, 0.82],
+    hemiGround: [0.36, 0.31, 0.26],
+    cloudTop: [1.0, 0.9, 0.76],
+    cloudBottom: [0.58, 0.54, 0.68],
   },
   {
     hour: 9.5, // Bright Morning
-    skyZenith: [0.12, 0.45, 0.84],
-    skyHorizon: [0.66, 0.86, 0.97],
-    sunGlow: [1.0, 0.96, 0.86],
-    fog: [0.64, 0.82, 0.93],
-    oceanDeep: [0.02, 0.24, 0.48],
-    oceanShallow: [0.06, 0.68, 0.68],
-    oceanFoam: [0.97, 0.99, 1.0],
-    sunLight: [1.0, 0.96, 0.88],
+    skyZenith: [0.12, 0.46, 0.85],
+    skyMid: [0.38, 0.69, 0.94],
+    skyHorizon: [0.72, 0.89, 0.98],
+    sunGlow: [1.0, 0.97, 0.88],
+    fog: [0.68, 0.85, 0.95],
+    oceanDeep: [0.02, 0.25, 0.49],
+    oceanShallow: [0.06, 0.7, 0.7],
+    oceanFoam: [0.98, 0.99, 1.0],
+    sunLight: [1.0, 0.97, 0.9],
     moonLight: [0.15, 0.2, 0.35],
-    hemiSky: [0.62, 0.82, 0.98],
-    hemiGround: [0.36, 0.38, 0.3],
-    cloudTint: [0.98, 0.99, 1.0],
+    hemiSky: [0.64, 0.84, 0.98],
+    hemiGround: [0.38, 0.4, 0.32],
+    cloudTop: [1.0, 1.0, 1.0],
+    cloudBottom: [0.72, 0.82, 0.92],
   },
   {
     hour: 13.0, // High Noon
-    skyZenith: [0.09, 0.4, 0.82],
-    skyHorizon: [0.62, 0.85, 0.98],
-    sunGlow: [1.0, 0.98, 0.9],
-    fog: [0.62, 0.82, 0.94],
-    oceanDeep: [0.015, 0.22, 0.46],
-    oceanShallow: [0.04, 0.72, 0.71],
+    skyZenith: [0.09, 0.41, 0.83],
+    skyMid: [0.34, 0.66, 0.93],
+    skyHorizon: [0.68, 0.88, 0.98],
+    sunGlow: [1.0, 0.98, 0.92],
+    fog: [0.66, 0.84, 0.95],
+    oceanDeep: [0.015, 0.23, 0.47],
+    oceanShallow: [0.04, 0.74, 0.72],
     oceanFoam: [0.98, 1.0, 1.0],
-    sunLight: [1.0, 0.98, 0.92],
+    sunLight: [1.0, 0.98, 0.93],
     moonLight: [0.1, 0.15, 0.25],
-    hemiSky: [0.66, 0.85, 1.0],
-    hemiGround: [0.4, 0.41, 0.34],
-    cloudTint: [1.0, 1.0, 1.0],
+    hemiSky: [0.68, 0.86, 1.0],
+    hemiGround: [0.42, 0.43, 0.35],
+    cloudTop: [1.0, 1.0, 1.0],
+    cloudBottom: [0.74, 0.84, 0.94],
   },
   {
-    hour: 16.3, // Warm Afternoon
-    skyZenith: [0.14, 0.42, 0.78],
-    skyHorizon: [0.82, 0.8, 0.78],
-    sunGlow: [1.0, 0.88, 0.64],
-    fog: [0.74, 0.77, 0.8],
-    oceanDeep: [0.025, 0.21, 0.42],
-    oceanShallow: [0.07, 0.62, 0.62],
-    oceanFoam: [0.98, 0.96, 0.92],
-    sunLight: [1.0, 0.89, 0.72],
+    hour: 16.4, // Luminous Warm Afternoon
+    skyZenith: [0.13, 0.39, 0.76],
+    skyMid: [0.48, 0.64, 0.84],
+    skyHorizon: [0.95, 0.84, 0.72],
+    sunGlow: [1.0, 0.91, 0.7],
+    fog: [0.8, 0.79, 0.79],
+    oceanDeep: [0.028, 0.22, 0.44],
+    oceanShallow: [0.08, 0.65, 0.64],
+    oceanFoam: [0.99, 0.97, 0.93],
+    sunLight: [1.0, 0.9, 0.74],
     moonLight: [0.15, 0.22, 0.35],
-    hemiSky: [0.64, 0.76, 0.88],
-    hemiGround: [0.36, 0.33, 0.26],
-    cloudTint: [1.0, 0.93, 0.84],
+    hemiSky: [0.68, 0.79, 0.9],
+    hemiGround: [0.38, 0.35, 0.28],
+    cloudTop: [1.0, 0.95, 0.86],
+    cloudBottom: [0.64, 0.68, 0.8],
   },
   {
-    hour: 17.75, // Iconic Golden Hour Sunset
-    skyZenith: [0.15, 0.26, 0.56],
-    skyHorizon: [1.0, 0.54, 0.28],
-    sunGlow: [1.0, 0.74, 0.34],
-    fog: [0.74, 0.52, 0.45],
-    oceanDeep: [0.045, 0.16, 0.32],
-    oceanShallow: [0.12, 0.48, 0.52],
-    oceanFoam: [1.0, 0.91, 0.81],
-    sunLight: [1.0, 0.66, 0.36],
-    moonLight: [0.28, 0.38, 0.62],
-    hemiSky: [0.7, 0.54, 0.58],
-    hemiGround: [0.32, 0.23, 0.18],
-    cloudTint: [1.0, 0.7, 0.48],
+    hour: 17.65, // Painterly Golden Hour (Gold -> Peach -> Rose-Lilac -> Deep Blue)
+    skyZenith: [0.12, 0.24, 0.54],
+    skyMid: [0.68, 0.48, 0.64],
+    skyHorizon: [1.0, 0.72, 0.44],
+    sunGlow: [1.0, 0.85, 0.52],
+    fog: [0.78, 0.63, 0.62],
+    oceanDeep: [0.045, 0.18, 0.37],
+    oceanShallow: [0.12, 0.54, 0.58],
+    oceanFoam: [1.0, 0.94, 0.88],
+    sunLight: [1.0, 0.76, 0.48],
+    moonLight: [0.32, 0.44, 0.7],
+    hemiSky: [0.74, 0.64, 0.74],
+    hemiGround: [0.36, 0.29, 0.24],
+    cloudTop: [1.0, 0.85, 0.68],
+    cloudBottom: [0.54, 0.44, 0.62],
   },
   {
-    hour: 19.1, // Deep Dusk / Violet Twilight
-    skyZenith: [0.05, 0.08, 0.22],
-    skyHorizon: [0.46, 0.22, 0.32],
-    sunGlow: [0.92, 0.38, 0.26],
-    fog: [0.21, 0.16, 0.28],
-    oceanDeep: [0.025, 0.075, 0.18],
-    oceanShallow: [0.08, 0.22, 0.32],
-    oceanFoam: [0.74, 0.66, 0.76],
-    sunLight: [0.85, 0.38, 0.28],
-    moonLight: [0.48, 0.62, 0.92],
-    hemiSky: [0.28, 0.24, 0.46],
-    hemiGround: [0.1, 0.09, 0.15],
-    cloudTint: [0.62, 0.36, 0.46],
+    hour: 19.05, // Soft Rose-Violet Twilight
+    skyZenith: [0.055, 0.1, 0.27],
+    skyMid: [0.34, 0.23, 0.45],
+    skyHorizon: [0.74, 0.42, 0.46],
+    sunGlow: [0.96, 0.56, 0.4],
+    fog: [0.32, 0.25, 0.4],
+    oceanDeep: [0.032, 0.1, 0.24],
+    oceanShallow: [0.095, 0.28, 0.4],
+    oceanFoam: [0.82, 0.76, 0.86],
+    sunLight: [0.9, 0.52, 0.38],
+    moonLight: [0.58, 0.72, 0.96],
+    hemiSky: [0.38, 0.34, 0.58],
+    hemiGround: [0.15, 0.14, 0.21],
+    cloudTop: [0.84, 0.56, 0.6],
+    cloudBottom: [0.24, 0.22, 0.4],
   },
   {
-    hour: 20.6, // Nightfall
-    skyZenith: [0.028, 0.06, 0.155],
-    skyHorizon: [0.085, 0.148, 0.285],
-    sunGlow: [0.42, 0.56, 0.85],
-    fog: [0.072, 0.125, 0.245],
-    oceanDeep: [0.022, 0.076, 0.182],
-    oceanShallow: [0.058, 0.23, 0.35],
-    oceanFoam: [0.7, 0.8, 0.93],
-    sunLight: [0.35, 0.42, 0.6],
-    moonLight: [0.7, 0.84, 1.0],
-    hemiSky: [0.23, 0.34, 0.6],
-    hemiGround: [0.09, 0.12, 0.18],
-    cloudTint: [0.28, 0.36, 0.54],
+    hour: 20.6, // Starlit Moonlit Night
+    skyZenith: [0.034, 0.076, 0.205],
+    skyMid: [0.072, 0.138, 0.305],
+    skyHorizon: [0.13, 0.22, 0.395],
+    sunGlow: [0.46, 0.62, 0.92],
+    fog: [0.098, 0.17, 0.31],
+    oceanDeep: [0.032, 0.11, 0.25],
+    oceanShallow: [0.088, 0.32, 0.46],
+    oceanFoam: [0.78, 0.87, 0.96],
+    sunLight: [0.38, 0.46, 0.66],
+    moonLight: [0.76, 0.88, 1.0],
+    hemiSky: [0.35, 0.48, 0.77],
+    hemiGround: [0.15, 0.18, 0.25],
+    cloudTop: [0.44, 0.56, 0.8],
+    cloudBottom: [0.15, 0.22, 0.38],
   },
   {
     hour: 24.0, // Midnight wrap
-    skyZenith: [0.025, 0.055, 0.145],
-    skyHorizon: [0.08, 0.14, 0.27],
-    sunGlow: [0.42, 0.56, 0.85],
-    fog: [0.068, 0.12, 0.235],
-    oceanDeep: [0.02, 0.072, 0.175],
-    oceanShallow: [0.055, 0.22, 0.34],
-    oceanFoam: [0.68, 0.78, 0.92],
-    sunLight: [0.35, 0.42, 0.6],
-    moonLight: [0.68, 0.82, 1.0],
-    hemiSky: [0.22, 0.33, 0.58],
-    hemiGround: [0.09, 0.12, 0.18],
-    cloudTint: [0.26, 0.34, 0.52],
+    skyZenith: [0.032, 0.072, 0.195],
+    skyMid: [0.068, 0.132, 0.295],
+    skyHorizon: [0.125, 0.215, 0.385],
+    sunGlow: [0.46, 0.62, 0.92],
+    fog: [0.095, 0.165, 0.305],
+    oceanDeep: [0.03, 0.105, 0.245],
+    oceanShallow: [0.085, 0.315, 0.455],
+    oceanFoam: [0.78, 0.86, 0.96],
+    sunLight: [0.38, 0.46, 0.66],
+    moonLight: [0.76, 0.88, 1.0],
+    hemiSky: [0.34, 0.47, 0.76],
+    hemiGround: [0.15, 0.18, 0.25],
+    cloudTop: [0.42, 0.54, 0.78],
+    cloudBottom: [0.14, 0.21, 0.37],
   },
 ];
 
@@ -209,11 +231,11 @@ function samplePalette(hours) {
 
   const span = Math.max(1e-5, k1.hour - k0.hour);
   const rawT = clamp((h - k0.hour) / span, 0, 1);
-  // Smooth cosine easing between keyframes
   const t = 0.5 - 0.5 * Math.cos(rawT * Math.PI);
 
   return {
     skyZenith: lerpColor(k0.skyZenith, k1.skyZenith, t),
+    skyMid: lerpColor(k0.skyMid, k1.skyMid, t),
     skyHorizon: lerpColor(k0.skyHorizon, k1.skyHorizon, t),
     sunGlow: lerpColor(k0.sunGlow, k1.sunGlow, t),
     fog: lerpColor(k0.fog, k1.fog, t),
@@ -224,19 +246,21 @@ function samplePalette(hours) {
     moonLight: lerpColor(k0.moonLight, k1.moonLight, t),
     hemiSky: lerpColor(k0.hemiSky, k1.hemiSky, t),
     hemiGround: lerpColor(k0.hemiGround, k1.hemiGround, t),
-    cloudTint: lerpColor(k0.cloudTint, k1.cloudTint, t),
+    cloudTop: lerpColor(k0.cloudTop, k1.cloudTop, t),
+    cloudBottom: lerpColor(k0.cloudBottom, k1.cloudBottom, t),
+    // Backwards-compatible alias
+    cloudTint: lerpColor(k0.cloudTop, k1.cloudTop, t),
   };
 }
 
 /**
  * Computes full celestial vectors, lighting intensities, and colors for any hour [0, 24).
- * Sun rises at ~06:00 (East/+X), peaks at 12:00 (South-East high sky), sets at ~18:00 (West-SW/-X,+Z).
  */
 export function getCelestialState(hours) {
   const h = normalizeHours(hours);
   const sunAngle = ((h - 6) / 24) * Math.PI * 2; // 0 at 06:00, PI/2 at 12:00, PI at 18:00
 
-  // Tilt the celestial arc toward South (+Z) so sunset rakes dramatically across the bay & lighthouse
+  // Tilt sun arc toward South (+Z) so golden hour illuminates bay, palms, and lighthouse
   const orbitTilt = 0.52;
   const sunX = Math.cos(sunAngle);
   const sunY = Math.sin(sunAngle);
@@ -245,11 +269,11 @@ export function getCelestialState(hours) {
   const sunLen = Math.hypot(sunX, sunY, sunZ) || 1;
   const sunDir = [sunX / sunLen, sunY / sunLen, sunZ / sunLen];
 
-  // Moon tracks nearly opposite the sun with a scenic southern elevation
-  const moonAngle = sunAngle + Math.PI + 0.14;
-  const moonX = Math.cos(moonAngle);
-  const moonY = Math.sin(moonAngle);
-  const moonZ = Math.sin(moonAngle) * 0.36 + 0.26;
+  // Scenic lunar arc gliding over the South-West ocean horizon at night (high at midnight)
+  const moonAngle = sunAngle + Math.PI;
+  const moonX = -Math.cos(moonAngle) * 0.62 - 0.34;
+  const moonY = Math.sin(moonAngle) * 0.92;
+  const moonZ = Math.sin(moonAngle) * 0.32 + 0.34;
   const moonLen = Math.hypot(moonX, moonY, moonZ) || 1;
   const moonDir = [moonX / moonLen, moonY / moonLen, moonZ / moonLen];
 
@@ -269,11 +293,13 @@ export function getCelestialState(hours) {
 
   // Key shadow-casting light switches smoothly between sun (day/dusk) and moon (night)
   const useMoonShadow = sunElevation < -0.02;
-  const sunLightIntensity = smoothstep(-0.06, 0.14, sunElevation) * (1.85 + 0.7 * smoothstep(0.15, 0.7, sunElevation));
-  const moonLightIntensity = smoothstep(-0.04, 0.22, moonElevation) * 0.92 * nightFactor;
+  const sunLightIntensity =
+    smoothstep(-0.06, 0.14, sunElevation) * (1.9 + 0.65 * smoothstep(0.15, 0.7, sunElevation));
+  const moonLightIntensity = smoothstep(-0.04, 0.22, moonElevation) * 1.22 * nightFactor;
 
-  const hemiIntensity = lerp(0.52, 0.96, dayFactor) + sunsetFactor * 0.24;
-  const fogDensity = lerp(0.0020, 0.00145, dayFactor) + sunsetFactor * 0.00042;
+  // Generous twilight & moonlight ambient fill so night landscapes remain legible and poetic
+  const hemiIntensity = lerp(0.74, 0.98, dayFactor) + sunsetFactor * 0.22;
+  const fogDensity = lerp(0.00175, 0.00142, dayFactor) + sunsetFactor * 0.00034;
 
   const palette = samplePalette(h);
   const phase = getTimePhase(h);
