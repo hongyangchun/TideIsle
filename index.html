@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>TideIsle · 潮屿 3D 海岛互动体验</title>
+    <meta
+      name="description"
+      content="TideIsle 潮屿：基于 Three.js 全程序化打造的 3D 海岛互动体验，包含昼夜循环、自定义 GLSL 动态海浪、6 个电影机位与 Web Audio 合成海浪海鸥音效。"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas" aria-label="TideIsle 3D 互动海岛场景画布"></canvas>
+
+      <div id="hud" class="hud" role="region" aria-label="海岛控制面板">
+        <header class="hud-top">
+          <div class="glass-card brand-card">
+            <div class="brand-row">
+              <h1 class="brand-title">潮屿</h1>
+              <span class="brand-en">TideIsle</span>
+            </div>
+            <p class="brand-sub">3D 程序化海岛 · 昼夜与潮汐沙盘</p>
+          </div>
+
+          <div class="controls-wrapper">
+            <div id="controls-panel" class="glass-card controls-panel">
+              <div class="control-group control-group-time">
+                <div class="time-readout" aria-live="off">
+                  <span id="time-text" class="time-clock">17:21</span>
+                  <span class="time-phase">
+                    <span id="phase-zh">黄昏</span>
+                    <span id="phase-en" class="time-phase-en">Golden Hour</span>
+                  </span>
+                </div>
+                <button
+                  id="play-pause-btn"
+                  type="button"
+                  class="hud-btn hud-btn-icon"
+                  aria-label="暂停昼夜循环 (Space)"
+                  aria-pressed="false"
+                  title="暂停/继续昼夜循环 (Space)"
+                >
+                  <span id="play-pause-icon" aria-hidden="true">❚❚</span>
+                </button>
+                <input
+                  id="time-slider"
+                  class="hud-slider hud-slider-time"
+                  type="range"
+                  min="0"
+                  max="24"
+                  step="0.05"
+                  value="17.35"
+                  aria-label="调整海岛时间（0 至 24 小时）"
+                />
+              </div>
+
+              <span class="control-divider" aria-hidden="true"></span>
+
+              <div class="control-group control-group-audio">
+                <button
+                  id="audio-btn"
+                  type="button"
+                  class="hud-btn"
+                  aria-label="开启海浪与海鸥音效 (M)"
+                  aria-pressed="false"
+                  title="切换海浪与海鸥音效 (M)"
+                >
+                  <span id="audio-icon" aria-hidden="true">🔇</span>
+                  <span id="audio-label">已静音</span>
+                </button>
+                <input
+                  id="volume-slider"
+                  class="hud-slider hud-slider-volume"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.02"
+                  value="0.72"
+                  aria-label="调整主音量"
+                />
+              </div>
+
+              <span class="control-divider" aria-hidden="true"></span>
+
+              <div class="control-group control-group-actions">
+                <button
+                  id="reset-cam-btn"
+                  type="button"
+                  class="hud-btn hud-btn-icon"
+                  aria-label="重置当前机位 (R)"
+                  title="重置当前机位 (R)"
+                >
+                  ↺
+                </button>
+                <button
+                  id="hide-hud-btn"
+                  type="button"
+                  class="hud-btn hud-btn-icon"
+                  aria-label="隐藏界面 (H)"
+                  title="隐藏界面 (H)"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <footer class="hud-bottom">
+          <p id="camera-desc" class="camera-caption">海湾全景 · Bay Aerial Panorama</p>
+          <nav
+            id="camera-bar"
+            class="glass-card camera-dock"
+            aria-label="6 个电影机位切换"
+          ></nav>
+          <p class="shortcut-hint">
+            1–6 切换机位 · Space 暂停昼夜 · M 切换音效 · R 重置视角 · H 隐藏界面 · 拖拽/滚轮自由观察
+          </p>
+        </footer>
+      </div>
+
+      <button
+        id="restore-hud-btn"
+        type="button"
+        class="restore-hud-btn"
+        hidden
+        aria-hidden="true"
+        aria-label="显示控制界面 (H)"
+      >
+        显示界面 (H)
+      </button>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
