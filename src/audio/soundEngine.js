@@ -1,8 +1,8 @@
 /**
  * 100% Web Audio API procedural soundscape for TideIsle:
- * 1) Multi-layered ocean surf + shoreline wash + soft coastal breeze
+ * 1) Multi-layered ocean surf + shoreline wash + soft coastal breeze (seamless crossfaded loop)
  * 2) Expressive FM/glide synthesized seagull calls with stereo drift & day/night pacing
- * Respects browser autoplay rules and degrades gracefully if AudioContext is unavailable.
+ * Respects browser & iOS Safari autoplay rules, serializes state transitions, and degrades gracefully.
  */
 
 import {
@@ -12,13 +12,19 @@ import {
 } from '../data/audioParams.js';
 import { clamp } from '../data/islandMath.js';
 
-function createStereoPinkNoiseBuffer(ctx, durationSec = 5) {
-  const sampleRate = ctx.sampleRate;
-  const length = Math.floor(sampleRate * durationSec);
+/**
+ * Generates a truly seamless stereo pink-noise buffer using equal-power overlap-add
+ * crossfading (no zero-volume dips at loop boundaries).
+ */
+function createSeamlessStereoPinkNoiseBuffer(ctx, durationSec = 5) {
+  const sampleRate = ctx.sampleRate || 44100;
+  const length = Math.max(2048, Math.floor(sampleRate * durationSec));
+  const xfade = Math.min(4096, Math.floor(length * 0.1));
+  const totalGen = length + xfade;
   const buffer = ctx.createBuffer(2, length, sampleRate);
 
   for (let ch = 0; ch < 2; ch += 1) {
-    const out = buffer.getChannelData(ch);
+    const raw = new Float32Array(totalGen);
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
@@ -27,7 +33,7 @@ function createStereoPinkNoiseBuffer(ctx, durationSec = 5) {
     let b5 = 0;
     let b6 = 0;
 
-    for (let i = 0; i < length; i += 1) {
+    for (let i = 0; i < totalGen; i += 1) {
       const white = Math.random() * 2 - 1;
       b0 = 0.99886 * b0 + white * 0.0555179;
       b1 = 0.99332 * b1 + white * 0.0750759;
@@ -37,22 +43,34 @@ function createStereoPinkNoiseBuffer(ctx, durationSec = 5) {
       b5 = -0.7616 * b5 - white * 0.016898;
       const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.055;
       b6 = white * 0.115926;
+      raw[i] = clamp(pink, -1, 1);
+    }
 
-      // Cross-fade edges for seamless loop click prevention
-      const fadeSamples = Math.min(2048, length >> 3);
-      let env = 1;
-      if (i < fadeSamples) env = i / fadeSamples;
-      else if (i > length - fadeSamples) env = (length - i) / fadeSamples;
-
-      out[i] = clamp(pink * env, -1, 1);
+    const out = buffer.getChannelData(ch);
+    for (let i = 0; i < length; i += 1) {
+      if (i < xfade) {
+        // Equal-power blend of tail [length..length+xfade) into head [0..xfade)
+        const t = i / xfade;
+        const headGain = Math.sin(t * Math.PI * 0.5);
+        const tailGain = Math.cos(t * Math.PI * 0.5);
+        out[i] = clamp(raw[i] * headGain + raw[length + i] * tailGain, -1, 1);
+      } else {
+        out[i] = raw[i];
+      }
     }
   }
   return buffer;
 }
 
-export function createSoundEngine(onStateChange) {
+export function createSoundEngine(onStateChange, deps = {}) {
   const AudioCtx =
-    typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
+    deps.AudioContextCtor !== undefined
+      ? deps.AudioContextCtor
+      : typeof window !== 'undefined'
+        ? window.AudioContext || window.webkitAudioContext
+        : null;
+  const setTimer = deps.setTimeoutFn || setTimeout;
+  const clearTimer = deps.clearTimeoutFn || clearTimeout;
 
   const supported = Boolean(AudioCtx);
   let ctx = null;
@@ -66,16 +84,20 @@ export function createSoundEngine(onStateChange) {
   let gullBus = null;
 
   let initialized = false;
-  let muted = true; // Starts muted until first user gesture or toggle
+  let disposed = false;
+  let muted = true; // Starts muted until user gesture or explicit toggle
   let userExplicitlyMuted = false;
   let volume = 0.72;
   let currentDayFactor = 0.65;
   let gullTimerId = null;
 
-  function emitState() {
-    if (typeof onStateChange === 'function') {
-      onStateChange(getState());
-    }
+  // Serialized async state-transition queue to prevent enable()/mute() races
+  let pendingOp = Promise.resolve();
+
+  function enqueue(fn) {
+    const next = pendingOp.then(fn, fn);
+    pendingOp = next.catch(() => {});
+    return next;
   }
 
   function getState() {
@@ -83,21 +105,36 @@ export function createSoundEngine(onStateChange) {
       supported,
       initialized,
       muted,
+      userExplicitlyMuted,
       volume,
       contextState: ctx ? ctx.state : 'uninitialized',
       masterGainValue: masterGain ? Number(masterGain.gain.value.toFixed(4)) : 0,
+      hasActiveGullTimer: gullTimerId !== null,
     };
   }
 
+  function emitState() {
+    if (typeof onStateChange === 'function') {
+      onStateChange(getState());
+    }
+  }
+
+  function stopSeagullSchedule() {
+    if (gullTimerId !== null) {
+      clearTimer(gullTimerId);
+      gullTimerId = null;
+    }
+  }
+
   function buildGraph() {
-    if (!supported || initialized) return true;
+    if (!supported || initialized || disposed) return initialized;
     try {
       ctx = new AudioCtx();
     } catch {
       return false;
     }
 
-    const noiseBuffer = createStereoPinkNoiseBuffer(ctx, 5);
+    const noiseBuffer = createSeamlessStereoPinkNoiseBuffer(ctx, 5);
     const params = getOceanSoundParams(currentDayFactor, volume, false);
 
     masterGain = ctx.createGain();
@@ -182,12 +219,11 @@ export function createSoundEngine(onStateChange) {
     washLfo.start();
 
     initialized = true;
-    scheduleNextSeagull();
     return true;
   }
 
   function playSeagullCall() {
-    if (!initialized || !ctx || muted || ctx.state !== 'running') return;
+    if (!initialized || !ctx || muted || disposed || ctx.state !== 'running') return;
 
     const spec = generateSeagullCallSpec(currentDayFactor);
     const now = ctx.currentTime;
@@ -217,7 +253,6 @@ export function createSoundEngine(onStateChange) {
       osc2.frequency.exponentialRampToValueAtTime(note.peakFreqHz * 1.98, tPeak);
       osc2.frequency.exponentialRampToValueAtTime(note.endFreqHz * 1.95, tEnd);
 
-      // Raspy coastal gull vibrato FM
       const vib = ctx.createOscillator();
       vib.type = 'sine';
       vib.frequency.value = note.vibratoHz;
@@ -225,7 +260,6 @@ export function createSoundEngine(onStateChange) {
       vibGain.gain.value = note.vibratoDepthHz;
       vib.connect(vibGain).connect(osc1.frequency);
 
-      // Nasal avian formant filter
       const formant = ctx.createBiquadFilter();
       formant.type = 'bandpass';
       formant.frequency.setValueAtTime(note.peakFreqHz * 1.15, t0);
@@ -254,11 +288,12 @@ export function createSoundEngine(onStateChange) {
   }
 
   function scheduleNextSeagull() {
-    if (gullTimerId !== null) {
-      clearTimeout(gullTimerId);
-    }
+    stopSeagullSchedule();
+    if (disposed || muted || !initialized || !ctx || ctx.state !== 'running') return;
     const delayMs = getSeagullCallIntervalMs(currentDayFactor);
-    gullTimerId = setTimeout(() => {
+    gullTimerId = setTimer(() => {
+      gullTimerId = null;
+      if (disposed || muted || !ctx || ctx.state !== 'running') return;
       playSeagullCall();
       scheduleNextSeagull();
     }, delayMs);
@@ -281,8 +316,8 @@ export function createSoundEngine(onStateChange) {
     breezeGain.gain.setTargetAtTime(params.breezeGain, now, 0.4);
   }
 
-  async function enable() {
-    if (!supported) {
+  async function doEnable() {
+    if (!supported || disposed) {
       emitState();
       return getState();
     }
@@ -293,25 +328,38 @@ export function createSoundEngine(onStateChange) {
         return getState();
       }
     }
-    muted = false;
-    userExplicitlyMuted = false;
+
     try {
       if (ctx.state !== 'running') {
         await ctx.resume();
       }
     } catch {
-      // Ignore autoplay errors until direct gesture
+      // Autoplay blocked or resume rejected: keep muted = true so state matches real AudioContext
     }
-    applyAudioParams(0.55);
+
+    if (disposed) return getState();
+
+    if (ctx.state === 'running') {
+      muted = false;
+      userExplicitlyMuted = false;
+      applyAudioParams(0.55);
+      scheduleNextSeagull();
+    } else {
+      muted = true;
+      stopSeagullSchedule();
+    }
+
     emitState();
     return getState();
   }
 
-  async function mute() {
+  async function doMute() {
     muted = true;
     userExplicitlyMuted = true;
-    if (initialized && ctx) {
-      applyAudioParams(0.18);
+    stopSeagullSchedule();
+
+    if (initialized && ctx && !disposed) {
+      applyAudioParams(0.16);
       try {
         if (ctx.state === 'running') {
           await ctx.suspend();
@@ -320,22 +368,38 @@ export function createSoundEngine(onStateChange) {
         // Ignore suspend errors
       }
     }
+
     emitState();
     return getState();
   }
 
-  async function toggleMute() {
-    if (muted || !initialized || (ctx && ctx.state !== 'running')) {
-      return enable();
-    }
-    return mute();
+  function enable() {
+    return enqueue(doEnable);
+  }
+
+  function mute() {
+    return enqueue(doMute);
+  }
+
+  function toggleMute() {
+    return enqueue(async () => {
+      if (muted || !initialized || (ctx && ctx.state !== 'running')) {
+        return doEnable();
+      }
+      return doMute();
+    });
   }
 
   function handleFirstUserGesture() {
-    if (!supported || userExplicitlyMuted || (!muted && initialized && ctx && ctx.state === 'running')) {
-      return;
-    }
-    enable();
+    return enqueue(async () => {
+      if (!supported || disposed || userExplicitlyMuted) {
+        return getState();
+      }
+      if (!muted && initialized && ctx && ctx.state === 'running') {
+        return getState();
+      }
+      return doEnable();
+    });
   }
 
   function setVolume(nextVol) {
@@ -354,11 +418,9 @@ export function createSoundEngine(onStateChange) {
   }
 
   function dispose() {
-    if (gullTimerId !== null) {
-      clearTimeout(gullTimerId);
-      gullTimerId = null;
-    }
-    if (ctx && ctx.state !== 'closed') {
+    disposed = true;
+    stopSeagullSchedule();
+    if (ctx && ctx.state !== 'closed' && typeof ctx.close === 'function') {
       ctx.close().catch(() => {});
     }
   }

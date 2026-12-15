@@ -1,12 +1,12 @@
 :root {
-  --glass-bg: rgba(11, 18, 28, 0.54);
-  --glass-bg-strong: rgba(11, 18, 28, 0.72);
+  --glass-bg: rgba(11, 18, 28, 0.56);
+  --glass-bg-strong: rgba(11, 18, 28, 0.74);
   --glass-border: rgba(255, 245, 230, 0.16);
-  --glass-border-active: rgba(247, 198, 118, 0.72);
+  --glass-border-active: rgba(247, 198, 118, 0.76);
   --text-primary: rgba(249, 246, 240, 0.96);
-  --text-secondary: rgba(220, 226, 236, 0.74);
+  --text-secondary: rgba(224, 230, 240, 0.78);
   --accent: #f3c173;
-  --accent-soft: rgba(243, 193, 115, 0.2);
+  --accent-soft: rgba(243, 193, 115, 0.22);
   --focus-ring: #ffe0a3;
   --radius-lg: 16px;
   --radius-md: 12px;
@@ -63,12 +63,15 @@ body {
   justify-content: space-between;
   padding: max(16px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
-  transition: opacity 0.35s ease, transform 0.35s ease;
+  visibility: visible;
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s linear 0s;
 }
 
 .hud.hud-hidden {
   opacity: 0;
   transform: translateY(8px);
+  visibility: hidden;
+  transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s linear 0.3s;
 }
 
 .hud.hud-hidden * {
@@ -121,7 +124,7 @@ body {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--accent);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .brand-sub {
@@ -138,10 +141,6 @@ body {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-}
-
-.mobile-toggle-btn {
-  display: none;
 }
 
 .controls-panel {
@@ -197,11 +196,11 @@ body {
 .hud-btn {
   appearance: none;
   border: 1px solid var(--glass-border);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.07);
   color: var(--text-primary);
   border-radius: var(--radius-md);
-  height: 32px;
-  padding: 0 10px;
+  height: 34px;
+  padding: 0 11px;
   font-size: 12px;
   font-family: inherit;
   display: inline-flex;
@@ -214,8 +213,8 @@ body {
 }
 
 .hud-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 245, 230, 0.34);
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 245, 230, 0.36);
 }
 
 .hud-btn:active {
@@ -229,7 +228,7 @@ body {
 }
 
 .hud-btn-icon {
-  width: 32px;
+  width: 34px;
   padding: 0;
   font-size: 13px;
 }
@@ -247,7 +246,7 @@ body {
   appearance: none;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.24);
   cursor: pointer;
 }
 
@@ -262,8 +261,8 @@ body {
 .hud-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--accent);
   border: 2px solid #162130;
@@ -276,8 +275,8 @@ body {
 }
 
 .hud-slider::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--accent);
   border: 2px solid #162130;
@@ -289,7 +288,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .camera-caption {
@@ -297,14 +296,14 @@ body {
   margin: 0;
   font-size: 12px;
   color: var(--text-primary);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
-  background: rgba(9, 15, 24, 0.36);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  padding: 4px 12px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+  background: rgba(9, 15, 24, 0.48);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 4px 14px;
   border-radius: var(--radius-pill);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  max-width: min(92vw, 680px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  max-width: min(92vw, 700px);
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -322,7 +321,7 @@ body {
 .cam-btn {
   appearance: none;
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-primary);
   border-radius: 10px;
   padding: 7px 12px;
@@ -337,15 +336,15 @@ body {
 }
 
 .cam-btn:hover {
-  background: rgba(255, 255, 255, 0.13);
-  border-color: rgba(255, 245, 230, 0.24);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 245, 230, 0.26);
 }
 
 .cam-btn.is-active {
   background: var(--accent-soft);
   border-color: var(--glass-border-active);
   color: #fffaf0;
-  box-shadow: 0 0 14px rgba(243, 193, 115, 0.22);
+  box-shadow: 0 0 14px rgba(243, 193, 115, 0.24);
 }
 
 .cam-num {
@@ -370,8 +369,14 @@ body {
 .shortcut-hint {
   margin: 0;
   font-size: 11px;
-  color: rgba(235, 240, 248, 0.64);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  color: rgba(244, 247, 252, 0.86);
+  background: rgba(9, 15, 24, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
   letter-spacing: 0.03em;
 }
 
@@ -388,8 +393,9 @@ body {
   -webkit-backdrop-filter: blur(12px);
   color: var(--text-primary);
   border-radius: var(--radius-pill);
-  padding: 8px 14px;
-  font-size: 12px;
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 12.5px;
   font-family: inherit;
   cursor: pointer;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
@@ -469,6 +475,17 @@ body {
     justify-content: space-between;
   }
 
+  .hud-btn {
+    height: 40px;
+    min-width: 40px;
+    padding: 0 12px;
+  }
+
+  .hud-btn-icon {
+    width: 40px;
+    padding: 0;
+  }
+
   .hud-slider-time {
     flex: 1;
     min-width: 90px;
@@ -485,9 +502,14 @@ body {
   }
 
   .camera-caption {
-    font-size: 11px;
-    padding: 3px 10px;
+    font-size: 11.5px;
+    padding: 4px 12px;
     max-width: 94vw;
+    white-space: normal;
+  }
+
+  .caption-detail {
+    display: none;
   }
 
   .camera-dock {
@@ -500,6 +522,7 @@ body {
 
   .cam-btn {
     justify-content: center;
+    min-height: 40px;
     padding: 7px 4px;
     font-size: 11.5px;
     gap: 4px;

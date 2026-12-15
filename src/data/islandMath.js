@@ -194,10 +194,10 @@ export function getIslandHeight(x, z) {
   const cotFlat = 1 - smoothstep(2.4, 5.8, cotDist);
   h = lerp(h, 8.6, cotFlat * 0.75);
 
-  // Gently level the beach campfire clearing on warm dry sand
+  // Gently level the beach campfire clearing with a wide smooth blend (avoids creating a steep rear cliff step)
   const campDist = Math.hypot(x - LANDMARKS.campfire.x, z - LANDMARKS.campfire.z);
-  const campFlat = 1 - smoothstep(2.5, 6.0, campDist);
-  h = lerp(h, 1.85, campFlat * 0.7);
+  const campFlat = 1 - smoothstep(2.8, 9.2, campDist);
+  h = lerp(h, 2.2, campFlat * 0.48);
 
   return h;
 }

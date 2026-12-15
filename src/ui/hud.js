@@ -1,5 +1,29 @@
 import { CAMERA_PRESETS } from '../data/cameras.js';
 
+const FORM_CONTROL_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+
+/**
+ * Pure helper determining whether global single-key shortcuts should be ignored
+ * because a form control or editable region currently holds focus.
+ */
+export function shouldIgnoreGlobalShortcut(activeElement) {
+  if (!activeElement) return false;
+  const tag = typeof activeElement.tagName === 'string' ? activeElement.tagName.toUpperCase() : '';
+  if (FORM_CONTROL_TAGS.has(tag)) return true;
+  if (activeElement.isContentEditable) return true;
+  return false;
+}
+
+/**
+ * Pure helper determining whether programmatic time updates should avoid overwriting
+ * the time range slider while the user is scrubbing via pointer or keyboard arrows.
+ */
+export function shouldSyncTimeSlider({ isScrubbing, isSliderFocused, nowMs, lastManualInputMs, holdMs = 700 }) {
+  if (isScrubbing || isSliderFocused) return false;
+  if (nowMs - lastManualInputMs < holdMs) return false;
+  return true;
+}
+
 /**
  * Wires the restrained cinematic HUD controls, keyboard shortcuts, and state sync.
  */
@@ -20,10 +44,9 @@ export function createHud(callbacks) {
   const hideHudBtn = document.getElementById('hide-hud-btn');
   const cameraBar = document.getElementById('camera-bar');
   const cameraDescEl = document.getElementById('camera-desc');
-  const mobileControlsToggle = document.getElementById('mobile-controls-toggle');
-  const controlsPanel = document.getElementById('controls-panel');
 
   let isScrubbingTime = false;
+  let lastManualTimeInputMs = -Infinity;
   let hudHidden = false;
   const cameraButtons = [];
 
@@ -45,18 +68,33 @@ export function createHud(callbacks) {
     cameraButtons.push(btn);
   }
 
-  // Time scrubber events
-  timeSlider.addEventListener('pointerdown', () => {
-    isScrubbingTime = true;
-  });
-  timeSlider.addEventListener('pointerup', () => {
+  // Time scrubber pointer & keyboard tracking (releases reliably even if pointer ends outside slider)
+  const releaseTimeScrub = () => {
     isScrubbingTime = false;
+  };
+
+  timeSlider.addEventListener('pointerdown', (e) => {
+    isScrubbingTime = true;
+    lastManualTimeInputMs = performance.now();
+    if (typeof timeSlider.setPointerCapture === 'function' && e.pointerId !== undefined) {
+      try {
+        timeSlider.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic events
+      }
+    }
   });
+  window.addEventListener('pointerup', releaseTimeScrub);
+  window.addEventListener('pointercancel', releaseTimeScrub);
+  timeSlider.addEventListener('blur', releaseTimeScrub);
+
   timeSlider.addEventListener('change', () => {
     isScrubbingTime = false;
+    lastManualTimeInputMs = performance.now();
     callbacks.onSetTime(parseFloat(timeSlider.value));
   });
   timeSlider.addEventListener('input', () => {
+    lastManualTimeInputMs = performance.now();
     callbacks.onSetTime(parseFloat(timeSlider.value));
   });
 
@@ -80,25 +118,24 @@ export function createHud(callbacks) {
   function setHudHidden(hidden) {
     hudHidden = Boolean(hidden);
     hudRoot.classList.toggle('hud-hidden', hudHidden);
+    hudRoot.setAttribute('aria-hidden', String(hudHidden));
+    if ('inert' in hudRoot) {
+      hudRoot.inert = hudHidden;
+    }
     restoreHudBtn.hidden = !hudHidden;
     restoreHudBtn.setAttribute('aria-hidden', String(!hudHidden));
+    if (hudHidden && hudRoot.contains(document.activeElement)) {
+      restoreHudBtn.focus();
+    }
   }
 
   hideHudBtn.addEventListener('click', () => setHudHidden(true));
   restoreHudBtn.addEventListener('click', () => setHudHidden(false));
 
-  if (mobileControlsToggle && controlsPanel) {
-    mobileControlsToggle.addEventListener('click', () => {
-      const expanded = controlsPanel.classList.toggle('is-open');
-      mobileControlsToggle.setAttribute('aria-expanded', String(expanded));
-    });
-  }
-
   // Keyboard shortcuts: 1-6 camera, Space day/night play-pause, M mute, R reset, H hide HUD
   function handleKeyDown(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' && e.code === 'Space') return;
+    if (shouldIgnoreGlobalShortcut(document.activeElement)) return;
 
     if (e.key >= '1' && e.key <= '6') {
       e.preventDefault();
@@ -133,9 +170,17 @@ export function createHud(callbacks) {
     timeTextEl.textContent = celestial.formattedTime;
     phaseZhEl.textContent = celestial.phase.zh;
     phaseEnEl.textContent = celestial.phase.en;
-    if (!isScrubbingTime) {
+
+    const canSyncSlider = shouldSyncTimeSlider({
+      isScrubbing: isScrubbingTime,
+      isSliderFocused: document.activeElement === timeSlider,
+      nowMs: performance.now(),
+      lastManualInputMs: lastManualTimeInputMs,
+    });
+    if (canSyncSlider) {
       timeSlider.value = celestial.hours.toFixed(2);
     }
+
     playPauseBtn.setAttribute('aria-pressed', String(!isPlaying));
     playPauseBtn.setAttribute('aria-label', isPlaying ? '暂停昼夜循环 (Space)' : '继续昼夜循环 (Space)');
     playPauseIcon.textContent = isPlaying ? '❚❚' : '▶';
@@ -148,7 +193,7 @@ export function createHud(callbacks) {
       cameraButtons[i].setAttribute('aria-pressed', String(active));
     }
     if (cameraDescEl) {
-      cameraDescEl.textContent = `${preset.name} · ${preset.en} — ${preset.description}`;
+      cameraDescEl.innerHTML = `<span class="caption-title">${preset.name} · ${preset.en}</span><span class="caption-detail"> — ${preset.description}</span>`;
     }
   }
 
@@ -174,8 +219,11 @@ export function createHud(callbacks) {
     updateCameraUI,
     updateAudioUI,
     setHudHidden,
+    getDebugState: () => ({ isScrubbingTime, hudHidden }),
     dispose: () => {
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerup', releaseTimeScrub);
+      window.removeEventListener('pointercancel', releaseTimeScrub);
     },
   };
 }

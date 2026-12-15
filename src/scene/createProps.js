@@ -82,11 +82,13 @@ function createBeamMaterial() {
       varying vec3 vViewDir;
       void main() {
         // vUv.y = 1 near lantern tip, 0 at far open cone end
-        float axial = pow(clamp(vUv.y, 0.0, 1.0), 1.45) * smoothstep(0.0, 0.16, vUv.y);
-        float edge = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 1.35);
+        float axial = pow(max(clamp(vUv.y, 0.0, 1.0), 1e-4), 1.45) * smoothstep(0.0, 0.16, vUv.y);
+        float edge = pow(max(abs(dot(normalize(vNormal), normalize(vViewDir))), 1e-4), 1.35);
         float alpha = axial * edge * uIntensity * 0.34;
         if (alpha < 0.002) discard;
         gl_FragColor = vec4(uColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
@@ -155,13 +157,13 @@ function createLighthouseAndCottage(disposables) {
   towerGroup.add(shaft);
   disposables.push(shaftGeo);
 
-  // Small arched tower windows (3 staggered up the shaft)
-  const slotGeo = new THREE.BoxGeometry(0.42, 0.75, 0.35);
+  // Small arched tower windows (recessed cleanly inside tapered shaft contour)
+  const slotGeo = new THREE.BoxGeometry(0.4, 0.72, 0.28);
   disposables.push(slotGeo);
   const slotSpecs = [
-    { y: 4.5, a: 0.6, r: 2.18 },
-    { y: 7.4, a: 2.4, r: 1.94 },
-    { y: 10.1, a: -0.9, r: 1.74 },
+    { y: 4.5, a: 0.6, r: 2.02 },
+    { y: 7.4, a: 2.4, r: 1.79 },
+    { y: 10.1, a: -0.9, r: 1.61 },
   ];
   for (const s of slotSpecs) {
     const win = new THREE.Mesh(slotGeo, windowGlowMat);
@@ -251,11 +253,14 @@ function createLighthouseAndCottage(disposables) {
   beamGeo.rotateX(-Math.PI / 2);
   disposables.push(beamGeo, beamMat);
 
+  // Negative X rotation dips the -Z cone mouth gently downward toward the ocean surface
   const beam1 = new THREE.Mesh(beamGeo, beamMat);
-  beam1.rotation.x = 0.08; // slight downward tilt toward sea
+  beam1.rotation.x = -0.08;
+  beam1.renderOrder = 3;
   const beam2 = new THREE.Mesh(beamGeo, beamMat);
   beam2.rotation.y = Math.PI;
-  beam2.rotation.x = 0.08;
+  beam2.rotation.x = -0.08;
+  beam2.renderOrder = 3;
   beamRig.add(beam1, beam2);
 
   // Local warm point light illuminating the lantern deck & nearby roof at night
@@ -290,12 +295,7 @@ function createLighthouseAndCottage(disposables) {
   walls.receiveShadow = true;
   cottage.add(walls);
 
-  // Pitched gabled roof (triangular prism via 4-sided cone/cylinder)
-  const roofGeo = new THREE.CylinderGeometry(0.01, 3.4, 5.7, 3);
-  roofGeo.rotateZ(Math.PI / 2);
-  roofGeo.rotateX(Math.PI / 6);
-  // Simpler crisp pitched roof built from two angled slabs for clean eaves
-  roofGeo.dispose();
+  // Crisp pitched roof built from two angled slabs for clean eaves
   const roofSlopeGeo = new THREE.BoxGeometry(5.65, 0.22, 2.65);
   const roofL = new THREE.Mesh(roofSlopeGeo, roofMat);
   roofL.position.set(0, 4.18, -1.04);
@@ -475,11 +475,16 @@ function createJettyAndBoat(disposables) {
   boat.position.set(boatPos.x, 0.05, boatPos.z);
   group.add(boat);
 
-  const hullMat = new THREE.MeshStandardMaterial({ color: '#8e4c32', roughness: 0.78 });
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: '#8e4c32',
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+  });
+  const floorboardMat = new THREE.MeshStandardMaterial({ color: '#5b3d26', roughness: 0.9 });
   const trimMat = new THREE.MeshStandardMaterial({ color: '#e5d8c3', roughness: 0.72 });
-  disposables.push(hullMat, trimMat);
+  disposables.push(hullMat, floorboardMat, trimMat);
 
-  // Sculpted tapered open boat hull (half-stretched sphere shell)
+  // Sculpted tapered open boat hull (DoubleSide so interior shell is solid from overhead views)
   const hullGeo = new THREE.SphereGeometry(1.15, 18, 12, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52);
   hullGeo.scale(1.0, 0.68, 2.25);
   const hull = new THREE.Mesh(hullGeo, hullMat);
@@ -487,6 +492,16 @@ function createJettyAndBoat(disposables) {
   hull.castShadow = true;
   hull.receiveShadow = true;
   boat.add(hull);
+
+  // Solid wooden inner floorboard deck inside the hull
+  const deckFloorGeo = new THREE.CircleGeometry(0.95, 18);
+  deckFloorGeo.rotateX(-Math.PI / 2);
+  deckFloorGeo.scale(0.95, 1, 2.02);
+  const deckFloor = new THREE.Mesh(deckFloorGeo, floorboardMat);
+  deckFloor.position.y = 0.02;
+  deckFloor.receiveShadow = true;
+  boat.add(deckFloor);
+  disposables.push(deckFloorGeo);
 
   // Gunwale rim
   const rimGeo = new THREE.TorusGeometry(1.14, 0.075, 8, 26);
@@ -605,8 +620,9 @@ function createCampfire(disposables) {
 
   const b2WorldY = getIslandHeight(pos.x + 2.0, pos.z + 1.4);
   const bench2 = new THREE.Mesh(benchGeo, driftwoodMat);
-  bench2.position.set(2.0, b2WorldY - groundY + 0.14, 1.4);
+  bench2.position.set(2.0, b2WorldY - groundY + 0.06, 1.4);
   bench2.rotation.y = -0.62;
+  bench2.rotation.z = -0.09;
   bench2.castShadow = true;
   bench2.receiveShadow = true;
   group.add(bench1, bench2);
@@ -649,6 +665,8 @@ function createCampfire(disposables) {
         float alpha = taper * smoothstep(0.0, 0.14, h) * uPower * 0.92;
         if (alpha < 0.02) discard;
         gl_FragColor = vec4(col * 1.4, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
@@ -660,13 +678,29 @@ function createCampfire(disposables) {
   const flameOuterGeo = new THREE.ConeGeometry(0.55, 1.65, 12, 8, true);
   const flameOuter = new THREE.Mesh(flameOuterGeo, flameMat);
   flameOuter.position.y = 0.92;
+  flameOuter.renderOrder = 3;
 
   const flameInnerGeo = new THREE.ConeGeometry(0.32, 1.15, 10, 6, true);
   const flameInner = new THREE.Mesh(flameInnerGeo, flameMat);
   flameInner.position.y = 0.72;
   flameInner.rotation.y = 1.1;
+  flameInner.renderOrder = 3;
   group.add(flameOuter, flameInner);
   disposables.push(flameMat, flameOuterGeo, flameInnerGeo);
+
+  // Soft circular glowing sprite texture for campfire sparks (prevents square pixel points)
+  const sparkCanvas = document.createElement('canvas');
+  sparkCanvas.width = 64;
+  sparkCanvas.height = 64;
+  const sCtx = sparkCanvas.getContext('2d');
+  const sGrad = sCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  sGrad.addColorStop(0, 'rgba(255, 250, 210, 1)');
+  sGrad.addColorStop(0.35, 'rgba(255, 178, 66, 0.9)');
+  sGrad.addColorStop(1, 'rgba(255, 110, 20, 0)');
+  sCtx.fillStyle = sGrad;
+  sCtx.fillRect(0, 0, 64, 64);
+  const sparkTex = new THREE.CanvasTexture(sparkCanvas);
+  sparkTex.colorSpace = THREE.SRGBColorSpace;
 
   // Rising glowing campfire sparks with independent phase & drift seeds
   const sparkCount = 26;
@@ -683,16 +717,18 @@ function createCampfire(disposables) {
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
   const sparkMat = new THREE.PointsMaterial({
-    color: '#ffae42',
-    size: 0.18,
+    color: '#ffbe58',
+    map: sparkTex,
+    size: 0.34,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.95,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const sparks = new THREE.Points(sparkGeo, sparkMat);
+  sparks.renderOrder = 3;
   group.add(sparks);
-  disposables.push(sparkGeo, sparkMat);
+  disposables.push(sparkGeo, sparkMat, sparkTex);
 
   const fireLight = new THREE.PointLight('#ff8630', 4, 36, 1.4);
   fireLight.position.set(0, 1.65, 0);
@@ -1352,6 +1388,8 @@ function createFireflies(disposables) {
         float glow = exp(-d * d * 18.0);
         vec3 col = mix(vec3(0.65, 1.0, 0.35), vec3(1.0, 0.94, 0.52), glow);
         gl_FragColor = vec4(col, glow * vPulse);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
@@ -1361,6 +1399,7 @@ function createFireflies(disposables) {
 
   const points = new THREE.Points(geo, mat);
   points.name = 'Fireflies';
+  points.renderOrder = 3;
   disposables.push(geo, mat);
 
   function update(elapsedTime, celestial) {

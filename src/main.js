@@ -3,7 +3,8 @@ import './styles/main.css';
 import {
   DEFAULT_CYCLE_SPEED,
   DEFAULT_START_HOUR,
-  getCelestialState,
+  computeCelestialState,
+  createCelestialStateBuffer,
   normalizeHours,
 } from './data/dayNight.js';
 import { CAMERA_PRESETS } from './data/cameras.js';
@@ -75,9 +76,9 @@ function initApp() {
   // ---- Application State ----
   let currentHours = DEFAULT_START_HOUR;
   let isCyclePlaying = true;
-  let isPageVisible = !document.hidden;
   let elapsedTime = 0;
   let lastFrameMs = performance.now();
+  const celestialState = createCelestialStateBuffer();
 
   // Lightweight rolling FPS tracker (zero per-frame allocation)
   let fpsFrameCount = 0;
@@ -90,15 +91,36 @@ function initApp() {
     if (hud) hud.updateAudioUI(audioState);
   });
 
-  // Unlock Web Audio gracefully on first user interaction anywhere except direct audio button click
-  const unlockOnGesture = (ev) => {
-    if (ev.target && ev.target.closest && ev.target.closest('#audio-btn')) return;
-    soundEngine.handleFirstUserGesture();
-    window.removeEventListener('pointerdown', unlockOnGesture);
+  // Unlock Web Audio safely on first user gesture:
+  // - Uses click / touchend / keydown (iOS Safari compatible)
+  // - Skips direct #audio-btn clicks and KeyM (handled exclusively by toggleMute to prevent races)
+  // - Only unbinds after AudioContext is confirmed 'running' (or user explicitly muted)
+  let gestureListenersAttached = false;
+
+  function removeGestureListeners() {
+    if (!gestureListenersAttached) return;
+    gestureListenersAttached = false;
+    window.removeEventListener('click', unlockOnGesture);
+    window.removeEventListener('touchend', unlockOnGesture);
     window.removeEventListener('keydown', unlockOnGesture);
-  };
-  window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
-  window.addEventListener('keydown', unlockOnGesture, { passive: true });
+  }
+
+  async function unlockOnGesture(ev) {
+    if (ev.type === 'keydown' && ev.code === 'KeyM') return;
+    if (ev.target && ev.target.closest && ev.target.closest('#audio-btn')) return;
+
+    const state = await soundEngine.handleFirstUserGesture();
+    if (!state.supported || state.contextState === 'running' || state.userExplicitlyMuted) {
+      removeGestureListeners();
+    }
+  }
+
+  if (soundEngine.supported) {
+    gestureListenersAttached = true;
+    window.addEventListener('click', unlockOnGesture, { passive: true });
+    window.addEventListener('touchend', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+  }
 
   // ---- Camera Rig ----
   const cameraRig = createCameraRig(camera, renderer.domElement, (preset, idx) => {
@@ -111,16 +133,21 @@ function initApp() {
     onResetCamera: () => cameraRig.resetCurrent(),
     onTogglePlay: () => {
       isCyclePlaying = !isCyclePlaying;
-      hud.updateTimeUI(getCelestialState(currentHours), isCyclePlaying);
+      computeCelestialState(currentHours, celestialState);
+      hud.updateTimeUI(celestialState, isCyclePlaying);
     },
     onSetTime: (hours) => {
       currentHours = normalizeHours(hours);
-      const cel = getCelestialState(currentHours);
-      hud.updateTimeUI(cel, isCyclePlaying);
-      soundEngine.updateAtmosphere(cel.dayFactor);
+      computeCelestialState(currentHours, celestialState);
+      hud.updateTimeUI(celestialState, isCyclePlaying);
+      soundEngine.updateAtmosphere(celestialState.dayFactor);
     },
     onToggleAudio: () => {
-      soundEngine.toggleMute();
+      soundEngine.toggleMute().then((st) => {
+        if (st.contextState === 'running' || st.userExplicitlyMuted) {
+          removeGestureListeners();
+        }
+      });
     },
     onSetVolume: (vol) => {
       soundEngine.setVolume(vol);
@@ -128,16 +155,15 @@ function initApp() {
   });
 
   // Sync initial HUD state
-  const initialCelestial = getCelestialState(currentHours);
+  computeCelestialState(currentHours, celestialState);
   hud.updateCameraUI(cameraRig.getActivePreset(), cameraRig.getActiveIndex());
-  hud.updateTimeUI(initialCelestial, isCyclePlaying);
+  hud.updateTimeUI(celestialState, isCyclePlaying);
   hud.updateAudioUI(soundEngine.getState());
 
   // ---- Atmosphere & Lighting Application ----
   function applyCelestialLighting(cel) {
     const p = cel.palette;
 
-    // Position primary shadow-casting light along sun (day/dusk) or moon (night)
     const dir = cel.useMoonShadow ? cel.moonDir : cel.sunDir;
     const dist = 115;
     keyLight.position.set(dir[0] * dist, Math.max(dir[1] * dist, 12), dir[2] * dist);
@@ -157,11 +183,10 @@ function initApp() {
     fog.color.setRGB(p.fog[0], p.fog[1], p.fog[2], THREE.SRGBColorSpace);
     fog.density = cel.fogDensity;
 
-    // Gentle exposure lift at deep night so moonlit terrain, waves, stars & campfire glow richly
-    renderer.toneMappingExposure = 1.05 + cel.nightFactor * 0.24;
+    renderer.toneMappingExposure = 1.04 + cel.nightFactor * 0.14;
   }
 
-  // ---- Resize & Visibility Handling ----
+  // ---- Resize & Visibility Handling (cancels rAF in background tabs to save CPU/GPU) ----
   function handleResize() {
     const w = window.innerWidth;
     const h = Math.max(window.innerHeight, 1);
@@ -172,22 +197,16 @@ function initApp() {
   }
   window.addEventListener('resize', handleResize);
 
-  function handleVisibilityChange() {
-    isPageVisible = !document.hidden;
-    if (isPageVisible) {
-      lastFrameMs = performance.now();
-    }
-  }
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-
-  // ---- Main Render Loop ----
   let rafId = 0;
   let lastHudMinute = -1;
   let lastAudioSyncSec = 0;
 
   function animate(nowMs) {
+    if (document.hidden) {
+      rafId = 0;
+      return;
+    }
     rafId = requestAnimationFrame(animate);
-    if (!isPageVisible) return;
 
     const dt = Math.min((nowMs - lastFrameMs) / 1000, 0.05);
     lastFrameMs = nowMs;
@@ -197,24 +216,22 @@ function initApp() {
       currentHours = normalizeHours(currentHours + dt * DEFAULT_CYCLE_SPEED);
     }
 
-    const celestial = getCelestialState(currentHours);
-    applyCelestialLighting(celestial);
+    computeCelestialState(currentHours, celestialState);
+    applyCelestialLighting(celestialState);
 
-    sky.update(elapsedTime, dt, celestial);
-    ocean.update(elapsedTime, celestial);
-    props.update(elapsedTime, celestial);
+    sky.update(elapsedTime, dt, celestialState);
+    ocean.update(elapsedTime, celestialState);
+    props.update(elapsedTime, celestialState);
     cameraRig.update(dt, elapsedTime);
 
-    // Update HUD text only when displayed minute changes (keeps DOM cost near zero)
-    const minuteBucket = Math.floor(currentHours * 60);
-    if (minuteBucket !== lastHudMinute) {
-      lastHudMinute = minuteBucket;
-      hud.updateTimeUI(celestial, isCyclePlaying);
+    if (celestialState.minuteBucket !== lastHudMinute) {
+      lastHudMinute = celestialState.minuteBucket;
+      hud.updateTimeUI(celestialState, isCyclePlaying);
     }
 
     if (elapsedTime - lastAudioSyncSec > 0.75) {
       lastAudioSyncSec = elapsedTime;
-      soundEngine.updateAtmosphere(celestial.dayFactor);
+      soundEngine.updateAtmosphere(celestialState.dayFactor);
     }
 
     renderer.render(scene, camera);
@@ -228,32 +245,60 @@ function initApp() {
     }
   }
 
+  function startRenderLoop() {
+    if (rafId === 0 && !document.hidden) {
+      lastFrameMs = performance.now();
+      fpsWindowStart = lastFrameMs;
+      fpsFrameCount = 0;
+      rafId = requestAnimationFrame(animate);
+    }
+  }
+
+  function stopRenderLoop() {
+    if (rafId !== 0) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (document.hidden) {
+      stopRenderLoop();
+    } else {
+      startRenderLoop();
+    }
+  }
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+
   // Expose lightweight runtime inspection hook for QA & automated verification
   window.__TIDEISLE__ = {
     getFps: () => measuredFps,
     getHours: () => currentHours,
     setHours: (h) => {
       currentHours = normalizeHours(h);
-      const cel = getCelestialState(currentHours);
-      hud.updateTimeUI(cel, isCyclePlaying);
-      soundEngine.updateAtmosphere(cel.dayFactor);
+      computeCelestialState(currentHours, celestialState);
+      hud.updateTimeUI(celestialState, isCyclePlaying);
+      soundEngine.updateAtmosphere(celestialState.dayFactor);
     },
     setPlaying: (playing) => {
       isCyclePlaying = Boolean(playing);
-      hud.updateTimeUI(getCelestialState(currentHours), isCyclePlaying);
+      computeCelestialState(currentHours, celestialState);
+      hud.updateTimeUI(celestialState, isCyclePlaying);
     },
     selectCamera: (idx, immediate = false) => cameraRig.transitionTo(idx, immediate),
     getActiveCamera: () => cameraRig.getActivePreset(),
     getPresets: () => CAMERA_PRESETS,
     getAudioState: () => soundEngine.getState(),
     toggleAudio: () => soundEngine.toggleMute(),
+    getHudDebugState: () => hud.getDebugState(),
   };
 
-  rafId = requestAnimationFrame(animate);
+  startRenderLoop();
 
   // Clean disposal on page unload
   window.addEventListener('beforeunload', () => {
-    cancelAnimationFrame(rafId);
+    stopRenderLoop();
+    removeGestureListeners();
     window.removeEventListener('resize', handleResize);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     hud.dispose();
