@@ -13,16 +13,50 @@ const sceneGeometryLog = {
   stairs: [],
   pads: [],
   railings: [],
+  props: [],
 };
 
 export function resetSceneGeometryLog() {
   sceneGeometryLog.stairs.length = 0;
   sceneGeometryLog.pads.length = 0;
   sceneGeometryLog.railings.length = 0;
+  sceneGeometryLog.props.length = 0;
 }
 
 export function getSceneGeometryLog() {
   return sceneGeometryLog;
+}
+
+/**
+ * Records a prop footprint (bench, lamp post, signpost, barrel, crate, laundry post, woodpile...)
+ * for scene-level clearance assertions.
+ */
+export function recordSceneProp(name, x, z, radius = 0.25, { allowOnPad = false } = {}) {
+  sceneGeometryLog.props.push({ name, x, z, radius, allowOnPad });
+}
+
+/**
+ * Returns the point on the edge of an oriented rectangular pad/landing in the direction
+ * of (towardX, towardZ), so stair flights always start/end outside the pad footprint.
+ */
+export function getPadEdgePoint(pad, towardX, towardZ) {
+  const dx = towardX - pad.x;
+  const dz = towardZ - pad.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return { x: pad.x, z: pad.z, y: pad.topY };
+  const ux = dx / len;
+  const uz = dz / len;
+  const yaw = pad.yaw || 0;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const lx = ux * cosY - uz * sinY;
+  const lz = ux * sinY + uz * cosY;
+  const halfW = (pad.width || 1.3) * 0.5;
+  const halfD = (pad.depth || 1.3) * 0.5;
+  // Support distance of the oriented rectangle along the travel direction: the entire stair
+  // tread cross-section starts/ends outside the pad footprint, even on angled approaches.
+  const t = halfW * Math.abs(lx) + halfD * Math.abs(lz);
+  return { x: pad.x + ux * t, z: pad.z + uz * t, y: pad.topY };
 }
 
 /**
@@ -279,6 +313,7 @@ export function createStoneStairFlight(
     railLeft = false,
     railRight = false,
     embed = 0.65,
+    targetRiser = ARCH_METRICS.RISER,
   },
 ) {
   const dx = endX - startX;
@@ -288,7 +323,7 @@ export function createStoneStairFlight(
 
   // Always derive step count from real rise + horizontal run; reject infeasible geometry loudly
   // instead of silently building 45–80° micro-steps or overlapping treads.
-  const flight = planStairFlight(startY, endY, runDist);
+  const flight = planStairFlight(startY, endY, runDist, { targetRiser });
   if (!flight.feasible) {
     throw new Error(
       `[createStoneStairFlight] Invalid stair flight "${name}": rise=${rise.toFixed(3)}m run=${runDist.toFixed(3)}m ` +
@@ -338,18 +373,18 @@ export function createStoneStairFlight(
     const bottomY = Math.min(minG - embed, topY - absStepRise - 0.28);
     const blockH = Math.max(0.24, topY - bottomY);
 
-    // Solid grounded riser/skirt block
+    // Solid grounded riser/skirt block (core slice exactly stepRun so edge-anchored flights never enter pads)
     const block = new THREE.Mesh(geos.unitBox, skirtMat);
-    block.scale.set(width, blockH, stepRun + 0.08);
+    block.scale.set(width, blockH, stepRun);
     block.position.set(cx, bottomY + blockH * 0.5, cz);
     block.rotation.y = yaw;
     block.castShadow = true;
     block.receiveShadow = true;
     stairGroup.add(block);
 
-    // Subtle stone nosing tread cap (0.04m overhang for crisp architectural shadow line)
+    // Subtle stone nosing tread cap (tiny overhang for crisp architectural shadow line)
     const tread = new THREE.Mesh(geos.unitBox, treadMat);
-    tread.scale.set(width + 0.06, 0.075, stepRun + 0.09);
+    tread.scale.set(width + 0.06, 0.075, stepRun + 0.05);
     tread.position.set(cx, topY - 0.035, cz);
     tread.rotation.y = yaw;
     tread.castShadow = true;
@@ -489,6 +524,7 @@ export function createTrailLampPost(parent, { x, z, yaw = 0, mats, geos }) {
 
   lg.add(pad, post, arm, brace, cap, glass, base);
   parent.add(lg);
+  recordSceneProp('trail-lamp', x, z, 0.24);
   return lg;
 }
 
@@ -564,5 +600,6 @@ export function createWoodenSignpost(parent, { x, z, boards = [], mats, geos, di
   });
 
   parent.add(sg);
+  recordSceneProp('signpost', x, z, 0.3);
   return sg;
 }

@@ -86,9 +86,9 @@ export function planStairFlight(
   if (!(run > 0)) {
     return { feasible: false, reason: 'zero-run', rise, run, stepCount: 0, stepRise: 0, stepRun: 0, slopeDeg: 90 };
   }
-  const minStepsByRiser = Math.max(1, Math.ceil(rise / (riserMax + 1e-9)));
-  const maxStepsByRiser = Math.floor(rise / (riserMin - 1e-9));
-  const maxStepsByRun = Math.floor((run + 1e-6) / treadMin);
+  const minStepsByRiser = Math.max(1, Math.ceil((rise - 1e-6) / riserMax));
+  const maxStepsByRiser = Math.floor((rise + 1e-6) / riserMin);
+  const maxStepsByRun = Math.floor((run + 1e-4) / treadMin);
   const maxAllowed = Math.min(maxSteps, maxStepsByRiser, maxStepsByRun);
   if (minStepsByRiser > maxAllowed) {
     const reason = maxStepsByRun < minStepsByRiser ? 'run-too-short-for-riser' : 'rise-out-of-ergonomic-range';

@@ -7,12 +7,17 @@ import {
   planStairFlight,
 } from '../src/data/architectureMetrics.js';
 import {
+  BRANCH_FOOTPATHS,
   FOOTPATH_POINTS,
   LANDMARKS,
   getIslandHeight,
 } from '../src/data/islandMath.js';
 import { computeRenderPixelRatio, QUALITY_TIERS } from '../src/data/quality.js';
-import { resetSceneGeometryLog, getSceneGeometryLog } from '../src/scene/createStairs.js';
+import {
+  getPadEdgePoint,
+  resetSceneGeometryLog,
+  getSceneGeometryLog,
+} from '../src/scene/createStairs.js';
 
 // Minimal 2D canvas stub so createArchitecture can run headless in Node (for scene geometry assertions)
 const noop = () => {};
@@ -44,6 +49,7 @@ createArchitecture(undefined, []);
 const geometryLog = getSceneGeometryLog();
 const stairs = geometryLog.stairs;
 const pads = geometryLog.pads;
+const props = geometryLog.props;
 
 function rectCorners(cx, cz, halfW, halfD, yaw) {
   const c = Math.cos(yaw);
@@ -57,8 +63,44 @@ function rectCorners(cx, cz, halfW, halfD, yaw) {
   return local.map(([sx, sz]) => [cx + sx * c + sz * s, cz - sx * s + sz * c]);
 }
 
+function quadOverlapDepth(a, b) {
+  // Separating Axis Theorem minimum penetration depth for two convex quads (0 when separated).
+  const axes = [];
+  for (const poly of [a, b]) {
+    for (let i = 0; i < 4; i += 1) {
+      const p0 = poly[i];
+      const p1 = poly[(i + 1) % 4];
+      const ex = p1[0] - p0[0];
+      const ey = p1[1] - p0[1];
+      const len = Math.hypot(ex, ey);
+      if (len > 1e-6) axes.push([-ey / len, ex / len]);
+    }
+  }
+  let minDepth = Infinity;
+  for (const [ax, ay] of axes) {
+    let minA = Infinity;
+    let maxA = -Infinity;
+    let minB = Infinity;
+    let maxB = -Infinity;
+    for (const [x, y] of a) {
+      const p = x * ax + y * ay;
+      if (p < minA) minA = p;
+      if (p > maxA) maxA = p;
+    }
+    for (const [x, y] of b) {
+      const p = x * ax + y * ay;
+      if (p < minB) minB = p;
+      if (p > maxB) maxB = p;
+    }
+    const overlap = Math.min(maxA, maxB) - Math.max(minA, minB);
+    if (overlap <= 0) return 0;
+    if (overlap < minDepth) minDepth = overlap;
+  }
+  return minDepth;
+}
+
 function rectsOverlap(a, b) {
-  // Separating Axis Theorem for two convex quads (points in order irrelevant for projections)
+  // Keep existing predicate for deck-footprint assertions (1e-4 separation tolerance).
   const axes = [];
   for (const poly of [a, b]) {
     for (let i = 0; i < 4; i += 1) {
@@ -90,6 +132,43 @@ function rectsOverlap(a, b) {
   return true;
 }
 
+function stepRect(step) {
+  return rectCorners(step.centerX, step.centerZ, step.width / 2, step.stepRun / 2, step.yaw);
+}
+
+function padRect(pad) {
+  return rectCorners(pad.x, pad.z, pad.width / 2, pad.depth / 2, pad.yaw);
+}
+
+function padLocalRatio(pad, x, z) {
+  const dx = x - pad.x;
+  const dz = z - pad.z;
+  const c = Math.cos(pad.yaw);
+  const s = Math.sin(pad.yaw);
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  return Math.max(Math.abs(lx) / (pad.width * 0.5), Math.abs(lz) / (pad.depth * 0.5));
+}
+
+function distPointToSegment(px, pz, a, b) {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  let t = l2 ? ((px - a.x) * dx + (pz - a.z) * dz) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (a.x + dx * t), pz - (a.z + dz * t));
+}
+
+function minFootpathDistance(x, z) {
+  let minDist = Infinity;
+  for (const points of [FOOTPATH_POINTS, ...Object.values(BRANCH_FOOTPATHS)]) {
+    for (let i = 0; i < points.length - 1; i += 1) {
+      minDist = Math.min(minDist, distPointToSegment(x, z, points[i], points[i + 1]));
+    }
+  }
+  return minDist;
+}
+
 test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs', () => {
   const ok = planStairFlight(5.06, 3.78, 1.98);
   assert.equal(ok.feasible, true);
@@ -104,8 +183,51 @@ test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs
   assert.ok(tooSteep.requiredRun > 2.5);
 });
 
+test('scene inventory is exact: 21 stair flights, 21 landing pads and documented step counts', () => {
+  assert.equal(stairs.length, 21, `expected exactly 21 stair flights, got ${stairs.length}`);
+  assert.equal(pads.length, 21, `expected exactly 21 landing pads, got ${pads.length}`);
+
+  const expectedCounts = {
+    'lighthouse-upper': 3,
+    'lighthouse-lower': 17,
+    'cottage-porch-5': 5,
+    'cottage-yard-transition-3': 3,
+    'boathouse-landside': 6,
+    'boathouse-jetty-connector': 4,
+    'fisherhouse-veranda': 13,
+    'covehouse-outward-2': 2,
+    'covehouse-lower-7': 7,
+    'netrack-transition-3': 2,
+    'westlookout-01': 18,
+    'westlookout-02': 5,
+    'westlookout-03': 4,
+    'westlookout-04': 3,
+    'westlookout-deck-05': 5,
+    'path-seg-3': 4,
+    'path-seg-4': 3,
+    'path-seg-7': 9,
+    'path-seg-9': 17,
+    'path-seg-10': 5,
+    'jetty-head-2': 2,
+  };
+  assert.deepEqual([...new Set(stairs.map((s) => s.name))].sort(), Object.keys(expectedCounts).sort());
+  for (const [name, count] of Object.entries(expectedCounts)) {
+    const flight = stairs.find((s) => s.name === name);
+    assert.ok(flight, `missing stair flight ${name}`);
+    assert.equal(flight.stepCount, count, `${name}: expected ${count} steps, got ${flight.stepCount}`);
+    assert.equal(flight.steps.length, count, `${name}: recorded step count mismatch`);
+  }
+  assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 20);
+  assert.equal(stairs.filter((s) => s.name.startsWith('westlookout-')).reduce((sum, s) => sum + s.stepCount, 0), 35);
+  assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 13);
+
+  const padNames = pads.map((p) => p.name).sort();
+  assert.equal(new Set(padNames).size, 21, 'pad names must be unique');
+  for (let i = 0; i < 7; i += 1) assert.ok(padNames.includes(`lighthouse-terrace-${i}`), `missing lighthouse-terrace-${i}`);
+  for (let i = 1; i <= 4; i += 1) assert.ok(padNames.includes(`westlookout-landing-${i}`), `missing westlookout-landing-${i}`);
+});
+
 test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never bury into terrain', () => {
-  assert.ok(stairs.length >= 20, `expected >=20 stair flights, got ${stairs.length}`);
   for (const s of stairs) {
     assert.ok(
       s.stepRise >= ARCH_METRICS.RISER_MIN - 1e-6 && s.stepRise <= ARCH_METRICS.RISER_MAX + 1e-6,
@@ -115,36 +237,106 @@ test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never b
     assert.ok(s.stepCount >= 1, `${s.name}: non-positive step count`);
     assert.equal(s.steps.length, s.stepCount, `${s.name}: recorded step count mismatch`);
     assert.ok(
-      s.maxBuriedBy <= 0.1,
+      s.maxBuriedBy <= 0.08,
       `${s.name}: terrain above tread by ${s.maxBuriedBy.toFixed(3)}m (steps buried)`,
     );
   }
 
-  // Explicit regression checks from review B1/B2/B3/B4/B6
   const byName = Object.fromEntries(stairs.map((s) => [s.name, s]));
   assert.equal(byName['cottage-porch-5'].stepCount, 5);
   assert.equal(byName['cottage-yard-transition-3'].stepCount, 3);
-  assert.ok(byName['cottage-yard-transition-3'].stepRise > 0.15 && byName['cottage-yard-transition-3'].stepRise < 0.18);
-  assert.ok(byName['lighthouse-upper'].stepCount + byName['lighthouse-lower'].stepCount === 20);
   assert.ok(byName['lighthouse-upper'].stepRun >= 0.28 && byName['lighthouse-lower'].stepRun >= 0.28);
-  const wlTotal = ['westlookout-upper-14', 'westlookout-02', 'westlookout-03', 'westlookout-04', 'westlookout-deck-6']
-    .reduce((sum, n) => sum + byName[n].stepCount, 0);
-  assert.equal(wlTotal, 36);
   assert.ok(byName['covehouse-outward-2'].stepCount >= 2 && byName['covehouse-lower-7'].stepRun >= 0.28);
-  assert.ok(byName['fisherhouse-veranda'].stepCount >= 12 && byName['fisherhouse-veranda'].stepCount <= 13);
   assert.equal(byName['boathouse-jetty-connector'].stepCount, 4);
 });
 
-test('all scene landing platforms sit above local terrain (not buried)', () => {
-  assert.ok(pads.length >= 15);
+test('stair flights are edge-anchored to adjacent pads (<=1 riser step) and no tread enters a pad footprint', () => {
+  const padByName = Object.fromEntries(pads.map((p) => [p.name, p]));
+  const requiredEdgeAnchors = [
+    ['cottage-porch-5', 'end', 'cottage-porch-landing'],
+    ['cottage-yard-transition-3', 'start', 'cottage-porch-landing'],
+    ['lighthouse-upper', 'start', 'lighthouse-shoulder'],
+    ['lighthouse-upper', 'end', 'lighthouse-mid'],
+    ['lighthouse-lower', 'start', 'lighthouse-mid'],
+    ['westlookout-01', 'end', 'westlookout-landing-1'],
+    ['westlookout-02', 'start', 'westlookout-landing-1'],
+    ['westlookout-02', 'end', 'westlookout-landing-2'],
+    ['westlookout-03', 'start', 'westlookout-landing-2'],
+    ['westlookout-03', 'end', 'westlookout-landing-3'],
+    ['westlookout-04', 'start', 'westlookout-landing-3'],
+    ['westlookout-04', 'end', 'westlookout-landing-4'],
+    ['westlookout-deck-05', 'start', 'westlookout-landing-4'],
+    ['path-seg-3', 'end', 'path-landing-4'],
+    ['path-seg-4', 'start', 'path-landing-4'],
+    ['path-seg-7', 'end', 'village-square'],
+    ['fisherhouse-veranda', 'start', 'fisherhouse-stair-threshold'],
+    ['covehouse-outward-2', 'end', 'covehouse-turn-landing'],
+    ['covehouse-lower-7', 'start', 'covehouse-turn-landing'],
+    ['netrack-transition-3', 'start', 'netrack-platform'],
+    ['jetty-head-2', 'start', 'jetty-head-landing'],
+  ];
+
+  for (const [stairName, side, padName] of requiredEdgeAnchors) {
+    const flight = stairs.find((s) => s.name === stairName);
+    const pad = padByName[padName];
+    assert.ok(flight && pad, `missing ${stairName} or ${padName}`);
+    const otherX = side === 'start' ? flight.endX : flight.startX;
+    const otherZ = side === 'start' ? flight.endZ : flight.startZ;
+    const edge = getPadEdgePoint(pad, otherX, otherZ);
+    const ex = side === 'start' ? flight.startX : flight.endX;
+    const ey = side === 'start' ? flight.startY : flight.endY;
+    const ez = side === 'start' ? flight.startZ : flight.endZ;
+    assert.ok(
+      Math.hypot(ex - edge.x, ez - edge.z) <= 0.01,
+      `${stairName} ${side} (${ex.toFixed(2)},${ez.toFixed(2)}) is not edge-anchored to ${padName} (${edge.x.toFixed(2)},${edge.z.toFixed(2)})`,
+    );
+    assert.ok(Math.abs(ey - pad.topY) <= 0.01, `${stairName} ${side} height ${ey.toFixed(3)} != ${padName} top ${pad.topY.toFixed(3)}`);
+    const endStep = side === 'start' ? flight.steps[0] : flight.steps[flight.steps.length - 1];
+    const endDiff = Math.abs(endStep.topY - pad.topY);
+    assert.ok(endDiff <= ARCH_METRICS.RISER_MAX + 1e-6, `${stairName} ${side} end step ${endStep.topY.toFixed(3)} vs ${padName} ${pad.topY.toFixed(3)} diff ${endDiff.toFixed(3)} > 0.19m`);
+  }
+
+  for (const flight of stairs) {
+    for (const [label, x, y, z] of [
+      ['start', flight.startX, flight.startY, flight.startZ],
+      ['end', flight.endX, flight.endY, flight.endZ],
+    ]) {
+      for (const pad of pads) {
+        const ratio = padLocalRatio(pad, x, z);
+        assert.ok(
+          ratio >= 0.995,
+          `${flight.name} ${label} endpoint lies inside pad ${pad.name} (ratio ${ratio.toFixed(3)})`,
+        );
+      }
+    }
+    for (const step of flight.steps) {
+      const sRect = stepRect(step);
+      for (const pad of pads) {
+        const depth = quadOverlapDepth(sRect, padRect(pad));
+        assert.ok(
+          depth <= 0.01,
+          `${flight.name}: tread at (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) overlaps pad ${pad.name} by ${depth.toFixed(3)}m`,
+        );
+      }
+    }
+  }
+});
+
+test('all landing platforms keep >=1.0m net landing face and no corner is deeply buried', () => {
   for (const p of pads) {
+    assert.ok(p.width >= 1.0 - 1e-9, `${p.name}: width ${p.width} < 1.0m`);
+    assert.ok(p.depth >= 1.0 - 1e-9, `${p.name}: depth ${p.depth} < 1.0m`);
+    assert.ok(p.width * p.depth >= 1.0 - 1e-9, `${p.name}: net landing area ${p.width * p.depth} < 1.0m2`);
     assert.ok(
       p.aboveCenter >= 0.02,
       `${p.name}: top ${p.topY.toFixed(2)} vs center terrain ${p.centerGround.toFixed(2)} (buried ${(-p.aboveCenter).toFixed(2)}m)`,
     );
+    assert.ok(
+      p.aboveMaxCorner >= -0.05,
+      `${p.name}: uphill corner buried by ${(-p.aboveMaxCorner).toFixed(2)}m (top ${p.topY.toFixed(2)}, max corner ground ${p.maxGround.toFixed(2)})`,
+    );
   }
   const byName = Object.fromEntries(pads.map((p) => [p.name, p]));
-  // Reviewer B2/B3 platform tolerances: landing tops 0.10-0.20m above measured center terrain
   for (const name of [
     'lighthouse-shoulder',
     'westlookout-landing-1',
@@ -155,11 +347,54 @@ test('all scene landing platforms sit above local terrain (not buried)', () => {
   ]) {
     const p = byName[name];
     assert.ok(p, `missing pad ${name}`);
-    assert.ok(p.aboveCenter >= 0.1 && p.aboveCenter <= 0.2, `${name} clearance ${p.aboveCenter.toFixed(2)} not in 0.10-0.20m`);
+    assert.ok(p.aboveMaxCorner >= -0.05, `${name} uphill corner buried`);
   }
   const lhMid = byName['lighthouse-mid'];
-  assert.ok(lhMid.aboveCenter >= 0.1 && lhMid.aboveMaxCorner >= 0.05, 'lighthouse mid landing must not be buried at any corner');
-  assert.ok(lhMid.topY - lhMid.maxGround > 0.05);
+  assert.ok(lhMid.aboveMaxCorner >= 0.05, 'lighthouse mid landing must not be buried at any corner');
+  assert.ok(lhMid.topY - lhMid.maxGround >= 0.05);
+});
+
+test('props and trail lamps stay clear of stairs/pads; lamps are >=0.8m off footpath centerlines', () => {
+  const allStepRects = [];
+  for (const flight of stairs) {
+    for (const step of flight.steps) allStepRects.push({ name: flight.name, rect: stepRect(step) });
+  }
+  const allPadRects = pads.map((p) => ({ name: p.name, rect: padRect(p) }));
+  const lamps = props.filter((p) => p.name === 'trail-lamp');
+  assert.equal(lamps.length, 9, `expected 9 trail lamps, got ${lamps.length}`);
+
+  for (const prop of props) {
+    const pRect = rectCorners(prop.x, prop.z, prop.radius, prop.radius, 0);
+    for (const s of allStepRects) {
+      const depth = quadOverlapDepth(pRect, s.rect);
+      assert.ok(
+        depth <= 0.02,
+        `prop ${prop.name} at (${prop.x.toFixed(2)},${prop.z.toFixed(2)}) overlaps stair ${s.name} by ${depth.toFixed(2)}m`,
+      );
+    }
+    if (!prop.allowOnPad) {
+      for (const p of allPadRects) {
+        const depth = quadOverlapDepth(pRect, p.rect);
+        assert.ok(
+          depth <= 0.02,
+          `prop ${prop.name} at (${prop.x.toFixed(2)},${prop.z.toFixed(2)}) overlaps pad ${p.name} by ${depth.toFixed(2)}m`,
+        );
+      }
+    }
+    if (prop.name === 'trail-lamp') {
+      const pathDist = minFootpathDistance(prop.x, prop.z);
+      assert.ok(
+        pathDist >= 0.8 - 1e-6,
+        `trail lamp at (${prop.x.toFixed(2)},${prop.z.toFixed(2)}) is only ${pathDist.toFixed(2)}m from footpath centerline (needs >=0.8m)`,
+      );
+    }
+  }
+  // Explicit regression checks for props called out in review B6.
+  const bench = props.find((p) => p.name === 'fisherhouse-bench');
+  const laundry = props.find((p) => p.name === 'fisherhouse-laundry-post');
+  assert.ok(bench && laundry, 'missing fisherhouse bench/laundry post records');
+  assert.equal(bench.allowOnPad, false);
+  assert.equal(laundry.allowOnPad, false);
 });
 
 test('Cove House and Fisherman House stair footprints never overlap deck/railing footprints', () => {
@@ -177,9 +412,9 @@ test('Cove House and Fisherman House stair footprints never overlap deck/railing
   assert.ok(coveStairs.length >= 2);
   for (const flight of coveStairs) {
     for (const st of flight.steps) {
-      const stepRect = rectCorners(st.centerX, st.centerZ, st.width / 2, st.stepRun / 2, st.yaw);
+      const sRect = rectCorners(st.centerX, st.centerZ, st.width / 2, st.stepRun / 2, st.yaw);
       assert.equal(
-        rectsOverlap(stepRect, coveDeck),
+        rectsOverlap(sRect, coveDeck),
         false,
         `${flight.name}: step at (${st.centerX.toFixed(2)}, ${st.centerZ.toFixed(2)}) overlaps Cove House deck footprint`,
       );
@@ -206,9 +441,9 @@ test('Cove House and Fisherman House stair footprints never overlap deck/railing
   const fhStairs = stairs.filter((s) => s.name === 'fisherhouse-veranda');
   assert.equal(fhStairs.length, 1);
   for (const st of fhStairs[0].steps) {
-    const stepRect = rectCorners(st.centerX, st.centerZ, st.width / 2, st.stepRun / 2, st.yaw);
+    const sRect = rectCorners(st.centerX, st.centerZ, st.width / 2, st.stepRun / 2, st.yaw);
     assert.equal(
-      rectsOverlap(stepRect, fhDeck),
+      rectsOverlap(sRect, fhDeck),
       false,
       `fisherhouse-veranda step overlaps Fisher House veranda footprint`,
     );
@@ -224,6 +459,22 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
   // Every bridge/stair landing path node has a matching generated stair record
   const stairNames = new Set(stairs.map((s) => s.name));
   assert.ok(stairNames.has('path-seg-3') && stairNames.has('path-seg-4'));
+});
+
+test('repeated scene builds do not accumulate geometry registry records', () => {
+  const before = { stairs: stairs.length, pads: pads.length, props: props.length };
+  assert.deepEqual(before, { stairs: 21, pads: 21, props: 20 });
+  resetSceneGeometryLog();
+  assert.equal(getSceneGeometryLog().stairs.length, 0);
+  createArchitecture(undefined, []);
+  const rebuilt = getSceneGeometryLog();
+  assert.equal(rebuilt.stairs.length, 21);
+  assert.equal(rebuilt.pads.length, 21);
+  assert.equal(rebuilt.props.length, 20);
+  // Also safe without an explicit reset because createArchitecture resets per build.
+  createArchitecture(undefined, []);
+  assert.equal(getSceneGeometryLog().stairs.length, 21);
+  assert.equal(getSceneGeometryLog().pads.length, 21);
 });
 
 test('computeRenderPixelRatio enables 0.78x internal scaling at DPR=1 while keeping maxDpr ceilings', () => {

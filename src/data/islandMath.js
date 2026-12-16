@@ -255,21 +255,21 @@ export const CREEK_POINTS = Object.freeze([
  * Explicitly avoids clipping inside Keeper's Cottage, Lighthouse tower, Fisherman's House, or Cove House.
  */
 export const FOOTPATH_POINTS = Object.freeze([
-  Object.freeze({ x: -11.4, z: 20.0, width: 1.3 }),
+  Object.freeze({ x: -12.4, z: 20.6, width: 1.3 }),  // Jetty beach head (platform stair foot)
   Object.freeze({ x: -10.67, z: 19.86, width: 1.4 }), // Creek bridge west landing
   Object.freeze({ x: -7.3, z: 20.3, width: 1.5 }),   // Creek bridge span centre (rendered by bridge)
   Object.freeze({ x: -3.93, z: 20.74, width: 1.4 }), // Creek bridge east landing
-  Object.freeze({ x: -3.25, z: 21.25, width: 1.4, landing: true }), // East-bank stair landing (+0.12m above terrain)
+  Object.freeze({ x: -1.9, z: 22.5, width: 1.2, landing: true }), // East-bank stair landing pad centre
   Object.freeze({ x: -1.6, z: 20.5, width: 1.3 }),
   Object.freeze({ x: 2.8, z: 18.6, width: 1.35 }),
-  Object.freeze({ x: 7.4, z: 17.2, width: 1.3 }),
-  Object.freeze({ x: 11.2, z: 17.0, width: 1.5 }),
+  Object.freeze({ x: 6.1, z: 17.2, width: 1.3 }),
+  Object.freeze({ x: 9.4, z: 17.8, width: 1.4 }),  // Village square pad centre
   Object.freeze({ x: 11.8, z: 13.4, width: 1.25 }),
-  Object.freeze({ x: 14.5, z: 10.2, width: 1.25 }),
-  Object.freeze({ x: 17.12, z: 8.86, width: 1.35 }), // Keeper's Cottage front yard (porch stair foot)
+  Object.freeze({ x: 18.7, z: 9.9, width: 1.25 }), // Route around NE of cottage porch landing
+  Object.freeze({ x: 17.7, z: 8.9, width: 1.35 }), // Keeper's Cottage front yard (porch stair foot)
   Object.freeze({ x: 19.6, z: 8.9, width: 1.25 }),
   Object.freeze({ x: 21.8, z: 9.0, width: 1.25 }),
-  Object.freeze({ x: 26.3, z: 8.05, width: 1.25 }),  // Lighthouse ridge stair mid landing
+  Object.freeze({ x: 27.5, z: 7.5, width: 1.25 }),  // Lighthouse ridge stair mid landing centre
   Object.freeze({ x: 24.9, z: 6.1, width: 1.35 }),   // Lighthouse shoulder terrace
 ]);
 
@@ -279,23 +279,23 @@ export const FOOTPATH_POINTS = Object.freeze([
  */
 export const BRANCH_FOOTPATHS = Object.freeze({
   westLookout: Object.freeze([
-    Object.freeze({ x: -14.8, z: 19.3, width: 1.15 }),
-    Object.freeze({ x: -19.6, z: 17.5, width: 1.15 }),  // Landing L1
-    Object.freeze({ x: -18.4, z: 16.3, width: 1.15 }),  // Landing L2
-    Object.freeze({ x: -20.2, z: 15.1, width: 1.15 }),  // Landing L3
-    Object.freeze({ x: -20.5, z: 13.9, width: 1.15 }),  // Landing L4 -> deck west entry
+    Object.freeze({ x: -14.7, z: 19.4, width: 1.15 }),
+    Object.freeze({ x: -20.24, z: 17.25, width: 1.15 }), // Landing L1
+    Object.freeze({ x: -17.27, z: 16.21, width: 1.15 }), // Landing L2
+    Object.freeze({ x: -20.22, z: 15.84, width: 1.15 }), // Landing L3
+    Object.freeze({ x: -21.55, z: 13.85, width: 1.15 }), // Landing L4 -> deck west entry
   ]),
   campfire: Object.freeze([
     Object.freeze({ x: 2.8, z: 18.6, width: 1.05 }),
     Object.freeze({ x: 4.0, z: 19.8, width: 1.05 }),
   ]),
   fisherHouse: Object.freeze([
-    Object.freeze({ x: 11.2, z: 17.0, width: 1.1 }),
-    Object.freeze({ x: 11.4, z: 17.2, width: 1.1 }), // Fisher veranda stair foot
+    Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
+    Object.freeze({ x: 11.5, z: 18.6, width: 1.1 }), // Fisher veranda stair foot (outside square pad)
     Object.freeze({ x: 8.2, z: 14.8, width: 1.1 }),
   ]),
   coveHouse: Object.freeze([
-    Object.freeze({ x: 11.2, z: 17.0, width: 1.1 }),
+    Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
     Object.freeze({ x: 10.8, z: 18.2, width: 1.1 }),
     Object.freeze({ x: 10.85, z: 19.75, width: 1.1 }), // Cove stair foot landing
   ]),
