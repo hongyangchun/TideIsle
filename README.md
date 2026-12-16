@@ -30,9 +30,9 @@
 | :---: | :---: | :---: |
 | ![海湾全景](docs/screenshots/cam1-bay-panorama.png) | ![渔村栈桥](docs/screenshots/cam2-fishing-village.png) | ![悬崖灯塔](docs/screenshots/cam3-cliff-lighthouse.png) |
 
-| ④ 拱门飞瀑 | ⑤ 峰顶俯瞰 | ⑥ 星月营火 |
+| ④ 拱门飞瀑 | ⑤ 高崖俯瞰 | ⑥ 星月营火 |
 | :---: | :---: | :---: |
-| ![拱门飞瀑](docs/screenshots/cam4-arch-waterfall.png) | ![峰顶俯瞰](docs/screenshots/cam5-summit-overlook.png) | ![星月营火](docs/screenshots/cam6-moonlit-camp.png) |
+| ![拱门飞瀑](docs/screenshots/cam4-arch-waterfall.png) | ![高崖俯瞰](docs/screenshots/cam5-summit-overlook.png) | ![星月营火](docs/screenshots/cam6-moonlit-camp.png) |
 
 ## 快速开始
 
@@ -59,10 +59,10 @@ npm run preview   # 本地预览生产构建产物
 | 按键 | 机位名称 | 视角看点 |
 | :---: | :--- | :--- |
 | `1` | 海湾全景 | 俯瞰微缩潮屿全貌：双峰飞瀑、溪桥渔村、栈桥渔舟、海蚀拱门与悬崖灯塔 |
-| `2` | 渔村栈桥 | 掠过渔舟与灯串栈桥，细赏船屋、晾网架、木拱溪桥与坡上渔屋炊烟 |
+| `2` | 渔村栈桥 | 掠过泊岸渔舟与灯串栈桥，细赏船屋、木拱溪桥、渔村炊烟与远崖灯塔 |
 | `3` | 悬崖灯塔 | 仰望东崖红白砖石灯塔、旋转透镜光束、守塔木屋炊烟与海蚀拱门 |
-| `4` | 拱门飞瀑 | 越过金沙嘴与垂藤海蚀拱门，远眺海湾木屋、山腰飞瀑与翠绿双峰 |
-| `5` | 峰顶俯瞰 | 立于西北主峰之巅俯瞰深潭飞瀑、月牙渔村、红白灯塔与无垠海天 |
+| `4` | 拱门飞瀑 | 越过金沙嘴与垂藤海蚀拱门，清晰远眺山腰飞瀑、渔村木屋与悬崖灯塔 |
+| `5` | 高崖俯瞰 | 高空鸟瞰深潭飞瀑、溪桥渔村、海蚀拱门、红白灯塔与无垠翡翠海天 |
 | `6` | 星月营火 | 越过吊锅营火与暖窗渔村灯串，共赏灯塔光束与月光流金海湾 |
 
 ### 快捷键与交互
@@ -109,7 +109,7 @@ TideIsle/
 │   │   └── hud.js              # HUD 状态联动、大气主题同步、? 帮助弹层与快捷键绑定
 │   └── styles/
 │       └── main.css            # 磨砂玻璃电影感样式、夜间柔和配色与 >=44px 触控响应式适配
-├── test/                       # Node 内置单元测试套件（35 个单测）
+├── test/                       # Node 内置单元测试套件（36 个单测）
 ├── docs/
 │   ├── ISLAND_LAYOUT.md        # 微缩沙盘地形、渔村建筑锚点与净空文档（与 LANDMARKS 单源同步）
 │   └── screenshots/            # 实机验证截图（11 张）

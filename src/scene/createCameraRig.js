@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   CAMERA_PRESETS,
+  computeResponsiveCameraParams,
   easeInOutCubic,
   enforceCameraClearance,
 } from '../data/cameras.js';
@@ -9,7 +10,7 @@ import { clamp, getIslandHeight, lerp } from '../data/islandMath.js';
 
 /**
  * Manages the 6 curated cinematic camera presets, smooth non-clipping transitions,
- * gentle idle drift, and optional OrbitControls free inspection.
+ * portrait-aspect FOV/distance compensation, gentle idle drift, and OrbitControls.
  */
 export function createCameraRig(camera, domElement, onPresetChange) {
   const controls = new OrbitControls(camera, domElement);
@@ -17,11 +18,12 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   controls.dampingFactor = 0.065;
   controls.enablePan = false;
   controls.minDistance = 8;
-  controls.maxDistance = 135;
+  controls.maxDistance = 165;
   controls.maxPolarAngle = Math.PI * 0.485;
   controls.minPolarAngle = 0.14;
 
   let activeIndex = 0;
+  let currentAspect = camera.aspect || 1.6;
   let userInteracted = false;
   let isTransitioning = false;
   let transitionElapsed = 0;
@@ -46,25 +48,53 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     isTransitioning = false;
   });
 
-  function applyPresetImmediate(index) {
+  function resolveResponsivePreset(preset) {
+    const responsive = computeResponsiveCameraParams(preset, currentAspect);
+    const safePos = enforceCameraClearance(responsive.position, getIslandHeight, 2.0, 1.6);
+    return { safePos, fov: responsive.fov };
+  }
+
+  function applyPresetImmediate(index, emitChange = true) {
     const idx = clamp(index, 0, CAMERA_PRESETS.length - 1);
     const preset = CAMERA_PRESETS[idx];
     activeIndex = idx;
     userInteracted = false;
     isTransitioning = false;
 
-    const safe = enforceCameraClearance(preset.position, getIslandHeight, 2.0, 1.6);
-    basePos.set(safe[0], safe[1], safe[2]);
+    const { safePos, fov } = resolveResponsivePreset(preset);
+    basePos.set(safePos[0], safePos[1], safePos[2]);
     baseTarget.set(preset.target[0], preset.target[1], preset.target[2]);
 
     camera.position.copy(basePos);
-    camera.fov = preset.fov;
+    camera.fov = fov;
     camera.updateProjectionMatrix();
     controls.target.copy(baseTarget);
     controls.update();
 
-    if (typeof onPresetChange === 'function') {
+    if (emitChange && typeof onPresetChange === 'function') {
       onPresetChange(preset, idx);
+    }
+  }
+
+  function setAspect(aspect) {
+    if (!Number.isFinite(aspect) || aspect <= 0.1) return;
+    currentAspect = aspect;
+    const preset = CAMERA_PRESETS[activeIndex];
+    const { safePos, fov } = resolveResponsivePreset(preset);
+
+    basePos.set(safePos[0], safePos[1], safePos[2]);
+    endPos.copy(basePos);
+    endFov = fov;
+
+    if (!userInteracted && !isTransitioning) {
+      camera.position.copy(basePos);
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      controls.target.copy(baseTarget);
+      controls.update();
+    } else if (userInteracted) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
     }
   }
 
@@ -85,10 +115,10 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     startTarget.copy(controls.target);
     startFov = camera.fov;
 
-    const safe = enforceCameraClearance(preset.position, getIslandHeight, 2.0, 1.6);
-    endPos.set(safe[0], safe[1], safe[2]);
+    const { safePos, fov } = resolveResponsivePreset(preset);
+    endPos.set(safePos[0], safePos[1], safePos[2]);
     endTarget.set(preset.target[0], preset.target[1], preset.target[2]);
-    endFov = preset.fov;
+    endFov = fov;
 
     basePos.copy(endPos);
     baseTarget.copy(endTarget);
@@ -169,6 +199,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
 
   return {
     controls,
+    setAspect,
     transitionTo,
     resetCurrent,
     update,

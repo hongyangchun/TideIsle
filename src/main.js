@@ -240,7 +240,9 @@ function initApp() {
   function applyRendererSize(dprScale = adaptiveQuality.getState().dprScale) {
     const w = window.innerWidth;
     const h = Math.max(window.innerHeight, 1);
-    camera.aspect = w / h;
+    const aspect = w / h;
+    camera.aspect = aspect;
+    cameraRig.setAspect(aspect);
     camera.updateProjectionMatrix();
     activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, dprScale);
     renderer.setPixelRatio(activeDpr);
@@ -363,6 +365,20 @@ function initApp() {
       postProcessing: postProcessing.enabled,
       bloom: postProcessing.bloomEnabled,
     }),
+    getRenderStats: () => {
+      let pointLights = 0;
+      scene.traverse((obj) => {
+        if (obj.isPointLight) pointLights += 1;
+      });
+      return {
+        calls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        pointLights,
+        fov: Number(camera.fov.toFixed(1)),
+      };
+    },
   };
 
   startRenderLoop();

@@ -12,7 +12,7 @@ import {
   isInsideClearZone,
   lerp,
 } from '../data/islandMath.js';
-import { createStratifiedRockGeometry } from './createLandforms.js';
+import { createStratifiedRockGeometry, sampleFootprintElevation } from './createLandforms.js';
 
 /**
  * Attaches lightweight GPU vertex-shader wind sway to a MeshStandardMaterial via onBeforeCompile.
@@ -57,13 +57,14 @@ function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, height
 }
 
 /**
- * Merges an array of non-indexed or indexed BufferGeometries (position, normal, optional color)
- * into a single static BufferGeometry for ultra-fast InstancedMesh rendering.
+ * Merges an array of BufferGeometries (position, normal, optional uv, optional color)
+ * into a single static BufferGeometry for ultra-fast single-draw-call rendering.
  */
 function mergeSimpleGeometries(geometries) {
   let totalVerts = 0;
   let totalIndices = 0;
   const hasColors = geometries.every((g) => Boolean(g.attributes.color));
+  const hasUvs = geometries.every((g) => Boolean(g.attributes.uv));
 
   for (const g of geometries) {
     totalVerts += g.attributes.position.count;
@@ -72,6 +73,7 @@ function mergeSimpleGeometries(geometries) {
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Float32Array(totalVerts * 3);
+  const uvs = hasUvs ? new Float32Array(totalVerts * 2) : null;
   const colors = hasColors ? new Float32Array(totalVerts * 3) : null;
   const indices = new Uint32Array(totalIndices);
 
@@ -81,10 +83,12 @@ function mergeSimpleGeometries(geometries) {
     if (!g.attributes.normal) g.computeVertexNormals();
     const pos = g.attributes.position;
     const norm = g.attributes.normal;
+    const uv = g.attributes.uv;
     const col = g.attributes.color;
 
     positions.set(pos.array, vOffset * 3);
     normals.set(norm.array, vOffset * 3);
+    if (uvs && uv) uvs.set(uv.array, vOffset * 2);
     if (colors && col) colors.set(col.array, vOffset * 3);
 
     if (g.index) {
@@ -106,6 +110,7 @@ function mergeSimpleGeometries(geometries) {
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
@@ -516,7 +521,7 @@ export function createVegetationAndEcology(textures, disposables) {
   const colorTmp = new THREE.Color();
 
   // ============================================================================
-  // 1. REBUILT HERO COCONUT PALMS (RINGED BARK + MULTI-LEAFLET FRONDS + WIND)
+  // 1. REBUILT HERO COCONUT PALMS (MERGED TRUNKS + INSTANCED FRONDS/COCONUTS/SHEATHS)
   // ============================================================================
   const palmGroup = new THREE.Group();
   palmGroup.name = 'HeroPalmGrove';
@@ -536,7 +541,7 @@ export function createVegetationAndEcology(textures, disposables) {
     roughness: 0.66,
     side: THREE.DoubleSide,
   });
-  attachWindSway(frondMat, windUniforms, { amp: 0.14, freq: 1.7, heightScale: 0.32 });
+  attachWindSway(frondMat, windUniforms, { amp: 0.2, freq: 1.65, heightScale: 0.36 });
 
   const frondSunMat = new THREE.MeshStandardMaterial({
     color: '#d9ebb4',
@@ -544,7 +549,7 @@ export function createVegetationAndEcology(textures, disposables) {
     roughness: 0.64,
     side: THREE.DoubleSide,
   });
-  attachWindSway(frondSunMat, windUniforms, { amp: 0.15, freq: 1.85, heightScale: 0.34 });
+  attachWindSway(frondSunMat, windUniforms, { amp: 0.22, freq: 1.78, heightScale: 0.38 });
 
   const coconutRipeMat = new THREE.MeshStandardMaterial({ color: '#53351d', roughness: 0.82 });
   const coconutGreenMat = new THREE.MeshStandardMaterial({ color: '#4d7329', roughness: 0.72 });
@@ -555,8 +560,13 @@ export function createVegetationAndEcology(textures, disposables) {
   disposables.push(trunkMat, crownSheathMat, frondMat, frondSunMat, coconutRipeMat, coconutGreenMat, frondGeo, coconutGeo, sheathGeo);
 
   const rngPalm = createRng(20269);
-  const palmCrowns = [];
   const palmPlaced = [];
+  const palmTrunkGeos = [];
+  const sheathMatrices = [];
+  const coconutRipeMatrices = [];
+  const coconutGreenMatrices = [];
+  const frondShadeMatrices = [];
+  const frondSunMatrices = [];
 
   // Hand-curated scenic hero palms framing the cove, boathouse, village & ridges without blocking cameras
   const heroPalms = [
@@ -601,59 +611,82 @@ export function createVegetationAndEcology(textures, disposables) {
     const leanMag = lerp(1.05, 2.55, rngPalm());
     const bendX = Math.cos(outAngle) * leanMag;
     const bendZ = Math.sin(outAngle) * leanMag;
-
-    const tree = new THREE.Group();
-    tree.position.set(x, biome.height - 0.28, z);
+    const baseY = biome.height - 0.28;
 
     const trunkGeo = createCurvedPalmTrunkGeometry(height, bendX, bendZ);
-    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
-    tree.add(trunk);
-    disposables.push(trunkGeo);
+    trunkGeo.translate(x, baseY, z);
+    palmTrunkGeos.push(trunkGeo);
 
-    const crown = new THREE.Group();
-    crown.position.set(bendX, height, bendZ);
-    tree.add(crown);
+    const crownX = x + bendX;
+    const crownY = baseY + height;
+    const crownZ = z + bendZ;
 
-    const sheath = new THREE.Mesh(sheathGeo, crownSheathMat);
-    sheath.position.y = -0.14;
-    crown.add(sheath);
+    // Sheath instance
+    dummy.position.set(crownX, crownY - 0.14, crownZ);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    sheathMatrices.push(dummy.matrix.clone());
 
     // Clustered green & brown coconuts
     for (let c = 0; c < 4; c += 1) {
       const ca = (c / 4) * Math.PI * 2 + rngPalm() * 0.5;
-      const nut = new THREE.Mesh(coconutGeo, c % 2 === 0 ? coconutRipeMat : coconutGreenMat);
-      nut.scale.set(0.95, 1.12, 0.95);
-      nut.position.set(Math.cos(ca) * 0.24, -0.24 - (c % 2) * 0.08, Math.sin(ca) * 0.24);
-      crown.add(nut);
+      dummy.position.set(crownX + Math.cos(ca) * 0.24, crownY - 0.24 - (c % 2) * 0.08, crownZ + Math.sin(ca) * 0.24);
+      dummy.rotation.set(0, ca, 0);
+      dummy.scale.set(0.95, 1.12, 0.95);
+      dummy.updateMatrix();
+      if (c % 2 === 0) coconutRipeMatrices.push(dummy.matrix.clone());
+      else coconutGreenMatrices.push(dummy.matrix.clone());
     }
 
-    // 11–12 multi-tiered drooping pinnate fronds (upper crown + mid-spread + lower weeping skirt)
+    // 11–12 multi-tiered drooping pinnate fronds (all GPU-instanced + wind-swayed!)
     const frondCount = 11 + (palmPlaced.length % 2);
     const crownScale = lerp(0.84, 1.18, rngPalm());
     for (let f = 0; f < frondCount; f += 1) {
       const yaw = (f / frondCount) * Math.PI * 2 + (rngPalm() - 0.5) * 0.22;
       const tierIdx = f % 3;
       const pitch = tierIdx === 0 ? -0.24 : tierIdx === 1 ? 0.08 : 0.34;
-      const frond = new THREE.Mesh(frondGeo, tierIdx === 0 ? frondSunMat : frondMat);
-      frond.rotation.set(pitch + (rngPalm() - 0.5) * 0.12, yaw, (rngPalm() - 0.5) * 0.1);
-      frond.scale.setScalar(crownScale * (tierIdx === 0 ? 0.86 : 1.04) * lerp(0.9, 1.1, rngPalm()));
-      frond.castShadow = true;
-      crown.add(frond);
-    }
+      const s = crownScale * (tierIdx === 0 ? 0.86 : 1.04) * lerp(0.9, 1.1, rngPalm());
 
-    palmCrowns.push({
-      crown,
-      phase: rngPalm() * Math.PI * 2,
-      amp: lerp(0.04, 0.075, rngPalm()),
-      speed: lerp(1.1, 1.65, rngPalm()),
-    });
-    palmGroup.add(tree);
+      dummy.position.set(crownX, crownY, crownZ);
+      dummy.rotation.set(pitch + (rngPalm() - 0.5) * 0.12, yaw, (rngPalm() - 0.5) * 0.1);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      if (tierIdx === 0) frondSunMatrices.push(dummy.matrix.clone());
+      else frondShadeMatrices.push(dummy.matrix.clone());
+    }
   }
 
+  if (palmTrunkGeos.length > 0) {
+    const mergedTrunksGeo = mergeSimpleGeometries(palmTrunkGeos);
+    const mergedTrunks = new THREE.Mesh(mergedTrunksGeo, trunkMat);
+    mergedTrunks.castShadow = true;
+    mergedTrunks.receiveShadow = true;
+    palmGroup.add(mergedTrunks);
+    disposables.push(mergedTrunksGeo);
+  }
+
+  const addMatrixBatch = (parent, geo, mat, matrices, castShadow = false, receiveShadow = false) => {
+    if (matrices.length === 0) return null;
+    const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+    inst.castShadow = castShadow;
+    inst.receiveShadow = receiveShadow;
+    for (let i = 0; i < matrices.length; i += 1) {
+      inst.setMatrixAt(i, matrices[i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    parent.add(inst);
+    return inst;
+  };
+
+  addMatrixBatch(palmGroup, sheathGeo, crownSheathMat, sheathMatrices, false, false);
+  addMatrixBatch(palmGroup, coconutGeo, coconutRipeMat, coconutRipeMatrices, false, false);
+  addMatrixBatch(palmGroup, coconutGeo, coconutGreenMat, coconutGreenMatrices, false, false);
+  addMatrixBatch(palmGroup, frondGeo, frondMat, frondShadeMatrices, true, false);
+  addMatrixBatch(palmGroup, frondGeo, frondSunMat, frondSunMatrices, true, false);
+
   // ============================================================================
-  // 2. TROPICAL BROADLEAF CANOPY TREES (SEA ALMOND / COASTAL BANYAN — SILHOUETTE VARIETY)
+  // 2. TROPICAL BROADLEAF CANOPY TREES (MERGED TRUNKS + INSTANCED CANOPIES)
   // ============================================================================
   const broadleafGroup = new THREE.Group();
   broadleafGroup.name = 'TropicalBroadleafTrees';
@@ -694,6 +727,7 @@ export function createVegetationAndEcology(textures, disposables) {
     [22.8, 12.2],
   ];
 
+  const broadTrunkGeos = [];
   const canopyClusters = [];
   const broadPalette = ['#2f692b', '#3c7830', '#4a8533', '#295b27', '#588c38'];
 
@@ -708,12 +742,8 @@ export function createVegetationAndEcology(textures, disposables) {
 
     const trunkGeo = createCurvedPalmTrunkGeometry(treeH, leanX, leanZ);
     trunkGeo.scale(1.18, 1.0, 1.18);
-    const trunk = new THREE.Mesh(trunkGeo, barkBroadMat);
-    trunk.position.set(bx, b.height - 0.25, bz);
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
-    broadleafGroup.add(trunk);
-    disposables.push(trunkGeo);
+    trunkGeo.translate(bx, b.height - 0.25, bz);
+    broadTrunkGeos.push(trunkGeo);
 
     // 4 overlapping sculpted foliage clusters forming an umbrella/banyan coastal canopy
     const crownX = bx + leanX;
@@ -736,21 +766,32 @@ export function createVegetationAndEcology(textures, disposables) {
     }
   }
 
-  const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, canopyClusters.length);
-  canopyInst.castShadow = true;
-  canopyInst.receiveShadow = true;
-  canopyClusters.forEach((p, idx) => {
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, rngBroad() * Math.PI * 2, 0);
-    dummy.scale.set(p.sx, p.sy, p.sz);
-    dummy.updateMatrix();
-    canopyInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(broadPalette[Math.floor(rngBroad() * broadPalette.length)]);
-    canopyInst.setColorAt(idx, colorTmp);
-  });
-  canopyInst.instanceMatrix.needsUpdate = true;
-  if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
-  broadleafGroup.add(canopyInst);
+  if (broadTrunkGeos.length > 0) {
+    const mergedBroadTrunksGeo = mergeSimpleGeometries(broadTrunkGeos);
+    const mergedBroadTrunks = new THREE.Mesh(mergedBroadTrunksGeo, barkBroadMat);
+    mergedBroadTrunks.castShadow = true;
+    mergedBroadTrunks.receiveShadow = true;
+    broadleafGroup.add(mergedBroadTrunks);
+    disposables.push(mergedBroadTrunksGeo);
+  }
+
+  if (canopyClusters.length > 0) {
+    const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, canopyClusters.length);
+    canopyInst.castShadow = true;
+    canopyInst.receiveShadow = true;
+    canopyClusters.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, rngBroad() * Math.PI * 2, 0);
+      dummy.scale.set(p.sx, p.sy, p.sz);
+      dummy.updateMatrix();
+      canopyInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(broadPalette[Math.floor(rngBroad() * broadPalette.length)]);
+      canopyInst.setColorAt(idx, colorTmp);
+    });
+    canopyInst.instanceMatrix.needsUpdate = true;
+    if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
+    broadleafGroup.add(canopyInst);
+  }
 
   // ============================================================================
   // 3. BANANA PLANTS, FERNS, FLOWERING SHRUBS, GRASS CLUMPS & REEDS (INSTANCED)
@@ -794,21 +835,23 @@ export function createVegetationAndEcology(textures, disposables) {
     if (b.height < 1.8 || b.height > 11.5 || b.slope > 0.28) continue;
     bananaPlacements.push({ x, y: b.height - 0.12, z, s: lerp(0.72, 1.18, rngVeg()) });
   }
-  const bananaInst = new THREE.InstancedMesh(bananaGeo, bananaMat, bananaPlacements.length);
-  bananaInst.castShadow = true;
-  bananaInst.receiveShadow = true;
-  bananaPlacements.forEach((p, idx) => {
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
-    dummy.scale.setScalar(p.s);
-    dummy.updateMatrix();
-    bananaInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(idx % 2 === 0 ? '#e8f5d2' : '#d6ecc2');
-    bananaInst.setColorAt(idx, colorTmp);
-  });
-  bananaInst.instanceMatrix.needsUpdate = true;
-  if (bananaInst.instanceColor) bananaInst.instanceColor.needsUpdate = true;
-  group.add(bananaInst);
+  if (bananaPlacements.length > 0) {
+    const bananaInst = new THREE.InstancedMesh(bananaGeo, bananaMat, bananaPlacements.length);
+    bananaInst.castShadow = true;
+    bananaInst.receiveShadow = true;
+    bananaPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
+      dummy.scale.setScalar(p.s);
+      dummy.updateMatrix();
+      bananaInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(idx % 2 === 0 ? '#e8f5d2' : '#d6ecc2');
+      bananaInst.setColorAt(idx, colorTmp);
+    });
+    bananaInst.instanceMatrix.needsUpdate = true;
+    if (bananaInst.instanceColor) bananaInst.instanceColor.needsUpdate = true;
+    group.add(bananaInst);
+  }
 
   // ---- 3B. Lush Fern Rosettes (Waterfall Gorge, Plunge Pool, Creek & Slopes) ----
   const fernGeo = createFernRosetteGeometry();
@@ -834,21 +877,23 @@ export function createVegetationAndEcology(textures, disposables) {
     if (b.height < 1.1 || b.height > 14.2 || b.slope > 0.34) continue;
     fernPlacements.push({ x, y: b.height - 0.06, z, s: lerp(0.65, 1.32, rngVeg()) });
   }
-  const fernInst = new THREE.InstancedMesh(fernGeo, fernMat, fernPlacements.length);
-  fernInst.receiveShadow = true;
-  const fernPalette = ['#d8ecc6', '#c5e2b5', '#e4f0ca', '#b8dbab'];
-  fernPlacements.forEach((p, idx) => {
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set((rngVeg() - 0.5) * 0.18, rngVeg() * Math.PI * 2, (rngVeg() - 0.5) * 0.18);
-    dummy.scale.setScalar(p.s);
-    dummy.updateMatrix();
-    fernInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(fernPalette[idx % fernPalette.length]);
-    fernInst.setColorAt(idx, colorTmp);
-  });
-  fernInst.instanceMatrix.needsUpdate = true;
-  if (fernInst.instanceColor) fernInst.instanceColor.needsUpdate = true;
-  group.add(fernInst);
+  if (fernPlacements.length > 0) {
+    const fernInst = new THREE.InstancedMesh(fernGeo, fernMat, fernPlacements.length);
+    fernInst.receiveShadow = true;
+    const fernPalette = ['#d8ecc6', '#c5e2b5', '#e4f0ca', '#b8dbab'];
+    fernPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set((rngVeg() - 0.5) * 0.18, rngVeg() * Math.PI * 2, (rngVeg() - 0.5) * 0.18);
+      dummy.scale.setScalar(p.s);
+      dummy.updateMatrix();
+      fernInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(fernPalette[idx % fernPalette.length]);
+      fernInst.setColorAt(idx, colorTmp);
+    });
+    fernInst.instanceMatrix.needsUpdate = true;
+    if (fernInst.instanceColor) fernInst.instanceColor.needsUpdate = true;
+    group.add(fernInst);
+  }
 
   // ---- 3C. Sculpted Multi-Lobe Tropical Shrubs & Hibiscus / Plumeria Blossom Accents ----
   const shrubPlacements = [];
@@ -861,57 +906,61 @@ export function createVegetationAndEcology(textures, disposables) {
     shrubPlacements.push({ x, y: b.height - 0.12, z, s: lerp(0.65, 1.38, rngVeg()) });
   }
 
-  const shrubInst = new THREE.InstancedMesh(canopyGeo, canopyMat, shrubPlacements.length);
-  shrubInst.castShadow = true;
-  shrubInst.receiveShadow = true;
-  const shrubPalette = ['#2d6428', '#39732d', '#498233', '#255625', '#558736'];
   const blossomPlacements = [];
+  if (shrubPlacements.length > 0) {
+    const shrubInst = new THREE.InstancedMesh(canopyGeo, canopyMat, shrubPlacements.length);
+    shrubInst.castShadow = true;
+    shrubInst.receiveShadow = true;
+    const shrubPalette = ['#2d6428', '#39732d', '#498233', '#255625', '#558736'];
 
-  shrubPlacements.forEach((p, idx) => {
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
-    dummy.scale.set(p.s * lerp(0.9, 1.2, rngVeg()), p.s * lerp(0.75, 1.05, rngVeg()), p.s * lerp(0.9, 1.2, rngVeg()));
-    dummy.updateMatrix();
-    shrubInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(shrubPalette[Math.floor(rngVeg() * shrubPalette.length)]);
-    shrubInst.setColorAt(idx, colorTmp);
+    shrubPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
+      dummy.scale.set(p.s * lerp(0.9, 1.2, rngVeg()), p.s * lerp(0.75, 1.05, rngVeg()), p.s * lerp(0.9, 1.2, rngVeg()));
+      dummy.updateMatrix();
+      shrubInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(shrubPalette[Math.floor(rngVeg() * shrubPalette.length)]);
+      shrubInst.setColorAt(idx, colorTmp);
 
-    // Add restrained coral hibiscus / warm plumeria flower accents on ~40% of coastal/village shrubs
-    if (idx % 3 === 0 && p.z > -4) {
-      for (let fl = 0; fl < 3; fl += 1) {
-        const fa = rngVeg() * Math.PI * 2;
-        const fr = p.s * lerp(0.22, 0.54, rngVeg());
-        blossomPlacements.push({
-          x: p.x + Math.cos(fa) * fr,
-          y: p.y + p.s * lerp(0.55, 0.88, rngVeg()),
-          z: p.z + Math.sin(fa) * fr,
-          s: lerp(0.11, 0.18, rngVeg()),
-          tone: fl % 3,
-        });
+      // Add restrained coral hibiscus / warm plumeria flower accents on ~33% of coastal/village shrubs
+      if (idx % 3 === 0 && p.z > -4) {
+        for (let fl = 0; fl < 3; fl += 1) {
+          const fa = rngVeg() * Math.PI * 2;
+          const fr = p.s * lerp(0.22, 0.54, rngVeg());
+          blossomPlacements.push({
+            x: p.x + Math.cos(fa) * fr,
+            y: p.y + p.s * lerp(0.55, 0.88, rngVeg()),
+            z: p.z + Math.sin(fa) * fr,
+            s: lerp(0.11, 0.18, rngVeg()),
+            tone: fl % 3,
+          });
+        }
       }
-    }
-  });
-  shrubInst.instanceMatrix.needsUpdate = true;
-  if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
-  group.add(shrubInst);
+    });
+    shrubInst.instanceMatrix.needsUpdate = true;
+    if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
+    group.add(shrubInst);
+  }
 
-  const blossomGeo = new THREE.IcosahedronGeometry(1.0, 0);
-  const blossomMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
-  const blossomInst = new THREE.InstancedMesh(blossomGeo, blossomMat, blossomPlacements.length);
-  const flowerPalette = ['#e56e5c', '#f7ecd1', '#f0a663'];
-  blossomPlacements.forEach((bp, idx) => {
-    dummy.position.set(bp.x, bp.y, bp.z);
-    dummy.rotation.set(rngVeg(), rngVeg(), rngVeg());
-    dummy.scale.set(bp.s, bp.s * 0.72, bp.s);
-    dummy.updateMatrix();
-    blossomInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(flowerPalette[bp.tone]);
-    blossomInst.setColorAt(idx, colorTmp);
-  });
-  blossomInst.instanceMatrix.needsUpdate = true;
-  if (blossomInst.instanceColor) blossomInst.instanceColor.needsUpdate = true;
-  group.add(blossomInst);
-  disposables.push(blossomGeo, blossomMat);
+  if (blossomPlacements.length > 0) {
+    const blossomGeo = new THREE.IcosahedronGeometry(1.0, 0);
+    const blossomMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
+    const blossomInst = new THREE.InstancedMesh(blossomGeo, blossomMat, blossomPlacements.length);
+    const flowerPalette = ['#e56e5c', '#f7ecd1', '#f0a663'];
+    blossomPlacements.forEach((bp, idx) => {
+      dummy.position.set(bp.x, bp.y, bp.z);
+      dummy.rotation.set(rngVeg(), rngVeg(), rngVeg());
+      dummy.scale.set(bp.s, bp.s * 0.72, bp.s);
+      dummy.updateMatrix();
+      blossomInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(flowerPalette[bp.tone]);
+      blossomInst.setColorAt(idx, colorTmp);
+    });
+    blossomInst.instanceMatrix.needsUpdate = true;
+    if (blossomInst.instanceColor) blossomInst.instanceColor.needsUpdate = true;
+    group.add(blossomInst);
+    disposables.push(blossomGeo, blossomMat);
+  }
 
   // ---- 3D. Wind-Swayed Multi-Blade Coastal Grass Clumps + Creek Reeds ----
   const grassGeo = createGrassClumpGeometry();
@@ -933,21 +982,23 @@ export function createVegetationAndEcology(textures, disposables) {
     if (b.height < 1.35 || b.height > 12.2 || b.slope > 0.25) continue;
     grassPlacements.push({ x, y: b.height - 0.05, z, s: lerp(0.62, 1.25, rngVeg()) });
   }
-  const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassPlacements.length);
-  grassInst.receiveShadow = true;
-  const grassTints = ['#dce8b8', '#cce2ac', '#e6e8bc', '#bfd99e'];
-  grassPlacements.forEach((p, idx) => {
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
-    dummy.scale.set(p.s, p.s * lerp(0.85, 1.3, rngVeg()), p.s);
-    dummy.updateMatrix();
-    grassInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(grassTints[idx % grassTints.length]);
-    grassInst.setColorAt(idx, colorTmp);
-  });
-  grassInst.instanceMatrix.needsUpdate = true;
-  if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
-  group.add(grassInst);
+  if (grassPlacements.length > 0) {
+    const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassPlacements.length);
+    grassInst.receiveShadow = true;
+    const grassTints = ['#dce8b8', '#cce2ac', '#e6e8bc', '#bfd99e'];
+    grassPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
+      dummy.scale.set(p.s, p.s * lerp(0.85, 1.3, rngVeg()), p.s);
+      dummy.updateMatrix();
+      grassInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(grassTints[idx % grassTints.length]);
+      grassInst.setColorAt(idx, colorTmp);
+    });
+    grassInst.instanceMatrix.needsUpdate = true;
+    if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+    group.add(grassInst);
+  }
 
   // Creekside Reeds (taller slender blades hugging creek margins & plunge pool)
   const reedPlacements = [];
@@ -967,19 +1018,21 @@ export function createVegetationAndEcology(textures, disposables) {
       if (ry > 0.1) reedPlacements.push({ x: rx, y: ry - 0.08, z: rz, s: lerp(1.15, 1.75, rngVeg()) });
     }
   }
-  const reedInst = new THREE.InstancedMesh(grassGeo, grassMat, reedPlacements.length);
-  reedPlacements.forEach((p, idx) => {
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
-    dummy.scale.set(p.s * 0.72, p.s * 1.45, p.s * 0.72);
-    dummy.updateMatrix();
-    reedInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set('#a7c786');
-    reedInst.setColorAt(idx, colorTmp);
-  });
-  reedInst.instanceMatrix.needsUpdate = true;
-  if (reedInst.instanceColor) reedInst.instanceColor.needsUpdate = true;
-  group.add(reedInst);
+  if (reedPlacements.length > 0) {
+    const reedInst = new THREE.InstancedMesh(grassGeo, grassMat, reedPlacements.length);
+    reedPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, rngVeg() * Math.PI * 2, 0);
+      dummy.scale.set(p.s * 0.72, p.s * 1.45, p.s * 0.72);
+      dummy.updateMatrix();
+      reedInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set('#a7c786');
+      reedInst.setColorAt(idx, colorTmp);
+    });
+    reedInst.instanceMatrix.needsUpdate = true;
+    if (reedInst.instanceColor) reedInst.instanceColor.needsUpdate = true;
+    group.add(reedInst);
+  }
 
   // ---- 3E. Floating Water Lilies & Blossoms on the Plunge Pool Margin ----
   const lilyGeo = new THREE.CircleGeometry(0.32, 12, 0.25, Math.PI * 1.85);
@@ -1050,9 +1103,9 @@ export function createVegetationAndEcology(textures, disposables) {
   group.add(vineInst);
 
   // ============================================================================
-  // 4. DEEPLY GROUNDED STRATIFIED COASTAL BOULDERS (NO FLOATING CLIFF ROCKS)
+  // 4. DEEPLY GROUNDED STRATIFIED COASTAL BOULDERS (FOOTPRINT DROP VALIDATED)
   // ============================================================================
-  const rockGeo = createStratifiedRockGeometry(1.0, 0.62, 307);
+  const rockGeo = createStratifiedRockGeometry(1.0, 0.76, 307);
   const rockMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: textures?.rock?.map || null,
@@ -1063,46 +1116,52 @@ export function createVegetationAndEcology(textures, disposables) {
     metalness: 0.03,
   });
 
-  const rockPlacements = [
-    { x: 16.8, z: 19.6, s: 1.35 },
-    { x: -20.5, z: 19.2, s: 1.65 },
-    { x: -22.8, z: 17.6, s: 1.35 },
-    { x: 11.2, z: 23.4, s: 1.2 },
+  // Every preset & scattered rock passes unified slope + perimeter drop checks (zero hovering!)
+  const rockCandidates = [
+    { x: 16.8, z: 19.6, s: 1.25 },
+    { x: 11.2, z: 23.4, s: 1.15 },
     { x: -3.2, z: 8.6, s: 0.9 },
-    { x: -6.4, z: 13.4, s: 0.88 },
+    { x: -6.4, z: 13.4, s: 0.85 },
+    { x: -24.2, z: 21.8, s: 1.1 },
   ];
-
-  for (let i = 0; i < 360 && rockPlacements.length < 46; i += 1) {
-    const x = lerp(-35, 34, rngVeg());
-    const z = lerp(-28, 25, rngVeg());
-    if (isInsideClearZone(x, z, 0.2)) continue;
-    const b = getBiome(x, z);
-    // Keep boulders strictly on gentle shoreline or low flats so they NEVER perch/float on steep cliffs
-    const nearCoast = b.height > -0.8 && b.height < 2.2 && b.slope < 0.22;
-    const onGentleBank = b.height >= 2.2 && b.height < 9.5 && b.slope < 0.24;
-    if (!nearCoast && !onGentleBank) continue;
-    rockPlacements.push({ x, z, s: lerp(0.58, 1.32, rngVeg()) });
+  for (let i = 0; i < 360 && rockCandidates.length < 180; i += 1) {
+    rockCandidates.push({ x: lerp(-35, 34, rngVeg()), z: lerp(-28, 25, rngVeg()), s: lerp(0.58, 1.28, rngVeg()) });
   }
 
-  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockPlacements.length);
-  rockInst.castShadow = true;
-  rockInst.receiveShadow = true;
-  const rockPalette = ['#9a948a', '#aba294', '#868482', '#b4aa98', '#8d8c86'];
+  const rockPlacements = [];
+  for (const cand of rockCandidates) {
+    if (rockPlacements.length >= 44) break;
+    if (isInsideClearZone(cand.x, cand.z, 0.25)) continue;
+    const b = getBiome(cand.x, cand.z);
+    const nearCoast = b.height > -0.7 && b.height < 2.2 && b.slope < 0.20;
+    const onGentleBank = b.height >= 2.2 && b.height < 9.2 && b.slope < 0.21;
+    if (!nearCoast && !onGentleBank) continue;
 
-  rockPlacements.forEach((p, idx) => {
-    const y = getIslandHeight(p.x, p.z);
-    // Embed firmly into terrain (-0.46 * s) so zero underside gap ever shows
-    dummy.position.set(p.x, y - p.s * 0.46, p.z);
-    dummy.rotation.set(rngVeg() * 0.14, rngVeg() * Math.PI * 2, rngVeg() * 0.14);
-    dummy.scale.set(p.s * lerp(0.95, 1.3, rngVeg()), p.s * lerp(0.52, 0.8, rngVeg()), p.s * lerp(0.95, 1.25, rngVeg()));
-    dummy.updateMatrix();
-    rockInst.setMatrixAt(idx, dummy.matrix);
-    colorTmp.set(rockPalette[Math.floor(rngVeg() * rockPalette.length)]);
-    rockInst.setColorAt(idx, colorTmp);
-  });
-  rockInst.instanceMatrix.needsUpdate = true;
-  if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
-  group.add(rockInst);
+    // Validate footprint elevation drop across all 4 perimeter edges so underside never exposes on slopes
+    const elev = sampleFootprintElevation(cand.x, cand.z, cand.s * 0.85);
+    if (elev.drop > 0.62) continue;
+    rockPlacements.push({ ...cand, anchorY: elev.minY - cand.s * 0.24 });
+  }
+
+  if (rockPlacements.length > 0) {
+    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockPlacements.length);
+    rockInst.castShadow = true;
+    rockInst.receiveShadow = true;
+    const rockPalette = ['#9a948a', '#aba294', '#868482', '#b4aa98', '#8d8c86'];
+
+    rockPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.anchorY, p.z);
+      dummy.rotation.set(rngVeg() * 0.12, rngVeg() * Math.PI * 2, rngVeg() * 0.12);
+      dummy.scale.set(p.s * lerp(0.95, 1.25, rngVeg()), p.s * lerp(0.68, 0.94, rngVeg()), p.s * lerp(0.95, 1.22, rngVeg()));
+      dummy.updateMatrix();
+      rockInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(rockPalette[Math.floor(rngVeg() * rockPalette.length)]);
+      rockInst.setColorAt(idx, colorTmp);
+    });
+    rockInst.instanceMatrix.needsUpdate = true;
+    if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+    group.add(rockInst);
+  }
   disposables.push(rockGeo, rockMat);
 
   // ============================================================================
@@ -1372,15 +1431,7 @@ export function createVegetationAndEcology(textures, disposables) {
   function update(elapsedTime, celestial) {
     windUniforms.uTime.value = elapsedTime;
 
-    // 1. Palm crown sway (layered on top of GPU per-frond ripple)
-    for (let i = 0; i < palmCrowns.length; i += 1) {
-      const c = palmCrowns[i];
-      const gust = Math.sin(elapsedTime * c.speed + c.phase) + 0.35 * Math.sin(elapsedTime * 2.4 + c.phase * 1.7);
-      c.crown.rotation.z = gust * c.amp;
-      c.crown.rotation.x = Math.cos(elapsedTime * c.speed * 0.8 + c.phase) * c.amp * 0.7;
-    }
-
-    // 2. Articulated seagulls
+    // 1. Articulated seagulls
     const speedScale = lerp(0.62, 1.0, celestial.dayFactor);
     for (let i = 0; i < gulls.length; i += 1) {
       const g = gulls[i];

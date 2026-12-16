@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAMERA_PRESETS,
+  computeResponsiveCameraParams,
   easeInOutCubic,
   enforceCameraClearance,
   validateCameraPresets,
@@ -100,5 +101,22 @@ test('All 6 camera presets have distinct view directions and concise non-truncat
         viewDirs[i][2] * viewDirs[j][2];
       assert.ok(dot < 0.985, `Presets ${CAMERA_PRESETS[i].id} and ${CAMERA_PRESETS[j].id} share nearly identical sightline`);
     }
+  }
+});
+
+test('computeResponsiveCameraParams compensates portrait aspect (<1) with wider FOV and safe pull-back', () => {
+  const portraitAspect = 390 / 844;
+  for (const preset of CAMERA_PRESETS) {
+    const desk = computeResponsiveCameraParams(preset, 1440 / 900);
+    assert.equal(desk.fov, preset.fov);
+    assert.equal(desk.distanceScale, 1.0);
+    assert.deepEqual(desk.position, preset.position);
+
+    const mob = computeResponsiveCameraParams(preset, portraitAspect);
+    assert.ok(mob.fov > preset.fov && mob.fov <= 62, `Portrait FOV out of range for ${preset.id}: ${mob.fov}`);
+    assert.ok(mob.distanceScale > 1.2 && mob.distanceScale <= 1.44);
+
+    const safe = enforceCameraClearance(mob.position, getIslandHeight, 2.0, 1.6);
+    assert.ok(safe[1] >= getIslandHeight(safe[0], safe[2]) + 2.0 - 1e-6);
   }
 });

@@ -179,7 +179,7 @@ export const LANDMARKS = Object.freeze({
   westStack: Object.freeze({ x: -35.5, z: 18.0 }),
   // Sprint 2 living fishing village, bridge & coastal narrative anchors
   boathouse: Object.freeze({ x: -14.2, z: 17.8 }),
-  netRack: Object.freeze({ x: -10.2, z: 18.6 }),
+  netRack: Object.freeze({ x: -9.2, z: 19.3 }),
   creekBridge: Object.freeze({ x: -5.4, z: 16.5 }),
   fisherHouse: Object.freeze({ x: 8.6, z: 11.8 }),
   coveHouse: Object.freeze({ x: 13.8, z: 15.0 }),

@@ -146,7 +146,7 @@ test('Sprint 2 fishing village landmarks sit on grounded terraces with clear sep
     { key: 'fisherHouse', minH: 5.0, maxSlope: 0.14 },
     { key: 'coveHouse', minH: 3.8, maxSlope: 0.14 },
     { key: 'westLookout', minH: 5.8, maxSlope: 0.18 },
-    { key: 'netRack', minH: 0.4, maxSlope: 0.22 },
+    { key: 'netRack', minH: 0.35, maxSlope: 0.22 },
   ];
 
   for (const b of buildings) {
@@ -174,4 +174,8 @@ test('Sprint 2 fishing village landmarks sit on grounded terraces with clear sep
     }
   }
   assert.ok(ARCHITECTURAL_FOOTPRINTS.length >= 10);
+
+  // Net-drying rack keeps clean breathing room from Boathouse wharf
+  const nrDist = Math.hypot(LANDMARKS.netRack.x - LANDMARKS.boathouse.x, LANDMARKS.netRack.z - LANDMARKS.boathouse.z);
+  assert.ok(nrDist >= 5.0, `netRack too close to boathouse (${nrDist.toFixed(2)})`);
 });

@@ -272,7 +272,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
 
     // Subtle open-ocean whitecap foam on highest wave crests (fading smoothly toward horizon)
     float radialDist = length(vWorldPos.xz);
-    float horizonFade = smoothstep(225.0, 450.0, radialDist);
+    float horizonFade = smoothstep(280.0, 470.0, radialDist);
     float crestFoam = smoothstep(0.70, 0.98, vWaveCrest * 0.78 + foamPattern * 0.38)
                     * smoothstep(2.8, 8.5, safeDepth)
                     * (1.0 - horizonFade) * 0.26;
@@ -395,7 +395,8 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'DynamicOcean';
-  mesh.renderOrder = 2;
+  // Render ocean (1) strictly before transparent water overlays like creek mouth, waterfall & tide pools (2)
+  mesh.renderOrder = 1;
 
   function update(elapsedTime, celestial) {
     uniforms.uTime.value = elapsedTime;

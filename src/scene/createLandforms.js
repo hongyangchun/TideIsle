@@ -35,15 +35,30 @@ export function createStratifiedRockGeometry(radius = 1.2, heightScale = 0.72, s
     const facet = Math.cos(az * 4.0 + s1) * 0.07 + Math.sin(az * 3.0 - s2) * 0.05;
 
     const radialScale = (0.88 + nMacro * 0.22 + strataStep + facet) * baseFlare;
-    // Flat weathered coastal limestone table-top feel
-    const topFlatten = vy > 0 ? Math.pow(vy / radius, 0.78) * radius * 0.88 : vy;
-    const ny = topFlatten * heightScale * (0.92 + nMacro * 0.14);
+    // Natural weathered coastal crag crown (subtle top taper without flat pancake disc look)
+    const topShape = vy > 0 ? Math.pow(vy / radius, 0.9) * radius * 0.96 : vy;
+    const ny = topShape * heightScale * (0.94 + nMacro * 0.14);
 
     pos.setXYZ(i, vx * radialScale, ny, vz * radialScale);
   }
 
   geo.computeVertexNormals();
   return geo;
+}
+
+/**
+ * Samples terrain elevation across a rock footprint (center + 4 cardinal edges)
+ * so rocks seated on slopes sink deep enough to never hover on the downhill side.
+ */
+export function sampleFootprintElevation(x, z, radius) {
+  const centerY = getIslandHeight(x, z);
+  const hE = getIslandHeight(x + radius, z);
+  const hW = getIslandHeight(x - radius, z);
+  const hN = getIslandHeight(x, z - radius);
+  const hS = getIslandHeight(x, z + radius);
+  const minY = Math.min(centerY, hE, hW, hN, hS);
+  const maxY = Math.max(centerY, hE, hW, hN, hS);
+  return { centerY, minY, maxY, drop: centerY - minY };
 }
 
 /**
@@ -255,18 +270,22 @@ function createHeroRockFormations(textures, disposables) {
     { x: LANDMARKS.northIslet.x, z: LANDMARKS.northIslet.z, sx: 3.4, sy: 2.2, sz: 2.9, ry: -0.6, seed: 61, yOff: -1.8 },
     // Western coastal stack low weathered slab
     { x: LANDMARKS.westStack.x, z: LANDMARKS.westStack.z, sx: 2.6, sy: 1.5, sz: 2.3, ry: 0.8, seed: 67, yOff: -1.2 },
-    // Lighthouse headland coastal base bedrock ledges (deeply embedded)
-    { x: 32.8, z: 5.0, sx: 2.5, sy: 1.35, sz: 2.2, ry: 0.25, seed: 71, yOff: -1.1 },
-    { x: 33.4, z: -2.0, sx: 2.6, sy: 1.45, sz: 2.3, ry: -0.4, seed: 73, yOff: -1.2 },
+    // Lighthouse headland coastal base bedrock buttresses (tall deeply-rooted ribs, zero cliff hover)
+    { x: 33.4, z: 5.4, sx: 2.3, sy: 2.6, sz: 2.1, ry: 0.25, seed: 71, yOff: -0.95 },
+    { x: 33.8, z: -2.0, sx: 2.4, sy: 2.5, sz: 2.2, ry: -0.4, seed: 73, yOff: -0.95 },
   ];
 
   for (const f of formations) {
     const geo = createStratifiedRockGeometry(1.0, 1.0, f.seed);
     const mesh = new THREE.Mesh(geo, cliffRockMat);
-    const groundY = getIslandHeight(f.x, f.z);
-    mesh.position.set(f.x, groundY + f.yOff + f.sy * 0.45, f.z);
+    const footR = Math.max(f.sx, f.sz) * 0.72;
+    const elev = sampleFootprintElevation(f.x, f.z, footR);
+    // Stretch base height slightly on steep slopes and anchor using downhill minY so underside stays buried
+    const effectiveSy = f.sy + Math.max(0, elev.drop * 0.45);
+    const anchoredY = Math.min(elev.centerY + f.yOff + f.sy * 0.42, elev.minY + effectiveSy * 0.36);
+    mesh.position.set(f.x, anchoredY, f.z);
     mesh.rotation.y = f.ry;
-    mesh.scale.set(f.sx, f.sy, f.sz);
+    mesh.scale.set(f.sx, effectiveSy, f.sz);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -692,33 +711,70 @@ function createWaterFeatures(textures, quality, disposables) {
   group.add(creekMesh);
   disposables.push(creekGeo, creekMat);
 
-  // ---- 4. Rising Waterfall Mist & Sea-Arch Surf Spray Particles ----
+  // ---- 4. Rising Waterfall Mist & Sea-Arch Surf Spray Particles (Lifecycle-Faded Shader) ----
   const mistCount = quality.mistCount || 72;
   const sprayCount = quality.sprayCount || 36;
   const totalParticles = mistCount + sprayCount;
   const pPos = new Float32Array(totalParticles * 3);
+  const pLife = new Float32Array(totalParticles);
+  const pBaseSize = new Float32Array(totalParticles);
   const pSeeds = new Float32Array(totalParticles * 4); // phase, radius, angle, speed
   const rng = createRng(62409);
   const archInfo = getSeaArchInfo();
 
   for (let i = 0; i < totalParticles; i += 1) {
     pSeeds[i * 4] = rng();
-    pSeeds[i * 4 + 1] = i < mistCount ? lerp(0.4, 2.8, rng()) : lerp(0.8, 3.0, rng());
+    pSeeds[i * 4 + 1] = i < mistCount ? lerp(0.4, 2.8, rng()) : lerp(0.75, 2.7, rng());
     pSeeds[i * 4 + 2] = rng() * Math.PI * 2;
-    pSeeds[i * 4 + 3] = i < mistCount ? lerp(0.24, 0.48, rng()) : lerp(0.32, 0.6, rng());
+    pSeeds[i * 4 + 3] = i < mistCount ? lerp(0.24, 0.48, rng()) : lerp(0.32, 0.58, rng());
+    pBaseSize[i] = i < mistCount ? lerp(2.2, 3.4, rng()) : lerp(1.5, 2.5, rng());
   }
 
   const mistGeo = new THREE.BufferGeometry();
   mistGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-  const mistMat = new THREE.PointsMaterial({
-    color: '#eef6fa',
-    map: textures.mistSprite,
-    size: 2.35,
+  mistGeo.setAttribute('aLife', new THREE.BufferAttribute(pLife, 1));
+  mistGeo.setAttribute('aSize', new THREE.BufferAttribute(pBaseSize, 1));
+
+  const mistUniforms = {
+    uMap: { value: textures.mistSprite },
+    uColor: { value: new THREE.Color('#eef6fa') },
+    uOpacity: { value: 0.32 },
+  };
+  const mistMat = new THREE.ShaderMaterial({
+    uniforms: mistUniforms,
+    vertexShader: /* glsl */ `
+      attribute float aLife;
+      attribute float aSize;
+      varying float vAlpha;
+      void main() {
+        float fadeIn = smoothstep(0.0, 0.18, aLife);
+        float fadeOut = 1.0 - smoothstep(0.48, 1.0, aLife);
+        vAlpha = fadeIn * fadeOut;
+        float growth = mix(0.62, 1.72, aLife);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * growth * (220.0 / max(-mvPos.z, 1.0)), 2.0, 72.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vAlpha;
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float alpha = tex.a * vAlpha * uOpacity;
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(uColor * tex.rgb, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
     transparent: true,
-    opacity: 0.34,
     depthWrite: false,
     blending: THREE.NormalBlending,
   });
+
   const mistPoints = new THREE.Points(mistGeo, mistMat);
   mistPoints.name = 'WaterfallMistAndSpray';
   mistPoints.renderOrder = 3;
@@ -736,35 +792,36 @@ function createWaterFeatures(textures, quality, disposables) {
     waterUniforms.uSunIntensity.value = celestial.sunLightIntensity;
 
     // Tint mist softly with atmospheric foam/sky colors
-    mistMat.color.setRGB(p.oceanFoam[0], p.oceanFoam[1], p.oceanFoam[2], THREE.SRGBColorSpace);
-    mistMat.opacity = lerp(0.18, 0.38, celestial.dayFactor * 0.7 + celestial.sunsetFactor * 0.3);
+    mistUniforms.uColor.value.setRGB(p.oceanFoam[0], p.oceanFoam[1], p.oceanFoam[2], THREE.SRGBColorSpace);
+    mistUniforms.uOpacity.value = lerp(0.16, 0.34, celestial.dayFactor * 0.7 + celestial.sunsetFactor * 0.3);
 
     const attr = mistGeo.attributes.position;
+    const lifeAttr = mistGeo.attributes.aLife;
     for (let i = 0; i < totalParticles; i += 1) {
       const ph = pSeeds[i * 4];
       const rad = pSeeds[i * 4 + 1];
       const ang = pSeeds[i * 4 + 2];
       const spd = pSeeds[i * 4 + 3];
       const cycle = (elapsedTime * spd + ph) % 1.0;
+      lifeAttr.setX(i, cycle);
 
       if (i < mistCount) {
-        // Rising plunge-pool mist plume
         const spread = rad * (0.45 + cycle * 1.15);
         const x = LANDMARKS.plungePool.x + Math.cos(ang + elapsedTime * 0.35) * spread;
         const z = LANDMARKS.plungePool.z - 0.35 + Math.sin(ang + elapsedTime * 0.3) * spread;
         const y = 3.25 + cycle * 4.4;
         attr.setXYZ(i, x, y, z);
       } else {
-        // Sea-arch surf spray puffs alternating around pierA and pierB
         const pier = i % 2 === 0 ? archInfo.pierA : archInfo.pierB;
-        const spread = rad * (0.6 + cycle * 0.85);
+        const spread = rad * (0.55 + cycle * 0.85);
         const x = pier.x + Math.cos(ang + elapsedTime * 0.4) * spread;
         const z = pier.z + Math.sin(ang + elapsedTime * 0.4) * spread;
-        const y = 0.25 + Math.sin(cycle * Math.PI) * 2.2;
+        const y = 0.22 + Math.sin(cycle * Math.PI) * 2.1;
         attr.setXYZ(i, x, y, z);
       }
     }
     attr.needsUpdate = true;
+    lifeAttr.needsUpdate = true;
   }
 
   return { group, update };

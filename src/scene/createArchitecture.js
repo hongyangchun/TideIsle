@@ -465,31 +465,67 @@ function createDetailedRowboat(mats, geos, disposables, { hullColor = '#8f462f',
 }
 
 /**
- * Shared animated chimney smoke system (serves Keeper's Cottage + Fishing Village chimneys).
+ * Shared animated chimney smoke system (serves Keeper's Cottage + Fishing Village chimneys)
+ * using a custom per-particle lifecycle shader (smooth fade-in, gradual expansion, wispy dissolve).
  */
 function createChimneySmokeSystem(chimneyAnchors, textures, disposables) {
-  const puffsPerChimney = 28;
+  const puffsPerChimney = 26;
   const total = chimneyAnchors.length * puffsPerChimney;
   const positions = new Float32Array(total * 3);
+  const lives = new Float32Array(total);
+  const sizes = new Float32Array(total);
   const seeds = new Float32Array(total * 4); // phase, speed, driftX, driftZ
   const rng = createRng(77412);
 
   for (let i = 0; i < total; i += 1) {
     seeds[i * 4] = (i % puffsPerChimney) / puffsPerChimney + rng() * 0.03;
-    seeds[i * 4 + 1] = lerp(0.14, 0.19, rng());
-    seeds[i * 4 + 2] = lerp(-0.24, 0.32, rng());
-    seeds[i * 4 + 3] = lerp(-0.24, 0.24, rng());
+    seeds[i * 4 + 1] = lerp(0.13, 0.19, rng());
+    seeds[i * 4 + 2] = lerp(-0.26, 0.34, rng());
+    seeds[i * 4 + 3] = lerp(-0.26, 0.26, rng());
+    sizes[i] = lerp(1.6, 2.5, rng());
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aLife', new THREE.BufferAttribute(lives, 1));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
 
-  const mat = new THREE.PointsMaterial({
-    color: '#e8e4dc',
-    map: textures?.mistSprite || null,
-    size: 2.15,
+  const uniforms = {
+    uMap: { value: textures?.mistSprite || null },
+    uColor: { value: new THREE.Color('#e8e4dc') },
+    uOpacity: { value: 0.28 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: /* glsl */ `
+      attribute float aLife;
+      attribute float aSize;
+      varying float vAlpha;
+      void main() {
+        float fadeIn = smoothstep(0.0, 0.16, aLife);
+        float fadeOut = 1.0 - smoothstep(0.45, 1.0, aLife);
+        vAlpha = fadeIn * fadeOut;
+        float expansion = mix(0.55, 1.95, aLife);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * expansion * (195.0 / max(-mvPos.z, 1.0)), 2.0, 64.0);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vAlpha;
+      void main() {
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float alpha = tex.a * vAlpha * uOpacity;
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(uColor * tex.rgb, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
     transparent: true,
-    opacity: 0.24,
     depthWrite: false,
     blending: THREE.NormalBlending,
   });
@@ -500,17 +536,17 @@ function createChimneySmokeSystem(chimneyAnchors, textures, disposables) {
   disposables.push(geo, mat);
 
   function update(elapsedTime, celestial) {
-    // Soft white wispy smoke by day, gently amber-tinted by hearth glow at dusk/night
     const warmAmt = celestial.nightLightsIntensity * 0.65 + celestial.sunsetFactor * 0.45;
-    mat.color.setRGB(
+    uniforms.uColor.value.setRGB(
       lerp(0.92, 1.0, clamp(warmAmt, 0, 1)),
       lerp(0.92, 0.80, clamp(warmAmt, 0, 1)),
       lerp(0.94, 0.64, clamp(warmAmt, 0, 1)),
       THREE.SRGBColorSpace,
     );
-    mat.opacity = lerp(0.17, 0.25, celestial.dayFactor * 0.5 + celestial.sunsetFactor * 0.5);
+    uniforms.uOpacity.value = lerp(0.2, 0.3, celestial.dayFactor * 0.5 + celestial.sunsetFactor * 0.5);
 
     const attr = geo.attributes.position;
+    const lifeAttr = geo.attributes.aLife;
     let idx = 0;
     for (let c = 0; c < chimneyAnchors.length; c += 1) {
       const ch = chimneyAnchors[c];
@@ -520,11 +556,11 @@ function createChimneySmokeSystem(chimneyAnchors, textures, disposables) {
         const dx = seeds[idx * 4 + 2];
         const dz = seeds[idx * 4 + 3];
         const cycle = (elapsedTime * spd + ph) % 1.0;
+        lifeAttr.setX(idx, cycle);
 
-        // Gentle coastal sea-breeze drift inland (+X / -Z slight curl)
         const rise = cycle * ch.height;
-        const sway = Math.sin(elapsedTime * 1.1 + ph * 6.28 + cycle * 4.0) * 0.22 * cycle;
-        const x = ch.x + cycle * (1.2 + dx) + sway;
+        const sway = Math.sin(elapsedTime * 1.1 + ph * 6.28 + cycle * 4.0) * 0.26 * cycle;
+        const x = ch.x + cycle * (1.25 + dx) + sway;
         const y = ch.y + rise;
         const z = ch.z + cycle * (-0.85 + dz) + sway * 0.6;
         attr.setXYZ(idx, x, y, z);
@@ -532,9 +568,62 @@ function createChimneySmokeSystem(chimneyAnchors, textures, disposables) {
       }
     }
     attr.needsUpdate = true;
+    lifeAttr.needsUpdate = true;
   }
 
   return { points, update };
+}
+
+/**
+ * Collapses repeated static architectural meshes sharing (geometry, material, shadow flags)
+ * into InstancedMeshes in world space — cutting hundreds of static draw calls while preserving
+ * exact transforms and keeping animated subtrees (userData.dynamic = true) untouched.
+ */
+function batchStaticArchitectureMeshes(root) {
+  root.updateMatrixWorld(true);
+  const buckets = new Map();
+
+  function walk(obj) {
+    if (obj.userData && obj.userData.dynamic) return;
+    if (obj.isMesh && !obj.isInstancedMesh && obj.geometry && obj.material && !Array.isArray(obj.material)) {
+      const key = `${obj.geometry.uuid}|${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder}`;
+      let list = buckets.get(key);
+      if (!list) {
+        list = [];
+        buckets.set(key, list);
+      }
+      list.push(obj);
+    }
+    const children = obj.children;
+    for (let i = 0; i < children.length; i += 1) {
+      walk(children[i]);
+    }
+  }
+  walk(root);
+
+  const batchGroup = new THREE.Group();
+  batchGroup.name = 'BatchedStaticArchitecture';
+
+  for (const meshes of buckets.values()) {
+    if (meshes.length < 3) continue;
+    const sample = meshes[0];
+    const inst = new THREE.InstancedMesh(sample.geometry, sample.material, meshes.length);
+    inst.castShadow = sample.castShadow;
+    inst.receiveShadow = sample.receiveShadow;
+    inst.renderOrder = sample.renderOrder;
+    for (let i = 0; i < meshes.length; i += 1) {
+      inst.setMatrixAt(i, meshes[i].matrixWorld);
+      if (meshes[i].parent) {
+        meshes[i].parent.remove(meshes[i]);
+      }
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    batchGroup.add(inst);
+  }
+
+  if (batchGroup.children.length > 0) {
+    root.add(batchGroup);
+  }
 }
 
 /**
@@ -700,7 +789,8 @@ export function createArchitecture(textures, disposables) {
       roughness: 0.1,
       metalness: 0.18,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.36,
+      depthWrite: false,
     }),
     lensGlow: new THREE.MeshStandardMaterial({
       color: '#fff6d8',
@@ -978,6 +1068,7 @@ export function createArchitecture(textures, disposables) {
   const glassGeo = new THREE.CylinderGeometry(1.4, 1.4, 1.98, 18, 1, true);
   const glass = new THREE.Mesh(glassGeo, mats.glass);
   glass.position.y = deckY + 2.22;
+  glass.renderOrder = 2;
   towerGroup.add(glass);
 
   const upperRingGeo = new THREE.TorusGeometry(1.44, 0.06, 8, 24);
@@ -995,8 +1086,9 @@ export function createArchitecture(textures, disposables) {
     towerGroup.add(m);
   }
 
-  // Rotating Fresnel Lens Assembly + Dual Volumetric Beams
+  // Rotating Fresnel Lens Assembly + Dual Volumetric Beams (marked dynamic so batcher skips it)
   const beamRig = new THREE.Group();
+  beamRig.userData.dynamic = true;
   beamRig.position.y = deckY + 2.22;
   towerGroup.add(beamRig);
 
@@ -1253,10 +1345,6 @@ export function createArchitecture(textures, disposables) {
   addBarrel(cottage, 2.95, 1.12, 2.02, 0.92, mats, geos);
   addCrate(cottage, -2.55, 1.08, 2.32, 0.72, 0.6, 0.62, 0.22, mats, geos);
 
-  const cottageLight = new THREE.PointLight('#ffaa55', 0, 18, 1.7);
-  cottageLight.position.set(0.2, 2.6, 3.2);
-  cottage.add(cottageLight);
-
   // ============================================================================
   // 3. COASTAL FISHING VILLAGE (3 DISTINCT BUILDINGS + NET RACK + BRIDGE + LOOKOUT)
   // ============================================================================
@@ -1399,10 +1487,6 @@ export function createArchitecture(textures, disposables) {
     fl.position.set(fx, bhDeckY + 0.24, fz);
     boathouse.add(fl);
   }
-
-  const boathouseLight = new THREE.PointLight('#ffac4a', 0, 16, 1.7);
-  boathouseLight.position.set(0.8, bhDeckY + 2.0, 2.2);
-  boathouse.add(boathouseLight);
 
   // ---- 3B. Hillside Stone Fisherman's House (LANDMARKS.fisherHouse) ----
   const fhPos = LANDMARKS.fisherHouse;
@@ -1551,6 +1635,7 @@ export function createArchitecture(textures, disposables) {
     const cMat = new THREE.MeshStandardMaterial({ color: clothColors[i], roughness: 0.88, side: THREE.DoubleSide });
     disposables.push(cMat);
     const pivot = new THREE.Group();
+    pivot.userData.dynamic = true;
     const pt = lineCurve.getPoint(0.24 + i * 0.26);
     pivot.position.copy(pt);
     const cloth = new THREE.Mesh(geos.unitBox, cMat);
@@ -1560,10 +1645,6 @@ export function createArchitecture(textures, disposables) {
     fisherHouse.add(pivot);
     laundryCloths.push({ pivot, phase: i * 1.4 });
   }
-
-  const fisherLight = new THREE.PointLight('#ffac4c', 0, 16, 1.7);
-  fisherLight.position.set(-0.4, 2.5, 2.8);
-  fisherHouse.add(fisherLight);
 
   // ---- 3C. East Cove Sailor's Cottage & Striped Awning Veranda (LANDMARKS.coveHouse) ----
   const chPos = LANDMARKS.coveHouse;
@@ -1684,13 +1765,15 @@ export function createArchitecture(textures, disposables) {
   leanOar.rotation.z = -0.18;
   coveHouse.add(leanOar);
 
-  const coveLight = new THREE.PointLight('#ffaa48', 0, 18, 1.65);
-  coveLight.position.set(0.2, 2.35, 3.0);
-  coveHouse.add(coveLight);
+  // Shared warm Village Glow PointLight illuminating Keeper's Cottage, Fisherman's House & Cove Cottage
+  // (replaces 3 separate per-cottage lights to halve full-screen PBR point-light fragment overhead)
+  const villageGlowLight = new THREE.PointLight('#ffac4e', 0, 34, 1.45);
+  villageGlowLight.position.set(13.6, 9.6, 11.4);
+  group.add(villageGlowLight);
 
-  // Festoon string lights from Cove Cottage porch to a wooden trail lantern post near footpath!
-  const trailPostX = 9.4;
-  const trailPostZ = 15.6;
+  // Festoon string lights from Cove Cottage porch to a wooden trail lantern post (clear of fisherHouse footprint!)
+  const trailPostX = 10.4;
+  const trailPostZ = 16.6;
   const trailPostY = getIslandHeight(trailPostX, trailPostZ);
   const trailPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
   trailPost.scale.set(0.09, 2.85, 0.09);
@@ -2103,9 +2186,10 @@ export function createArchitecture(textures, disposables) {
   jetty.add(jLampPost, jArm);
   addHangingLantern(jetty, 1.06, jDeckY + 2.84, jLen + 0.16, mats, geos);
 
-  const pierLight = new THREE.PointLight('#ffb14f', 0, 24, 1.65);
-  pierLight.position.set(1.06, jDeckY + 2.55, jLen + 0.16);
-  jetty.add(pierLight);
+  // Shared Harbor & Wharf PointLight illuminating Boathouse, Net Rack, Jetty & Rowboat
+  const wharfLight = new THREE.PointLight('#ffb14f', 0, 30, 1.45);
+  wharfLight.position.set(0.4, jDeckY + 2.85, jLen * 0.62);
+  jetty.add(wharfLight);
 
   // Festoon String Lights draping from Boathouse eaves to Jetty Harbor Post!
   boathouse.updateMatrixWorld(true);
@@ -2122,6 +2206,7 @@ export function createArchitecture(textures, disposables) {
     scale: 1.04,
   });
   boat.name = 'ClinkerFishingBoat';
+  boat.userData.dynamic = true;
   boat.position.set(boatPos.x, 0.05, boatPos.z);
   group.add(boat);
 
@@ -2136,18 +2221,18 @@ export function createArchitecture(textures, disposables) {
   group.add(new THREE.Mesh(moorGeo, mats.rope));
   disposables.push(moorGeo);
 
-  // ---- Second Smaller Coastal Skiff pulled onto the sandy cove near the Boathouse ----
-  const skiffX = -15.4;
-  const skiffZ = 21.4;
+  // ---- Second Smaller Coastal Skiff genuinely beached on the dry golden sand spit ----
+  const skiffX = 13.8;
+  const skiffZ = 23.2;
   const skiffY = getIslandHeight(skiffX, skiffZ);
   const beachedSkiff = createDetailedRowboat(mats, geos, disposables, {
     hullColor: '#3c6e78',
     accentColor: '#efe6d5',
-    scale: 0.78,
+    scale: 0.82,
   });
   beachedSkiff.name = 'BeachedCoastalSkiff';
-  beachedSkiff.position.set(skiffX, Math.max(skiffY, 0.05) + 0.14, skiffZ);
-  beachedSkiff.rotation.set(0.08, 2.35, 0.14);
+  beachedSkiff.position.set(skiffX, skiffY + 0.04, skiffZ);
+  beachedSkiff.rotation.set(0.05, 0.85, 0.14);
   group.add(beachedSkiff);
 
   const boatTerrainH = getIslandHeight(boatPos.x, boatPos.z);
@@ -2322,10 +2407,12 @@ export function createArchitecture(textures, disposables) {
 
   const flameOuterGeo = new THREE.ConeGeometry(0.52, 1.48, 12, 8, true);
   const flameOuter = new THREE.Mesh(flameOuterGeo, flameMat);
+  flameOuter.userData.dynamic = true;
   flameOuter.position.y = 0.84;
   flameOuter.renderOrder = 3;
   const flameInnerGeo = new THREE.ConeGeometry(0.3, 1.04, 10, 6, true);
   const flameInner = new THREE.Mesh(flameInnerGeo, flameMat);
+  flameInner.userData.dynamic = true;
   flameInner.position.y = 0.66;
   flameInner.rotation.y = 1.1;
   flameInner.renderOrder = 3;
@@ -2373,11 +2460,10 @@ export function createArchitecture(textures, disposables) {
   campGroup.add(sparks);
   disposables.push(sparkGeo, sparkMat, sparkTex);
 
-  const fireLight = new THREE.PointLight('#ff8630', 4, 38, 1.4);
-  fireLight.position.set(0, 1.65, 0);
-  const sandBounceLight = new THREE.PointLight('#ffaa55', 1.5, 16, 1.6);
-  sandBounceLight.position.set(0, 0.85, 1.2);
-  campGroup.add(fireLight, sandBounceLight);
+  // Single warm campfire PointLight (merged from dual campfire lights to minimize PBR fragment cost)
+  const fireLight = new THREE.PointLight('#ff8c38', 4, 38, 1.35);
+  fireLight.position.set(0, 1.5, 0.35);
+  campGroup.add(fireLight);
 
   // ============================================================================
   // 6. TIDE POOL & COVE SHORELINE MICRO-DETAILS (STARFISH & SEASHELLS)
@@ -2433,11 +2519,14 @@ export function createArchitecture(textures, disposables) {
   const chimneySmoke = createChimneySmokeSystem(chimneyAnchors, textures, disposables);
   group.add(chimneySmoke.points);
 
+  // Batch repeated static architectural meshes into InstancedMeshes for low draw-call count
+  batchStaticArchitectureMeshes(group);
+
   // ---- Per-Frame Update ----
   function update(elapsedTime, celestial) {
     const nightAmt = celestial.nightLightsIntensity;
 
-    // 1. Lighthouse rotating Fresnel lens & dual volumetric beams
+    // 1. Lighthouse rotating Fresnel lens & dual volumetric beams + 4 consolidated PointLights
     beamRig.rotation.y = elapsedTime * 0.56;
     beamMat.uniforms.uIntensity.value = nightAmt * nightAmt * 1.15;
     mats.lensGlow.emissiveIntensity = lerp(0.6, 5.4, nightAmt);
@@ -2446,11 +2535,8 @@ export function createArchitecture(textures, disposables) {
     mats.festoonGlow.emissiveIntensity = lerp(0.35, 4.2, nightAmt);
 
     beaconLight.intensity = nightAmt * 22;
-    cottageLight.intensity = nightAmt * 7.2;
-    boathouseLight.intensity = nightAmt * 7.5;
-    fisherLight.intensity = nightAmt * 7.0;
-    coveLight.intensity = nightAmt * 7.8;
-    pierLight.intensity = nightAmt * 12.0;
+    villageGlowLight.intensity = nightAmt * 14.5;
+    wharfLight.intensity = nightAmt * 13.5;
 
     // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves
     const hCenter = getWaveHeight(boatPos.x, boatPos.z, elapsedTime, boatTerrainH);
@@ -2475,8 +2561,7 @@ export function createArchitecture(textures, disposables) {
 
     const flicker = 0.88 + 0.12 * Math.sin(elapsedTime * 11.3) * Math.cos(elapsedTime * 7.1);
     emberMat.emissiveIntensity = lerp(0.85, 3.6, nightAmt) * flicker;
-    fireLight.intensity = lerp(2.2, 26.0, nightAmt) * flicker;
-    sandBounceLight.intensity = lerp(0.6, 8.5, nightAmt) * flicker;
+    fireLight.intensity = lerp(2.8, 30.0, nightAmt) * flicker;
 
     const attr = sparkGeo.attributes.position;
     for (let i = 0; i < sparkCount; i += 1) {

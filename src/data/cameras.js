@@ -1,7 +1,7 @@
 /**
- * Pure cinematic camera presets and transition interpolation helpers for TideIsle.
+ * Pure cinematic camera presets, portrait aspect compensation, and transition helpers for TideIsle.
  * Contains 6 distinct viewpoints showcasing the miniature diorama island, sculpted lighthouse,
- * coastal fishing village, sea arch & waterfall, summit overlook, and starlit campfire cove.
+ * coastal fishing village, sea arch & waterfall, high ridge overlook, and starlit campfire cove.
  */
 
 import { clamp } from './islandMath.js';
@@ -24,10 +24,10 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 2,
     name: '渔村栈桥',
     en: 'Village & Pier',
-    description: '掠过渔舟与灯串栈桥，细赏船屋、晾网架、木拱溪桥与坡上渔屋炊烟',
-    position: [-29.5, 8.4, 34.5],
-    target: [-5.5, 4.2, 16.5],
-    fov: 44,
+    description: '掠过泊岸渔舟与灯串栈桥，细赏船屋、木拱溪桥、渔村炊烟与远崖灯塔',
+    position: [-40.5, 13.8, 52.5],
+    target: [-4.8, 6.2, 16.5],
+    fov: 47,
     driftAmp: [0.42, 0.18, 0.34],
     driftSpeed: 0.22,
   },
@@ -48,22 +48,22 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 4,
     name: '拱门飞瀑',
     en: 'Arch & Cascade',
-    description: '越过金沙嘴与垂藤海蚀拱门，远眺海湾木屋、山腰飞瀑与翠绿双峰',
-    position: [31.5, 10.6, 49.5],
-    target: [10.8, 6.2, 11.8],
-    fov: 46,
+    description: '越过金沙嘴与垂藤海蚀拱门，清晰远眺山腰飞瀑、渔村木屋与悬崖灯塔',
+    position: [19.8, 15.2, 58.0],
+    target: [8.8, 11.4, 10.0],
+    fov: 48,
     driftAmp: [0.46, 0.2, 0.36],
     driftSpeed: 0.23,
   },
   {
     id: 'summit-overlook',
     index: 5,
-    name: '峰顶俯瞰',
-    en: 'Summit Overlook',
-    description: '立于西北主峰之巅俯瞰深潭飞瀑、月牙渔村、红白灯塔与无垠海天',
-    position: [-24.5, 47.0, -23.5],
-    target: [7.2, 8.2, 13.5],
-    fov: 51,
+    name: '高崖俯瞰',
+    en: 'Ridge Overlook',
+    description: '高空鸟瞰深潭飞瀑、溪桥渔村、海蚀拱门、红白灯塔与无垠翡翠海天',
+    position: [-24.5, 51.5, 33.5],
+    target: [7.5, 13.0, 4.0],
+    fov: 52,
     driftAmp: [0.78, 0.28, 0.6],
     driftSpeed: 0.16,
   },
@@ -92,6 +92,42 @@ export function isValidVec3(v) {
     v.length === 3 &&
     v.every((n) => typeof n === 'number' && Number.isFinite(n))
   );
+}
+
+/**
+ * Dynamically compensates vertical FOV and viewing distance on narrow portrait viewports (aspect < 1)
+ * so core island landmarks (peaks, lighthouse, sea arch, village & boats) stay framed without clipping.
+ */
+export function computeResponsiveCameraParams(preset, aspect = 1.6) {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.1 ? aspect : 1.6;
+  if (safeAspect >= 1.0) {
+    return {
+      fov: preset.fov,
+      distanceScale: 1.0,
+      position: [...preset.position],
+    };
+  }
+
+  const narrow = clamp(1.0 - safeAspect, 0, 0.65);
+  const fov = clamp(preset.fov + narrow * 24, preset.fov, 62);
+  const distanceScale = clamp(1.0 + narrow * 0.72, 1.0, 1.44);
+
+  const tx = preset.target[0];
+  const ty = preset.target[1];
+  const tz = preset.target[2];
+  const dx = preset.position[0] - tx;
+  const dy = preset.position[1] - ty;
+  const dz = preset.position[2] - tz;
+
+  return {
+    fov,
+    distanceScale,
+    position: [
+      tx + dx * distanceScale,
+      ty + dy * distanceScale,
+      tz + dz * distanceScale,
+    ],
+  };
 }
 
 /**

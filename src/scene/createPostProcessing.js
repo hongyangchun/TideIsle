@@ -94,15 +94,52 @@ const CINEMATIC_GRADE_SHADER = {
 export function createPostProcessing(renderer, scene, camera, quality) {
   let enabled = Boolean(quality.usePostProcessing);
   let bloomActive = Boolean(quality.bloomEnabled);
+  const bloomScale = clamp(quality.bloomScale || 0.5, 0.2, 1.0);
 
   let composer = null;
+  let renderPass = null;
   let bloomPass = null;
   let gradePass = null;
+  let outputPass = null;
   let renderTarget = null;
 
   const tmpSunWorld = new THREE.Vector3();
   const tmpSunProj = new THREE.Vector3();
   const tmpCamDir = new THREE.Vector3();
+
+  function applyBloomScaledSize(cssWidth, cssHeight, pixelRatio) {
+    if (!bloomPass) return;
+    const bw = Math.max(1, Math.floor(cssWidth * pixelRatio * bloomScale));
+    const bh = Math.max(1, Math.floor(cssHeight * pixelRatio * bloomScale));
+    bloomPass.setSize(bw, bh);
+  }
+
+  function disposeResources() {
+    if (bloomPass) {
+      bloomPass.dispose();
+      bloomPass = null;
+    }
+    if (gradePass) {
+      gradePass.dispose();
+      gradePass = null;
+    }
+    if (outputPass) {
+      outputPass.dispose();
+      outputPass = null;
+    }
+    if (renderPass) {
+      if (typeof renderPass.dispose === 'function') renderPass.dispose();
+      renderPass = null;
+    }
+    if (composer) {
+      composer.dispose();
+      composer = null;
+    }
+    if (renderTarget) {
+      renderTarget.dispose();
+      renderTarget = null;
+    }
+  }
 
   if (enabled) {
     try {
@@ -119,18 +156,20 @@ export function createPostProcessing(renderer, scene, camera, quality) {
         samples: maxSamples,
       });
 
+      // EffectComposer constructor already adopts renderer's current size & pixelRatio (no double alloc)
       composer = new EffectComposer(renderer, renderTarget);
-      composer.setPixelRatio(renderer.getPixelRatio());
-      composer.setSize(window.innerWidth, window.innerHeight);
 
-      const renderPass = new RenderPass(scene, camera);
+      renderPass = new RenderPass(scene, camera);
       composer.addPass(renderPass);
 
-      const bloomScale = quality.bloomScale || 0.5;
+      const cssW = window.innerWidth;
+      const cssH = Math.max(window.innerHeight, 1);
+      const dpr = renderer.getPixelRatio();
+
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(
-          Math.max(1, Math.floor(window.innerWidth * bloomScale)),
-          Math.max(1, Math.floor(window.innerHeight * bloomScale)),
+          Math.max(1, Math.floor(cssW * dpr * bloomScale)),
+          Math.max(1, Math.floor(cssH * dpr * bloomScale)),
         ),
         0.26, // restrained strength (never blurs terrain or HUD)
         0.42, // tight refined radius
@@ -138,22 +177,28 @@ export function createPostProcessing(renderer, scene, camera, quality) {
       );
       bloomPass.enabled = bloomActive;
       composer.addPass(bloomPass);
+      // Re-apply quality.bloomScale after addPass (EffectComposer.addPass overrides pass size to full res)
+      applyBloomScaledSize(cssW, cssH, dpr);
 
       gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
+      gradePass.uniforms.uAspect.value = cssW / cssH;
       composer.addPass(gradePass);
 
-      const outputPass = new OutputPass();
+      outputPass = new OutputPass();
       composer.addPass(outputPass);
     } catch {
       enabled = false;
-      composer = null;
+      disposeResources();
     }
   }
 
   function setSize(width, height, pixelRatio) {
     if (!enabled || !composer) return;
-    composer.setPixelRatio(pixelRatio);
+    // Update _pixelRatio before a single setSize call to avoid EffectComposer's double reallocation
+    composer._pixelRatio = pixelRatio;
     composer.setSize(width, height);
+    // Keep UnrealBloomPass genuinely scaled by quality.bloomScale
+    applyBloomScaledSize(width, height, pixelRatio);
     if (gradePass) {
       gradePass.uniforms.uAspect.value = width / Math.max(height, 1);
     }
@@ -173,7 +218,6 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     }
 
     if (bloomPass && bloomActive) {
-      // Gently shift bloom threshold/strength for crisp midday vs glowing dusk & starlit night
       bloomPass.threshold = lerp(0.95, 0.76, celestial.nightFactor * 0.8 + celestial.sunsetFactor * 0.45);
       bloomPass.strength = lerp(0.2, 0.34, celestial.sunsetFactor) + celestial.nightFactor * 0.16;
     }
@@ -184,7 +228,6 @@ export function createPostProcessing(renderer, scene, camera, quality) {
       u.uWarmth.value = lerp(-0.015, 0.055, celestial.sunsetFactor) + celestial.dayFactor * 0.018;
       u.uVignetteStrength.value = lerp(0.15, 0.22, celestial.nightFactor * 0.7 + celestial.sunsetFactor * 0.3);
 
-      // Project sun direction into screen space for subtle volumetric solar haze when looking toward sun
       tmpSunWorld.set(celestial.sunDir[0], celestial.sunDir[1], celestial.sunDir[2]).normalize();
       camera.getWorldDirection(tmpCamDir);
       const facingSun = clamp(tmpCamDir.dot(tmpSunWorld), 0, 1);
@@ -206,14 +249,7 @@ export function createPostProcessing(renderer, scene, camera, quality) {
   }
 
   function dispose() {
-    if (composer) {
-      composer.dispose();
-      composer = null;
-    }
-    if (renderTarget) {
-      renderTarget.dispose();
-      renderTarget = null;
-    }
+    disposeResources();
   }
 
   return {
