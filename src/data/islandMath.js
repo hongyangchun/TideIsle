@@ -180,7 +180,7 @@ export const LANDMARKS = Object.freeze({
   // Sprint 2 living fishing village, bridge & coastal narrative anchors
   boathouse: Object.freeze({ x: -14.2, z: 17.8 }),
   netRack: Object.freeze({ x: -9.2, z: 19.3 }),
-  creekBridge: Object.freeze({ x: -5.4, z: 16.5 }),
+  creekBridge: Object.freeze({ x: -7.3, z: 20.3 }), // Relocated to low creek-mouth crossing (M1 D-06)
   fisherHouse: Object.freeze({ x: 8.6, z: 11.8 }),
   coveHouse: Object.freeze({ x: 13.8, z: 15.0 }),
   westLookout: Object.freeze({ x: -17.6, z: 12.6 }),
@@ -250,20 +250,53 @@ export const CREEK_POINTS = Object.freeze([
 ]);
 
 /**
- * Ordered coastal footpath connecting jetty beach -> creek crossing -> campfire -> cottage -> lighthouse.
+ * Ordered coastal footpath connecting jetty beach -> creek-mouth low bridge -> campfire terrace ->
+ * village square -> keeper's cottage front yard -> south/east wrap around cottage -> lighthouse ridge shoulder.
+ * Explicitly avoids clipping inside Keeper's Cottage, Lighthouse tower, Fisherman's House, or Cove House.
  */
 export const FOOTPATH_POINTS = Object.freeze([
-  Object.freeze({ x: -11.4, z: 20.0, width: 1.25 }),
-  Object.freeze({ x: -8.6, z: 17.6, width: 1.15 }),
-  Object.freeze({ x: -5.4, z: 16.5, width: 1.15 }),
-  Object.freeze({ x: -0.8, z: 17.6, width: 1.2 }),
-  Object.freeze({ x: 3.8, z: 18.0, width: 1.35 }),
-  Object.freeze({ x: 9.8, z: 14.2, width: 1.2 }),
-  Object.freeze({ x: 14.8, z: 9.6, width: 1.15 }),
-  Object.freeze({ x: 18.8, z: 5.8, width: 1.3 }),
-  Object.freeze({ x: 23.2, z: 3.4, width: 1.2 }),
-  Object.freeze({ x: 25.4, z: 2.4, width: 1.25 }),
+  Object.freeze({ x: -11.4, z: 20.0, width: 1.3 }),
+  Object.freeze({ x: -9.8, z: 19.9, width: 1.25 }),
+  Object.freeze({ x: -7.3, z: 20.3, width: 1.5 }),
+  Object.freeze({ x: -4.3, z: 20.7, width: 1.3 }),
+  Object.freeze({ x: -1.6, z: 20.5, width: 1.3 }),
+  Object.freeze({ x: 2.8, z: 18.6, width: 1.35 }),
+  Object.freeze({ x: 7.4, z: 17.2, width: 1.3 }),
+  Object.freeze({ x: 11.2, z: 17.0, width: 1.5 }),
+  Object.freeze({ x: 11.8, z: 13.4, width: 1.25 }),
+  Object.freeze({ x: 14.5, z: 10.6, width: 1.25 }),
+  Object.freeze({ x: 16.4, z: 8.8, width: 1.35 }),
+  Object.freeze({ x: 19.6, z: 8.9, width: 1.25 }),
+  Object.freeze({ x: 21.8, z: 9.0, width: 1.25 }),
+  Object.freeze({ x: 23.4, z: 7.4, width: 1.25 }),
+  Object.freeze({ x: 24.9, z: 6.1, width: 1.35 }),
 ]);
+
+/**
+ * Secondary branch trails connecting the main coastal path to the West Bluff Lookout,
+ * Campfire clearing, Fisherman's Stone House, and Cove Sailor's Cottage.
+ */
+export const BRANCH_FOOTPATHS = Object.freeze({
+  westLookout: Object.freeze([
+    Object.freeze({ x: -14.8, z: 19.3, width: 1.15 }),
+    Object.freeze({ x: -17.2, z: 17.5, width: 1.15 }),
+    Object.freeze({ x: -19.2, z: 15.5, width: 1.15 }),
+    Object.freeze({ x: -18.2, z: 14.6, width: 1.15 }),
+  ]),
+  campfire: Object.freeze([
+    Object.freeze({ x: 2.8, z: 18.6, width: 1.05 }),
+    Object.freeze({ x: 4.0, z: 19.8, width: 1.05 }),
+  ]),
+  fisherHouse: Object.freeze([
+    Object.freeze({ x: 11.2, z: 17.0, width: 1.1 }),
+    Object.freeze({ x: 9.8, z: 15.6, width: 1.1 }),
+    Object.freeze({ x: 8.2, z: 14.8, width: 1.1 }),
+  ]),
+  coveHouse: Object.freeze([
+    Object.freeze({ x: 11.2, z: 17.0, width: 1.1 }),
+    Object.freeze({ x: 12.6, z: 18.4, width: 1.1 }),
+  ]),
+});
 
 /**
  * Tide pool basin definitions on the low southwestern rocky coastal reef shelf.
@@ -317,13 +350,21 @@ export function getCreekProximity(x, z) {
 }
 
 /**
- * Returns [0, 1] mask indicating how strongly (x, z) lies on the packed-earth coastal footpath.
+ * Returns [0, 1] mask indicating how strongly (x, z) lies on the packed-earth coastal footpath
+ * or one of its connected landmark branch paths.
  */
 export function getFootpathMask(x, z) {
-  const poly = distanceToPolyline(x, z, FOOTPATH_POINTS);
-  const wobble = noise2D(x * 0.38 + 2.1, z * 0.38 - 1.7) * 0.28;
-  const effectiveDist = Math.max(0, poly.dist + wobble);
-  return 1 - smoothstep(poly.width * 0.42, poly.width * 1.08, effectiveDist);
+  const wobble = noise2D(x * 0.38 + 2.1, z * 0.38 - 1.7) * 0.24;
+  const mainPoly = distanceToPolyline(x, z, FOOTPATH_POINTS);
+  let best = 1 - smoothstep(mainPoly.width * 0.42, mainPoly.width * 1.08, Math.max(0, mainPoly.dist + wobble));
+
+  const branches = Object.values(BRANCH_FOOTPATHS);
+  for (let i = 0; i < branches.length; i += 1) {
+    const bp = distanceToPolyline(x, z, branches[i]);
+    const m = 1 - smoothstep(bp.width * 0.42, bp.width * 1.05, Math.max(0, bp.dist + wobble * 0.85));
+    if (m > best) best = m;
+  }
+  return best;
 }
 
 /**

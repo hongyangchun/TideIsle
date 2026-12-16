@@ -1,15 +1,31 @@
 import * as THREE from 'three';
 import {
+  BRANCH_FOOTPATHS,
   CREEK_POINTS,
   FOOTPATH_POINTS,
   LANDMARKS,
   TIDE_POOLS,
   clamp,
   createRng,
+  getCreekProximity,
   getIslandHeight,
+  getIslandNormal,
   getWaveHeight,
   lerp,
 } from '../data/islandMath.js';
+import {
+  ARCH_METRICS,
+  classifyPathSlope,
+  computePilingMetrics,
+} from '../data/architectureMetrics.js';
+import {
+  createGroundedPost,
+  createLandingPad,
+  createRailingRun,
+  createStoneStairFlight,
+  createTrailLampPost,
+  createWoodenSignpost,
+} from './createStairs.js';
 import { createContactShadowDecals, enhanceMaterial, ensureUv1 } from './textureForge.js';
 
 /**
@@ -609,7 +625,7 @@ function batchStaticArchitectureMeshes(root) {
   batchGroup.name = 'BatchedStaticArchitecture';
 
   for (const meshes of buckets.values()) {
-    if (meshes.length < 3) continue;
+    if (meshes.length < 2) continue;
     const sample = meshes[0];
     const inst = new THREE.InstancedMesh(sample.geometry, sample.material, meshes.length);
     inst.castShadow = sample.castShadow;
@@ -936,27 +952,34 @@ export function createArchitecture(textures, disposables) {
   );
   disposables.push(towerTex, towerMat);
 
-  // Tiered octagonal carved stone masonry plinth with buttress pilasters
-  const plinthFootGeo = new THREE.CylinderGeometry(3.2, 3.85, 1.35, 8);
+  // Tiered octagonal carved stone masonry plinth + deep retaining skirt (eliminates downhill overhang)
+  const plinthRetainGeo = ensureUv1(new THREE.CylinderGeometry(3.82, 4.55, 2.35, 8));
+  const plinthRetain = new THREE.Mesh(plinthRetainGeo, mats.masonry);
+  plinthRetain.position.y = -0.95;
+  plinthRetain.castShadow = true;
+  plinthRetain.receiveShadow = true;
+  towerGroup.add(plinthRetain);
+
+  const plinthFootGeo = ensureUv1(new THREE.CylinderGeometry(3.2, 3.85, 1.35, 8));
   const plinthFoot = new THREE.Mesh(plinthFootGeo, mats.masonry);
   plinthFoot.position.y = 0.65;
   plinthFoot.castShadow = true;
   plinthFoot.receiveShadow = true;
   towerGroup.add(plinthFoot);
 
-  const plinthUpperGeo = new THREE.CylinderGeometry(2.62, 3.05, 1.45, 8);
+  const plinthUpperGeo = ensureUv1(new THREE.CylinderGeometry(2.62, 3.05, 1.45, 8));
   const plinthUpper = new THREE.Mesh(plinthUpperGeo, mats.masonry);
   plinthUpper.position.y = 1.95;
   plinthUpper.castShadow = true;
   plinthUpper.receiveShadow = true;
   towerGroup.add(plinthUpper);
 
-  const plinthCorniceGeo = new THREE.CylinderGeometry(2.74, 2.74, 0.22, 8);
+  const plinthCorniceGeo = ensureUv1(new THREE.CylinderGeometry(2.74, 2.74, 0.22, 8));
   const plinthCornice = new THREE.Mesh(plinthCorniceGeo, mats.stoneTrim);
   plinthCornice.position.y = 2.68;
   plinthCornice.castShadow = true;
   towerGroup.add(plinthCornice);
-  disposables.push(plinthFootGeo, plinthUpperGeo, plinthCorniceGeo);
+  disposables.push(plinthRetainGeo, plinthFootGeo, plinthUpperGeo, plinthCorniceGeo);
 
   // 8 stone corner buttress pilasters around the plinth
   for (let i = 0; i < 8; i += 1) {
@@ -969,52 +992,154 @@ export function createArchitecture(textures, disposables) {
     towerGroup.add(pil);
   }
 
-  // Stone entrance portico, steps, wooden arched door & warm entry lantern facing cottage (-X/+Z)
+  // Stone entrance portico, 2.05m wooden door, threshold & curved stone wrap terrace (replaces floating 3 steps!)
   const entryAngle = Math.atan2(LANDMARKS.cottage.z - lhPos.z, LANDMARKS.cottage.x - lhPos.x);
   const entryGroup = new THREE.Group();
   entryGroup.rotation.y = -entryAngle + Math.PI * 0.5;
   towerGroup.add(entryGroup);
 
   const doorHousing = new THREE.Mesh(geos.unitBox, mats.masonry);
-  doorHousing.scale.set(1.55, 2.25, 0.95);
-  doorHousing.position.set(0, 1.75, 2.85);
+  doorHousing.scale.set(1.62, 2.55, 0.98);
+  doorHousing.position.set(0, 1.92, 2.85);
   doorHousing.castShadow = true;
   doorHousing.receiveShadow = true;
   entryGroup.add(doorHousing);
 
   const doorLintel = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
-  doorLintel.scale.set(1.78, 0.24, 1.12);
-  doorLintel.position.set(0, 2.95, 2.88);
+  doorLintel.scale.set(1.88, 0.24, 1.16);
+  doorLintel.position.set(0, 3.24, 2.88);
   doorLintel.castShadow = true;
   entryGroup.add(doorLintel);
 
+  const doorSillStone = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+  doorSillStone.scale.set(1.52, 0.16, 0.65);
+  doorSillStone.position.set(0, 0.72, 3.35);
+  doorSillStone.receiveShadow = true;
+  entryGroup.add(doorSillStone);
+
   const doorPanel = new THREE.Mesh(geos.unitBox, mats.wood);
-  doorPanel.scale.set(0.92, 1.65, 0.14);
-  doorPanel.position.set(0, 1.55, 3.3);
+  doorPanel.scale.set(0.95, 2.05, 0.14);
+  doorPanel.position.set(0, 1.80, 3.32);
   entryGroup.add(doorPanel);
 
   // Iron door hinges & brass knob
-  for (const hy of [1.15, 1.95]) {
+  for (const hy of [1.22, 2.34]) {
     const strap = new THREE.Mesh(geos.unitBox, mats.iron);
-    strap.scale.set(0.55, 0.06, 0.04);
-    strap.position.set(-0.18, hy, 3.38);
+    strap.scale.set(0.58, 0.06, 0.04);
+    strap.position.set(-0.18, hy, 3.40);
     entryGroup.add(strap);
   }
   const doorHandle = new THREE.Mesh(geos.smallSphere, mats.brass);
   doorHandle.scale.setScalar(0.055);
-  doorHandle.position.set(0.32, 1.52, 3.39);
+  doorHandle.position.set(0.34, 1.72, 3.41);
   entryGroup.add(doorHandle);
+  addHangingLantern(entryGroup, 0.68, 2.86, 3.52, mats, geos);
 
-  // 3 stepped stone stairs descending from lighthouse door
-  for (let s = 0; s < 3; s += 1) {
-    const step = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
-    step.scale.set(1.48 + s * 0.18, 0.24, 0.42);
-    step.position.set(0, 0.68 - s * 0.22, 3.52 + s * 0.36);
-    step.receiveShadow = true;
-    step.castShadow = true;
-    entryGroup.add(step);
+  // Curved wrapped stone entrance landing terrace around SW/S flank of lighthouse plinth
+  // Connects door sill (world y=12.55) to the natural southern ridge shoulder (24.9, 6.1, H=12.38)
+  const lhTerracePts = [];
+  const lhWrapSegs = 6;
+  const wrapStartA = entryAngle; // ~2.73 rad (WNW/SW facing cottage)
+  const wrapEndA = 1.82; // South-southwest natural ridge shoulder ~(25.4, 6.1)
+  for (let i = 0; i <= lhWrapSegs; i += 1) {
+    const t = i / lhWrapSegs;
+    const a = lerp(wrapStartA, wrapEndA, t);
+    const rad = lerp(4.15, 4.35, t);
+    const wx = lhPos.x + Math.cos(a) * rad;
+    const wz = lhPos.z + Math.sin(a) * rad;
+    const wy = lerp(lhY - 0.55 + 0.72, 12.38, t); // 12.55 down smoothly to 12.38
+    lhTerracePts.push({ x: wx, y: wy, z: wz, a });
+
+    createLandingPad(group, {
+      x: wx,
+      z: wz,
+      topY: wy,
+      width: 1.65,
+      depth: 1.55,
+      yaw: -a,
+      mat: mats.masonry,
+      topMat: mats.stoneTrim,
+      geos,
+      embed: 1.0,
+    });
   }
-  addHangingLantern(entryGroup, 0.62, 2.58, 3.48, mats, geos);
+  // Outer iron safety handrail along the curved lighthouse entrance terrace
+  for (let i = 0; i < lhTerracePts.length - 1; i += 1) {
+    const p0 = lhTerracePts[i];
+    const p1 = lhTerracePts[i + 1];
+    const rOff = 0.72;
+    createRailingRun(
+      group,
+      new THREE.Vector3(p0.x + Math.cos(p0.a) * rOff, p0.y, p0.z + Math.sin(p0.a) * rOff),
+      new THREE.Vector3(p1.x + Math.cos(p1.a) * rOff, p1.y, p1.z + Math.sin(p1.a) * rOff),
+      { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.iron, geos, postSpacing: 1.0 },
+    );
+  }
+
+  // 18-step Ridge Stone Staircase (2 flights + 1.35x1.35m mid-landing) descending from Lighthouse
+  // south shoulder (24.9, 6.1, 12.38) down to Cottage East Yard (21.8, 9.0, 8.92)
+  const lhShoulderH = 12.38;
+  const lhMidX = 23.4;
+  const lhMidZ = 7.45;
+  const lhMidY = 10.65;
+  const lhBotX = 21.8;
+  const lhBotZ = 9.0;
+  const lhBotY = getIslandHeight(lhBotX, lhBotZ);
+
+  createLandingPad(group, {
+    x: 24.9,
+    z: 6.1,
+    topY: lhShoulderH,
+    width: 1.55,
+    depth: 1.45,
+    yaw: -0.78,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  createStoneStairFlight(group, {
+    startX: 24.6,
+    startZ: 6.35,
+    startY: lhShoulderH,
+    endX: lhMidX + 0.35,
+    endZ: lhMidZ - 0.35,
+    endY: lhMidY,
+    width: 1.28,
+    stepCount: 9,
+    mats,
+    geos,
+    railMat: mats.iron,
+    sideWalls: true,
+    railLeft: true,
+    railRight: false,
+  });
+  createLandingPad(group, {
+    x: lhMidX,
+    z: lhMidZ,
+    topY: lhMidY,
+    width: 1.45,
+    depth: 1.45,
+    yaw: -0.78,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  createStoneStairFlight(group, {
+    startX: lhMidX - 0.35,
+    startZ: lhMidZ + 0.35,
+    startY: lhMidY,
+    endX: lhBotX,
+    endZ: lhBotZ,
+    endY: lhBotY,
+    width: 1.28,
+    stepCount: 9,
+    mats,
+    geos,
+    railMat: mats.iron,
+    sideWalls: true,
+    railLeft: true,
+    railRight: false,
+  });
 
   // Main tapered masonry tower shaft (rBottom=2.45 -> rTop=1.55, y=2.65..13.85)
   const shaftH = 11.2;
@@ -1136,20 +1261,21 @@ export function createArchitecture(textures, disposables) {
     towerGroup.add(br);
   }
 
-  // Wrought-iron double-ring gallery balustrade + 16 vertical balusters
-  for (const ry of [deckY + 0.88, deckY + 1.24]) {
-    const rGeo = new THREE.TorusGeometry(2.36, ry > deckY + 1.0 ? 0.055 : 0.032, 7, 28);
+  // Wrought-iron compliant gallery balustrade (1.08m above deck top, 3 rings incl. kickboard + 32 balusters)
+  for (const [ry, tubeR] of [[deckY + 0.52, 0.045], [deckY + 1.02, 0.032], [deckY + 1.54, 0.055]]) {
+    const rGeo = new THREE.TorusGeometry(2.36, tubeR, 7, 32);
     rGeo.rotateX(Math.PI / 2);
     const ring = new THREE.Mesh(rGeo, mats.iron);
     ring.position.y = ry;
     towerGroup.add(ring);
     disposables.push(rGeo);
   }
-  for (let i = 0; i < 16; i += 1) {
-    const a = (i / 16) * Math.PI * 2;
+  for (let i = 0; i < 32; i += 1) {
+    const a = (i / 32) * Math.PI * 2;
     const post = new THREE.Mesh(geos.unitCyl, mats.iron);
-    post.scale.set(0.038, 0.88, 0.038);
-    post.position.set(Math.cos(a) * 2.36, deckY + 0.82, Math.sin(a) * 2.36);
+    const isMajor = i % 2 === 0;
+    post.scale.set(isMajor ? 0.036 : 0.022, 1.12, isMajor ? 0.036 : 0.022);
+    post.position.set(Math.cos(a) * 2.36, deckY + 1.00, Math.sin(a) * 2.36);
     towerGroup.add(post);
   }
 
@@ -1382,34 +1508,104 @@ export function createArchitecture(textures, disposables) {
   const cotChimWorld = new THREE.Vector3(-1.55, 6.85, -0.85).applyMatrix4(cottage.matrixWorld);
   chimneyAnchors.push({ x: cotChimWorld.x, y: cotChimWorld.y, z: cotChimWorld.z, height: 5.8 });
 
-  // Covered Timber Front Porch + Stone Steps + Paneled Door + Porch Lantern
+  // Covered Timber Front Porch + Real 5-Step Stone Steps + Landing + Paneled 2.0m Door + Porch Lantern
   const porchDeck = new THREE.Mesh(geos.unitBox, mats.masonry);
-  porchDeck.scale.set(2.3, 0.9, 1.45);
-  porchDeck.position.set(-1.15, 0.35, 2.48);
+  porchDeck.scale.set(2.35, 1.85, 1.48); // Deep grounded masonry skirt (top at local y=0.80 -> world 9.90)
+  porchDeck.position.set(-1.15, -0.125, 2.48);
   porchDeck.receiveShadow = true;
   porchDeck.castShadow = true;
   const porchRoof = new THREE.Mesh(geos.unitBox, mats.roofTerracotta);
-  porchRoof.scale.set(2.55, 0.16, 1.65);
-  porchRoof.position.set(-1.15, 2.95, 2.55);
+  porchRoof.scale.set(2.58, 0.16, 1.68);
+  porchRoof.position.set(-1.15, 3.04, 2.55);
   porchRoof.rotation.x = 0.28;
   porchRoof.castShadow = true;
   cottage.add(porchDeck, porchRoof);
 
   for (const px of [-2.12, -0.18]) {
     const pPost = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    pPost.scale.set(0.14, 2.05, 0.14);
-    pPost.position.set(px, 1.82, 3.08);
+    pPost.scale.set(0.14, 2.15, 0.14);
+    pPost.position.set(px, 1.88, 3.08);
     pPost.castShadow = true;
     cottage.add(pPost);
   }
   const cotDoor = new THREE.Mesh(geos.unitBox, mats.wood);
-  cotDoor.scale.set(0.98, 1.82, 0.16);
-  cotDoor.position.set(-1.15, 1.72, 1.96);
+  cotDoor.scale.set(0.96, 1.98, 0.16);
+  cotDoor.position.set(-1.15, 1.80, 1.96);
   const cotDoorTrim = new THREE.Mesh(geos.unitBox, mats.darkWood);
-  cotDoorTrim.scale.set(1.16, 1.94, 0.11);
-  cotDoorTrim.position.set(-1.15, 1.75, 1.93);
-  cottage.add(cotDoor, cotDoorTrim);
-  addHangingLantern(cottage, -0.45, 2.75, 2.65, mats, geos);
+  cotDoorTrim.scale.set(1.18, 2.10, 0.11);
+  cotDoorTrim.position.set(-1.15, 1.83, 1.93);
+  const cotDoorSill = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+  cotDoorSill.scale.set(1.24, 0.10, 0.28);
+  cotDoorSill.position.set(-1.15, 0.84, 2.02);
+  cottage.add(cotDoor, cotDoorTrim, cotDoorSill);
+  addHangingLantern(cottage, -0.45, 2.82, 2.65, mats, geos);
+
+  // World-space 5-step stone staircase directly in front of cottage porch (9.90 -> 9.02 landing -> 8.50 path)
+  cottage.updateMatrixWorld(true);
+  const cotPorchStart = new THREE.Vector3(-1.15, 0.80, 3.22).applyMatrix4(cottage.matrixWorld);
+  const cotStairEnd = new THREE.Vector3(-1.15, -0.075, 4.62).applyMatrix4(cottage.matrixWorld);
+  const cotLandingCenter = new THREE.Vector3(-1.15, -0.075, 5.25).applyMatrix4(cottage.matrixWorld);
+  const cotPathMeet = new THREE.Vector3(-1.15, 0.0, 6.25).applyMatrix4(cottage.matrixWorld);
+  const cotPathMeetY = getIslandHeight(cotPathMeet.x, cotPathMeet.z);
+
+  createStoneStairFlight(group, {
+    startX: cotPorchStart.x,
+    startZ: cotPorchStart.z,
+    startY: cotPorchStart.y,
+    endX: cotStairEnd.x,
+    endZ: cotStairEnd.z,
+    endY: cotStairEnd.y,
+    width: 1.50,
+    stepCount: 5,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+    railRight: true,
+  });
+  createLandingPad(group, {
+    x: cotLandingCenter.x,
+    z: cotLandingCenter.z,
+    topY: cotStairEnd.y,
+    width: 1.56,
+    depth: 1.32,
+    yaw: cottage.rotation.y,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  // Lower 3-step transition from cottage stone landing down to main footpath elevation
+  if (cotStairEnd.y - cotPathMeetY > 0.25) {
+    const cotLowStart = new THREE.Vector3(-1.15, 0, 5.88).applyMatrix4(cottage.matrixWorld);
+    createStoneStairFlight(group, {
+      startX: cotLowStart.x,
+      startZ: cotLowStart.z,
+      startY: cotStairEnd.y,
+      endX: cotPathMeet.x,
+      endZ: cotPathMeet.z,
+      endY: cotPathMeetY,
+      width: 1.44,
+      stepCount: 3,
+      mats,
+      geos,
+      sideWalls: true,
+      railLeft: false,
+      railRight: true,
+    });
+  }
+
+  // Uphill North/West L-shaped stone retaining wall shielding rear cottage wall from slope earth
+  const cotRetainN = new THREE.Mesh(geos.unitBox, mats.masonry);
+  cotRetainN.scale.set(6.8, 1.35, 0.38);
+  cotRetainN.position.set(0.1, 0.85, -2.58);
+  cotRetainN.castShadow = true;
+  cotRetainN.receiveShadow = true;
+  const cotRetainW = new THREE.Mesh(geos.unitBox, mats.masonry);
+  cotRetainW.scale.set(0.38, 1.35, 4.9);
+  cotRetainW.position.set(-3.35, 0.85, -0.3);
+  cotRetainW.castShadow = true;
+  cotRetainW.receiveShadow = true;
+  cottage.add(cotRetainN, cotRetainW);
 
   // Shuttered windows with flower boxes on all facades
   addDetailedWindow(cottage, { x: 1.25, y: 2.18, z: 1.96, w: 0.88, h: 0.92, shutterMat: mats.shutterBlue, flowerBox: true }, mats, geos);
@@ -1418,43 +1614,71 @@ export function createArchitecture(textures, disposables) {
   addDetailedWindow(cottage, { x: 2.72, y: 2.18, z: 0.0, ry: Math.PI * 0.5, w: 0.86, h: 0.88, shutterMat: mats.shutterBlue, flowerBox: true }, mats, geos);
   addDetailedWindow(cottage, { x: -2.72, y: 2.18, z: 0.15, ry: -Math.PI * 0.5, w: 0.76, h: 0.82, shutterMat: mats.shutterBlue }, mats, geos);
 
-  // Keeper's living yard props: stacked firewood rack, oak barrels, crate, timber fence
-  const rackPostL = new THREE.Mesh(geos.unitBox, mats.darkWood);
-  rackPostL.scale.set(0.1, 1.15, 0.58);
-  rackPostL.position.set(2.95, 1.28, -1.25);
+  // Grounded SE stone yard apron & terrain-seated props (firewood rack, oak barrels, crate - zero floating!)
+  const cotYardCenter = new THREE.Vector3(2.45, 0, 1.95).applyMatrix4(cottage.matrixWorld);
+  const cotYardTopY = 9.05;
+  createLandingPad(group, {
+    x: cotYardCenter.x,
+    z: cotYardCenter.z,
+    topY: cotYardTopY,
+    width: 3.1,
+    depth: 2.5,
+    yaw: cottage.rotation.y,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+
+  // Firewood rack seated directly on terrain with timber sleepers & two grounded end frames
+  const rackCenterW = new THREE.Vector3(3.05, 0, -0.75).applyMatrix4(cottage.matrixWorld);
+  const rackBaseLocalY = getIslandHeight(rackCenterW.x, rackCenterW.z) - cottage.position.y;
+  for (const rz of [-1.28, -0.22]) {
+    const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    post.scale.set(0.10, 1.35, 0.54);
+    post.position.set(3.02, rackBaseLocalY + 0.55, rz);
+    post.castShadow = true;
+    cottage.add(post);
+  }
+  const rackSleeper = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+  rackSleeper.scale.set(0.62, 0.22, 1.24);
+  rackSleeper.position.set(3.02, rackBaseLocalY + 0.02, -0.75);
   const rackRoof = new THREE.Mesh(geos.unitBox, mats.roofCedar);
-  rackRoof.scale.set(0.75, 0.09, 1.55);
-  rackRoof.position.set(3.05, 1.88, -0.65);
+  rackRoof.scale.set(0.82, 0.09, 1.55);
+  rackRoof.position.set(3.05, rackBaseLocalY + 1.24, -0.75);
   rackRoof.rotation.z = -0.25;
-  cottage.add(rackPostL, rackRoof);
+  cottage.add(rackSleeper, rackRoof);
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 4; col += 1) {
       const log = new THREE.Mesh(geos.unitCyl, mats.wood);
       log.rotation.z = Math.PI / 2;
       log.scale.set(0.085, 0.55, 0.085);
-      log.position.set(3.02, 0.92 + row * 0.17, -1.1 + col * 0.22);
+      log.position.set(3.02, rackBaseLocalY + 0.21 + row * 0.165, -1.08 + col * 0.22);
       cottage.add(log);
     }
   }
-  addBarrel(cottage, 2.35, 1.12, 2.25, 1.0, mats, geos);
-  addBarrel(cottage, 2.95, 1.12, 2.02, 0.92, mats, geos);
-  addCrate(cottage, -2.55, 1.08, 2.32, 0.72, 0.6, 0.62, 0.22, mats, geos);
+  const yardLocalY = cotYardTopY - cottage.position.y;
+  addBarrel(cottage, 2.25, yardLocalY + 0.33, 2.25, 1.0, mats, geos);
+  addBarrel(cottage, 2.88, yardLocalY + 0.30, 2.02, 0.92, mats, geos);
+  const cotCrateW = new THREE.Vector3(-2.55, 0, 2.32).applyMatrix4(cottage.matrixWorld);
+  const cotCrateLocalY = getIslandHeight(cotCrateW.x, cotCrateW.z) - cottage.position.y;
+  addCrate(cottage, -2.55, cotCrateLocalY + 0.30, 2.32, 0.72, 0.6, 0.62, 0.22, mats, geos);
 
   // ============================================================================
   // 3. COASTAL FISHING VILLAGE (3 DISTINCT BUILDINGS + NET RACK + BRIDGE + LOOKOUT)
   // ============================================================================
 
-  // ---- 3A. Timber Boathouse & Pier Wharf (LANDMARKS.boathouse) ----
+  // ---- 3A. Boat Repair & Gear Shed (Plan B: compact workshop + outdoor 3m tender on sawhorses + 1.4m slipway) ----
   const bhPos = LANDMARKS.boathouse;
   const bhY = getIslandHeight(bhPos.x, bhPos.z);
   const boathouse = new THREE.Group();
-  boathouse.name = 'PierBoathouse';
+  boathouse.name = 'BoatRepairShed';
   boathouse.position.set(bhPos.x, bhY - 0.05, bhPos.z);
   boathouse.rotation.y = 0.48; // Faces SSE straight toward the jetty & lagoon
   group.add(boathouse);
 
-  // Deep timber pilings, under-deck girder frame & rear stone crib foundation (zero floating corners!)
+  // Deep timber pilings, under-deck girder frame, rear L-retaining wall & water-side K-bracing
   const bhDeckY = 0.56;
+  const bhDeckTopWorldY = boathouse.position.y + bhDeckY + 0.12; // ~1.98
   const bhApron = new THREE.Mesh(geos.unitBox, mats.plankLight);
   bhApron.scale.set(4.85, 0.24, 5.45);
   bhApron.position.set(0, bhDeckY, 0.45);
@@ -1470,13 +1694,37 @@ export function createArchitecture(textures, disposables) {
     girder.castShadow = true;
     boathouse.add(girder);
   }
-  // Rear stone seawall footing grounding the hillside half of the boathouse solidly
+  // Rear stone seawall footing + hillside L-shaped retaining wall preventing slope soil burial
   const bhCrib = new THREE.Mesh(geos.unitBox, mats.masonry);
-  bhCrib.scale.set(4.5, 2.6, 2.5);
-  bhCrib.position.set(-0.1, bhDeckY - 1.4, -1.0);
+  bhCrib.scale.set(4.7, 2.8, 2.6);
+  bhCrib.position.set(-0.1, bhDeckY - 1.45, -1.0);
   bhCrib.castShadow = true;
   bhCrib.receiveShadow = true;
-  boathouse.add(bhCrib);
+  const bhRetainRear = new THREE.Mesh(geos.unitBox, mats.masonry);
+  bhRetainRear.scale.set(5.4, 2.4, 0.42);
+  bhRetainRear.position.set(-0.1, bhDeckY + 0.65, -2.55);
+  bhRetainRear.castShadow = true;
+  bhRetainRear.receiveShadow = true;
+  const bhRetainSide = new THREE.Mesh(geos.unitBox, mats.masonry);
+  bhRetainSide.scale.set(0.42, 2.1, 3.8);
+  bhRetainSide.position.set(2.55, bhDeckY + 0.45, -0.8);
+  bhRetainSide.castShadow = true;
+  bhRetainSide.receiveShadow = true;
+  boathouse.add(bhCrib, bhRetainRear, bhRetainSide);
+
+  // Water-side K-bracing & riprap stone footing under left-front seaward corner
+  for (const sideAngle of [0.46, -0.46]) {
+    const kBrace = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    kBrace.scale.set(0.12, 2.1, 0.12);
+    kBrace.position.set(-1.46, bhDeckY - 1.15, 2.85);
+    kBrace.rotation.z = sideAngle;
+    boathouse.add(kBrace);
+  }
+  const waterRiprap = new THREE.Mesh(geos.unitBox, mats.darkStone);
+  waterRiprap.scale.set(1.65, 1.4, 1.55);
+  waterRiprap.position.set(-2.1, bhDeckY - 2.35, 2.75);
+  waterRiprap.receiveShadow = true;
+  boathouse.add(waterRiprap);
 
   for (const px of [-2.18, -0.75, 0.75, 2.18]) {
     for (const pz of [-1.9, 0.45, 2.85]) {
@@ -1583,6 +1831,109 @@ export function createArchitecture(textures, disposables) {
     boathouse.add(fl);
   }
 
+  // Boat Repair Shed Plan B:
+  // 1) Dedicated 1.4m-wide timber launching slipway descending from seaward apron into lagoon water
+  boathouse.updateMatrixWorld(true);
+  const slipTopW = new THREE.Vector3(-1.35, bhDeckY + 0.08, 3.12).applyMatrix4(boathouse.matrixWorld);
+  const slipBotW = new THREE.Vector3(-1.35, bhDeckY - 2.35, 9.25).applyMatrix4(boathouse.matrixWorld);
+  const slipDx = slipBotW.x - slipTopW.x;
+  const slipDy = slipBotW.y - slipTopW.y;
+  const slipDz = slipBotW.z - slipTopW.z;
+  const slipLen = Math.hypot(slipDx, slipDy, slipDz);
+  const slipYaw = Math.atan2(slipDx, slipDz);
+  const slipPitch = Math.atan2(-slipDy, Math.hypot(slipDx, slipDz));
+  const slipGroup = new THREE.Group();
+  slipGroup.position.set((slipTopW.x + slipBotW.x) * 0.5, (slipTopW.y + slipBotW.y) * 0.5, (slipTopW.z + slipBotW.z) * 0.5);
+  slipGroup.rotation.order = 'YXZ';
+  slipGroup.rotation.y = slipYaw;
+  slipGroup.rotation.x = slipPitch;
+  for (const sx of [-0.62, 0.62]) {
+    const rail = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    rail.scale.set(0.16, 0.20, slipLen);
+    rail.position.set(sx, 0, 0);
+    rail.castShadow = true;
+    slipGroup.add(rail);
+  }
+  const sleeperCount = 12;
+  for (let s = 0; s < sleeperCount; s += 1) {
+    const t = (s + 0.5) / sleeperCount - 0.5;
+    const sleeper = new THREE.Mesh(geos.unitBox, mats.wood);
+    sleeper.scale.set(1.42, 0.09, 0.22);
+    sleeper.position.set(0, 0.06, t * slipLen);
+    sleeper.receiveShadow = true;
+    slipGroup.add(sleeper);
+  }
+  group.add(slipGroup);
+
+  // 2) 3.0m small wooden repair tender resting on timber sawhorses beside shed apron
+  const tenderSpotX = -15.35;
+  const tenderSpotZ = 20.65;
+  const tenderGroundY = getIslandHeight(tenderSpotX, tenderSpotZ);
+  for (const szOff of [-0.75, 0.75]) {
+    const hx = tenderSpotX + Math.sin(boathouse.rotation.y) * szOff;
+    const hz = tenderSpotZ + Math.cos(boathouse.rotation.y) * szOff;
+    const hy = getIslandHeight(hx, hz);
+    const horseTop = Math.max(tenderGroundY, hy) + 0.42;
+    const bar = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    bar.scale.set(0.95, 0.10, 0.12);
+    bar.position.set(hx, horseTop, hz);
+    bar.rotation.y = boathouse.rotation.y;
+    bar.castShadow = true;
+    group.add(bar);
+    for (const lx of [-0.36, 0.36]) {
+      const px = hx + Math.cos(boathouse.rotation.y) * lx;
+      const pz = hz - Math.sin(boathouse.rotation.y) * lx;
+      createGroundedPost(group, { x: px, z: pz, topY: horseTop, radius: 0.045, mat: mats.darkWood, geos, embed: 0.35 });
+    }
+  }
+  const repairTender = createDetailedRowboat(mats, geos, disposables, {
+    hullColor: '#5c4b3a',
+    accentColor: '#dcd2be',
+    scale: 0.64,
+  });
+  repairTender.name = 'RepairYardTender';
+  repairTender.position.set(tenderSpotX, tenderGroundY + 0.50, tenderSpotZ);
+  repairTender.rotation.y = boathouse.rotation.y;
+  group.add(repairTender);
+
+  // 3) Landside 6-step stone staircase from beach path (-11.4, 20.0, H=0.96) up to shed apron (1.98)
+  const bhLandStart = new THREE.Vector3(2.35, bhDeckY + 0.12, 1.95).applyMatrix4(boathouse.matrixWorld);
+  createStoneStairFlight(group, {
+    startX: bhLandStart.x,
+    startZ: bhLandStart.z,
+    startY: bhDeckTopWorldY,
+    endX: -11.35,
+    endZ: 19.85,
+    endY: getIslandHeight(-11.35, 19.85),
+    width: 1.32,
+    stepCount: 6,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+    railRight: false,
+  });
+
+  // 4) 4-step timber connector stairs from shed apron (1.98) down to jetty deck head (1.33)
+  const bhJettyConnStart = new THREE.Vector3(0.95, bhDeckY + 0.12, 3.12).applyMatrix4(boathouse.matrixWorld);
+  createStoneStairFlight(group, {
+    startX: bhJettyConnStart.x,
+    startZ: bhJettyConnStart.z,
+    startY: bhDeckTopWorldY,
+    endX: LANDMARKS.jettyStart.x,
+    endZ: LANDMARKS.jettyStart.z + 0.35,
+    endY: 1.33,
+    width: 1.25,
+    stepCount: 4,
+    mats,
+    geos,
+    stepMat: mats.plankLight,
+    baseMat: mats.darkWood,
+    sideWalls: false,
+    railLeft: true,
+    railRight: false,
+  });
+
   // ---- 3B. Hillside Stone Fisherman's House (LANDMARKS.fisherHouse) ----
   const fhPos = LANDMARKS.fisherHouse;
   const fhY = getIslandHeight(fhPos.x, fhPos.z);
@@ -1666,28 +2017,89 @@ export function createArchitecture(textures, disposables) {
   const fhChimWorld = new THREE.Vector3(-1.65, 6.82, -0.82).applyMatrix4(fisherHouse.matrixWorld);
   chimneyAnchors.push({ x: fhChimWorld.x, y: fhChimWorld.y, z: fhChimWorld.z, height: 5.2 });
 
-  // Timber front veranda & balustrade overlooking the bay
+  // Timber front veranda (with 4 grounded support posts, diagonal braces, 1.05m railing & 8-step stairs!)
   const fhVeranda = new THREE.Mesh(geos.unitBox, mats.plankLight);
-  fhVeranda.scale.set(3.8, 0.18, 1.35);
+  fhVeranda.scale.set(3.85, 0.18, 1.38);
   fhVeranda.position.set(-0.55, 0.92, 2.25);
   fhVeranda.receiveShadow = true;
+  fhVeranda.castShadow = true;
   fisherHouse.add(fhVeranda);
-  for (const vx of [-2.3, -1.1, 0.1, 1.2]) {
-    const vp = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    vp.scale.set(0.1, 0.78, 0.1);
-    vp.position.set(vx, 1.38, 2.86);
-    fisherHouse.add(vp);
+
+  // Under-veranda masonry retaining skirt on downhill slope + 4 grounded timber support posts & braces
+  const fhSlopeSkirt = new THREE.Mesh(geos.unitBox, mats.masonry);
+  fhSlopeSkirt.scale.set(4.1, 1.65, 0.35);
+  fhSlopeSkirt.position.set(-0.55, -0.05, 2.62);
+  fhSlopeSkirt.castShadow = true;
+  fhSlopeSkirt.receiveShadow = true;
+  fisherHouse.add(fhSlopeSkirt);
+
+  fisherHouse.updateMatrixWorld(true);
+  const fhDeckTopLocalY = 1.01;
+  const fhDeckTopWorldY = fisherHouse.position.y + fhDeckTopLocalY;
+  for (const vx of [-2.32, -1.15, 0.05, 1.24]) {
+    const postWorld = new THREE.Vector3(vx, fhDeckTopLocalY - 0.12, 2.86).applyMatrix4(fisherHouse.matrixWorld);
+    createGroundedPost(group, {
+      x: postWorld.x,
+      z: postWorld.z,
+      topY: postWorld.y,
+      radius: 0.065,
+      mat: mats.darkWood,
+      padMat: mats.stoneTrim,
+      padSize: 0.24,
+      padHeight: 0.22,
+      geos,
+    });
+    // 45-degree timber knee brace supporting veranda cantilever
+    const brace = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    brace.scale.set(0.08, 0.72, 0.08);
+    brace.position.set(vx, 0.56, 2.62);
+    brace.rotation.x = 0.65;
+    fisherHouse.add(brace);
   }
-  const vRail = new THREE.Mesh(geos.unitBox, mats.darkWood);
-  vRail.scale.set(3.75, 0.08, 0.08);
-  vRail.position.set(-0.55, 1.74, 2.86);
-  fisherHouse.add(vRail);
+
+  // Compliant 1.05m front & west-side veranda guardrails with mid-rail (leaves east opening for stairs)
+  createRailingRun(
+    fisherHouse,
+    new THREE.Vector3(-2.38, fhDeckTopLocalY, 2.88),
+    new THREE.Vector3(0.45, fhDeckTopLocalY, 2.88),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+  createRailingRun(
+    fisherHouse,
+    new THREE.Vector3(-2.38, fhDeckTopLocalY, 1.68),
+    new THREE.Vector3(-2.38, fhDeckTopLocalY, 2.88),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+
+  // 8-step stone staircase descending from east end of veranda (y=6.74) toward village square branch
+  const fhStairTopW = new THREE.Vector3(1.15, fhDeckTopLocalY, 2.92).applyMatrix4(fisherHouse.matrixWorld);
+  const fhStairFootX = 9.95;
+  const fhStairFootZ = 15.65;
+  const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ);
+  createStoneStairFlight(group, {
+    startX: fhStairTopW.x,
+    startZ: fhStairTopW.z,
+    startY: fhDeckTopWorldY,
+    endX: fhStairFootX,
+    endZ: fhStairFootZ,
+    endY: fhStairFootY,
+    width: 1.25,
+    stepCount: 8,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+    railRight: true,
+  });
 
   const fhDoor = new THREE.Mesh(geos.unitBox, mats.wood);
-  fhDoor.scale.set(0.92, 1.78, 0.14);
-  fhDoor.position.set(-1.42, 1.82, 1.66);
-  fisherHouse.add(fhDoor);
-  addHangingLantern(fisherHouse, -0.78, 2.68, 2.02, mats, geos);
+  fhDoor.scale.set(0.94, 1.96, 0.14);
+  fhDoor.position.set(-1.42, 1.98, 1.66);
+  const fhDoorFrame = new THREE.Mesh(geos.unitBox, mats.darkWood);
+  fhDoorFrame.scale.set(1.12, 2.06, 0.11);
+  fhDoorFrame.position.set(-1.42, 2.00, 1.64);
+  fisherHouse.add(fhDoor, fhDoorFrame);
+  addHangingLantern(fisherHouse, -0.78, 2.74, 2.02, mats, geos);
 
   // Multi-pane shuttered windows (including upper attic gable window!)
   addDetailedWindow(fisherHouse, { x: 0.42, y: 2.15, z: 1.66, w: 0.86, h: 0.9, shutterMat: mats.shutterSage, flowerBox: true }, mats, geos);
@@ -1696,25 +2108,46 @@ export function createArchitecture(textures, disposables) {
   addDetailedWindow(fisherHouse, { x: -2.62, y: 4.18, z: -0.15, ry: -Math.PI * 0.5, w: 0.54, h: 0.56, shutters: false }, mats, geos);
   addDetailedWindow(fisherHouse, { x: -0.55, y: 2.2, z: -1.96, ry: Math.PI, w: 0.84, h: 0.86, shutterMat: mats.shutterSage }, mats, geos);
 
-  // Wooden coastal bench, barrels & terracotta planter outside Fisherman's House
+  // Grounded coastal bench (0.45m seat height), barrel, crate & laundry post (zero floating!)
+  const fhBenchW = new THREE.Vector3(2.05, 0, 2.25).applyMatrix4(fisherHouse.matrixWorld);
+  const fhBenchGroundLocalY = getIslandHeight(fhBenchW.x, fhBenchW.z) - fisherHouse.position.y;
   const benchSeat = new THREE.Mesh(geos.unitBox, mats.plankLight);
   benchSeat.scale.set(1.35, 0.08, 0.42);
-  benchSeat.position.set(1.95, 1.25, 2.25);
+  benchSeat.position.set(2.05, fhBenchGroundLocalY + ARCH_METRICS.BENCH_SEAT_HEIGHT, 2.25);
+  benchSeat.castShadow = true;
   fisherHouse.add(benchSeat);
-  for (const lx of [1.42, 2.48]) {
-    const leg = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    leg.scale.set(0.1, 0.42, 0.36);
-    leg.position.set(lx, 1.02, 2.25);
-    fisherHouse.add(leg);
+  for (const lx of [1.52, 2.58]) {
+    const legW = new THREE.Vector3(lx, 0, 2.25).applyMatrix4(fisherHouse.matrixWorld);
+    createGroundedPost(group, {
+      x: legW.x,
+      z: legW.z,
+      topY: fisherHouse.position.y + fhBenchGroundLocalY + ARCH_METRICS.BENCH_SEAT_HEIGHT - 0.02,
+      radius: 0.055,
+      mat: mats.darkWood,
+      geos,
+      embed: 0.25,
+    });
   }
-  addBarrel(fisherHouse, 3.15, 1.12, 1.75, 0.95, mats, geos);
-  addCrate(fisherHouse, -2.55, 1.14, 2.02, 0.68, 0.55, 0.6, 0.18, mats, geos);
+  const fhBarrelW = new THREE.Vector3(3.15, 0, 1.75).applyMatrix4(fisherHouse.matrixWorld);
+  const fhBarrelLocalY = getIslandHeight(fhBarrelW.x, fhBarrelW.z) - fisherHouse.position.y;
+  addBarrel(fisherHouse, 3.15, fhBarrelLocalY + 0.31, 1.75, 0.95, mats, geos);
 
-  // Subtle coastal laundry line between annex corner and timber garden post (sways in breeze!)
-  const laundryPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-  laundryPost.scale.set(0.075, 2.45, 0.075);
-  laundryPost.position.set(4.55, 1.45, -1.05);
-  fisherHouse.add(laundryPost);
+  const fhCrateW = new THREE.Vector3(-2.55, 0, 2.02).applyMatrix4(fisherHouse.matrixWorld);
+  const fhCrateLocalY = getIslandHeight(fhCrateW.x, fhCrateW.z) - fisherHouse.position.y;
+  addCrate(fisherHouse, -2.55, fhCrateLocalY + 0.275, 2.02, 0.68, 0.55, 0.6, 0.18, mats, geos);
+
+  // Subtle coastal laundry line between annex corner and grounded timber garden post (sways in breeze!)
+  const laundryPostW = new THREE.Vector3(4.55, 2.58, -1.05).applyMatrix4(fisherHouse.matrixWorld);
+  createGroundedPost(group, {
+    x: laundryPostW.x,
+    z: laundryPostW.z,
+    topY: laundryPostW.y,
+    radius: 0.068,
+    isSquare: false,
+    mat: mats.darkWood,
+    geos,
+    embed: 0.45,
+  });
   const lineCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(3.32, 2.52, -0.85),
     new THREE.Vector3(3.95, 2.34, -0.95),
@@ -1817,34 +2250,106 @@ export function createArchitecture(textures, disposables) {
   const chChimWorld = new THREE.Vector3(1.15, 5.95, -0.95).applyMatrix4(coveHouse.matrixWorld);
   chimneyAnchors.push({ x: chChimWorld.x, y: chChimWorld.y, z: chChimWorld.z, height: 4.8 });
 
-  // Striped Coastal Linen Veranda Awning + Wooden Deck facing south
+  // Striped Coastal Linen Veranda Awning + Grounded Wooden Deck + 4 Grounded Stone-Pier Posts + 1.05m Railings + 6-Step Stairs
   const chDeck = new THREE.Mesh(geos.unitBox, mats.plankLight);
   chDeck.scale.set(4.95, 0.24, 1.85);
   chDeck.position.set(0, 0.78, 2.55);
   chDeck.receiveShadow = true;
+  chDeck.castShadow = true;
   coveHouse.add(chDeck);
+
+  // Longitudinal rim beam under deck front edge
+  const chFrontBeam = new THREE.Mesh(geos.unitBox, mats.darkWood);
+  chFrontBeam.scale.set(4.95, 0.20, 0.18);
+  chFrontBeam.position.set(0, 0.58, 3.36);
+  coveHouse.add(chFrontBeam);
 
   const awningMesh = new THREE.Mesh(geos.unitBox, mats.awning);
   awningMesh.scale.set(4.85, 0.08, 1.95);
-  awningMesh.position.set(0, 2.72, 2.68);
+  awningMesh.position.set(0, 2.78, 2.68);
   awningMesh.rotation.x = 0.26;
   awningMesh.castShadow = true;
   coveHouse.add(awningMesh);
 
-  for (const ax of [-2.25, 0.0, 2.25]) {
-    const aPost = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    aPost.scale.set(0.12, 1.88, 0.12);
-    aPost.position.set(ax, 1.65, 3.38);
-    aPost.castShadow = true;
-    coveHouse.add(aPost);
+  // 4 full-height veranda/awning posts extending straight down into grounded stone plinth piers (zero hover!)
+  coveHouse.updateMatrixWorld(true);
+  const chDeckTopLocalY = 0.90;
+  const chDeckTopWorldY = coveHouse.position.y + chDeckTopLocalY;
+  for (const ax of [-2.25, -0.75, 0.75, 2.25]) {
+    const postTopW = new THREE.Vector3(ax, 2.58, 3.38).applyMatrix4(coveHouse.matrixWorld);
+    createGroundedPost(group, {
+      x: postTopW.x,
+      z: postTopW.z,
+      topY: postTopW.y,
+      radius: 0.065,
+      mat: mats.darkWood,
+      padMat: mats.masonry,
+      padSize: 0.30,
+      padHeight: 0.28,
+      geos,
+    });
+  }
+  // Extra diagonal knee braces beneath right-front cantilever corner (which sits 2.1m above downhill slope)
+  for (const bx of [0.75, 2.25]) {
+    const brace = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    brace.scale.set(0.09, 0.95, 0.09);
+    brace.position.set(bx, 0.28, 3.05);
+    brace.rotation.x = 0.72;
+    coveHouse.add(brace);
   }
 
+  // Compliant 1.05m railings around deck perimeter (leaving 1.3m west-front stair opening)
+  createRailingRun(
+    coveHouse,
+    new THREE.Vector3(-0.75, chDeckTopLocalY, 3.38),
+    new THREE.Vector3(2.38, chDeckTopLocalY, 3.38),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+  createRailingRun(
+    coveHouse,
+    new THREE.Vector3(2.38, chDeckTopLocalY, 1.80),
+    new THREE.Vector3(2.38, chDeckTopLocalY, 3.38),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+  createRailingRun(
+    coveHouse,
+    new THREE.Vector3(-2.38, chDeckTopLocalY, 1.80),
+    new THREE.Vector3(-2.38, chDeckTopLocalY, 2.65),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+
+  // 6-step timber/stone staircase from Cove House left-front deck (5.40) down to village square branch (~4.55)
+  const chStairStartW = new THREE.Vector3(-2.35, chDeckTopLocalY, 3.10).applyMatrix4(coveHouse.matrixWorld);
+  const chStairEndX = 11.45;
+  const chStairEndZ = 17.25;
+  const chStairEndY = getIslandHeight(chStairEndX, chStairEndZ);
+  createStoneStairFlight(group, {
+    startX: chStairStartW.x,
+    startZ: chStairStartW.z,
+    startY: chDeckTopWorldY,
+    endX: chStairEndX,
+    endZ: chStairEndZ,
+    endY: chStairEndY,
+    width: 1.32,
+    stepCount: 6,
+    mats,
+    geos,
+    stepMat: mats.plankLight,
+    baseMat: mats.masonry,
+    sideWalls: false,
+    railLeft: true,
+    railRight: true,
+  });
+
   const chDoor = new THREE.Mesh(geos.unitBox, mats.wood);
-  chDoor.scale.set(0.92, 1.74, 0.14);
-  chDoor.position.set(-1.12, 1.68, 1.84);
-  coveHouse.add(chDoor);
-  addHangingLantern(coveHouse, -1.12, 2.55, 2.48, mats, geos);
-  addHangingLantern(coveHouse, 1.25, 2.55, 2.48, mats, geos);
+  chDoor.scale.set(0.94, 1.96, 0.14);
+  chDoor.position.set(-1.12, 1.88, 1.84);
+  const chDoorFrame = new THREE.Mesh(geos.unitBox, mats.darkWood);
+  chDoorFrame.scale.set(1.12, 2.06, 0.11);
+  chDoorFrame.position.set(-1.12, 1.90, 1.82);
+  coveHouse.add(chDoor, chDoorFrame);
+  addHangingLantern(coveHouse, -1.12, 2.62, 2.48, mats, geos);
+  addHangingLantern(coveHouse, 1.25, 2.62, 2.48, mats, geos);
 
   addDetailedWindow(coveHouse, { x: 1.05, y: 1.98, z: 1.84, w: 0.96, h: 0.88, shutterMat: mats.shutterBlue, flowerBox: true }, mats, geos);
   addDetailedWindow(coveHouse, { x: 2.44, y: 1.98, z: 0.0, ry: Math.PI * 0.5, w: 0.84, h: 0.84, shutterMat: mats.shutterBlue, flowerBox: true }, mats, geos);
@@ -1881,25 +2386,57 @@ export function createArchitecture(textures, disposables) {
   const chStringEnd = new THREE.Vector3(trailPostX, trailPostY + 2.68, trailPostZ);
   addFestoonStringLights(group, chStringStart, chStringEnd, 0.55, 7, mats, geos, disposables);
 
-  // ---- 3D. Covered Timber Net-Drying Rack & Fish Baskets (LANDMARKS.netRack) ----
+  // ---- 3D. Covered Timber Net-Drying Rack on Leveled Working Platform (LANDMARKS.netRack) ----
   const nrPos = LANDMARKS.netRack;
   const nrY = getIslandHeight(nrPos.x, nrPos.z);
+  const nrDeckTopY = Math.max(nrY + 0.42, 0.92);
+  const nrYaw = 0.68;
+
+  // Leveled 3.6x2.2m working platform with deeply grounded masonry/timber base (eliminates 31-deg slope leg hover)
+  createLandingPad(group, {
+    x: nrPos.x,
+    z: nrPos.z,
+    topY: nrDeckTopY,
+    width: 3.85,
+    depth: 2.35,
+    yaw: nrYaw,
+    topThickness: 0.14,
+    mat: mats.masonry,
+    topMat: mats.plankLight,
+    geos,
+    embed: 0.75,
+  });
+  // 2 small transition steps connecting working platform down to adjacent beach footpath
+  createStoneStairFlight(group, {
+    startX: nrPos.x - 0.35,
+    startZ: nrPos.z + 0.95,
+    startY: nrDeckTopY,
+    endX: -9.85,
+    endZ: 19.95,
+    endY: getIslandHeight(-9.85, 19.95),
+    width: 1.15,
+    stepCount: 2,
+    mats,
+    geos,
+    sideWalls: false,
+  });
+
   const netRack = new THREE.Group();
   netRack.name = 'NetDryingRack';
-  netRack.position.set(nrPos.x, nrY - 0.08, nrPos.z);
-  netRack.rotation.y = 0.68;
+  netRack.position.set(nrPos.x, nrDeckTopY, nrPos.z);
+  netRack.rotation.y = nrYaw;
   group.add(netRack);
 
   for (const sx of [-1.45, 1.45]) {
     const legF = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-    legF.scale.set(0.065, 2.35, 0.065);
-    legF.position.set(sx, 1.05, 0.35);
-    legF.rotation.x = -0.28;
+    legF.scale.set(0.065, 2.25, 0.065);
+    legF.position.set(sx, 1.05, 0.34);
+    legF.rotation.x = -0.26;
     legF.castShadow = true;
     const legB = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-    legB.scale.set(0.065, 2.35, 0.065);
-    legB.position.set(sx, 1.05, -0.35);
-    legB.rotation.x = 0.28;
+    legB.scale.set(0.065, 2.25, 0.065);
+    legB.position.set(sx, 1.05, -0.34);
+    legB.rotation.x = 0.26;
     legB.castShadow = true;
     netRack.add(legF, legB);
   }
@@ -1923,17 +2460,17 @@ export function createArchitecture(textures, disposables) {
   netRack.add(nrCanopyL, nrCanopyR);
 
   // Draped translucent fishing net curtain + colorful cork/glass floats
-  const netPlaneGeo = new THREE.PlaneGeometry(2.65, 1.72, 10, 8);
+  const netPlaneGeo = new THREE.PlaneGeometry(2.65, 1.56, 10, 8);
   const nPos = netPlaneGeo.attributes.position;
   for (let i = 0; i < nPos.count; i += 1) {
     const vx = nPos.getX(i);
     const vy = nPos.getY(i);
-    const billow = Math.sin((vx + 1.3) * 2.4) * 0.14 + Math.cos(vy * 2.5) * 0.08;
+    const billow = Math.sin((vx + 1.3) * 2.4) * 0.12 + Math.cos(vy * 2.5) * 0.06;
     nPos.setZ(i, billow);
   }
   netPlaneGeo.computeVertexNormals();
   const netMesh = new THREE.Mesh(netPlaneGeo, mats.fishingNet);
-  netMesh.position.set(0, 1.18, 0.08);
+  netMesh.position.set(0, 1.24, 0.08);
   netRack.add(netMesh);
   disposables.push(netPlaneGeo);
 
@@ -1941,79 +2478,110 @@ export function createArchitecture(textures, disposables) {
     const fx = lerp(-1.1, 1.1, f / 5);
     const fl = new THREE.Mesh(geos.smallSphere, f % 2 === 0 ? mats.floatAmber : mats.floatTeal);
     fl.scale.setScalar(0.11);
-    fl.position.set(fx, 0.36 + (f % 2) * 0.06, 0.22);
+    fl.position.set(fx, 0.44 + (f % 2) * 0.05, 0.20);
     netRack.add(fl);
   }
-  // Wicker fish basket & wooden crate beside net rack
+  // Wicker fish basket & wooden crate seated cleanly on the level working platform
   const basket = new THREE.Mesh(geos.unitCyl, mats.rope);
   basket.scale.set(0.32, 0.42, 0.32);
-  basket.position.set(1.75, 0.24, 0.42);
+  basket.position.set(1.55, 0.21, 0.48);
   netRack.add(basket);
-  addCrate(netRack, -1.78, 0.28, 0.35, 0.56, 0.46, 0.5, 0.25, mats, geos);
+  addCrate(netRack, -1.55, 0.23, 0.45, 0.56, 0.46, 0.5, 0.25, mats, geos);
 
-  // ---- 3E. Arched Wooden Creek Footbridge (LANDMARKS.creekBridge) ----
+  // ---- 3E. Relocated Creek-Mouth Low Timber Bridge (LANDMARKS.creekBridge at -7.3, 20.3) ----
   const brPos = LANDMARKS.creekBridge;
   const brGroup = new THREE.Group();
   brGroup.name = 'CreekFootbridge';
-  // Span perpendicular to creek centerline at (-5.4, 16.5) -> creek flows roughly SSW, bridge runs WNW<->ESE
-  brGroup.position.set(brPos.x, 0.65, brPos.z);
-  brGroup.rotation.y = 0.26;
+  // Spans low creek-mouth banks (-10.5, 19.9) <-> (-4.1, 20.7), yaw -0.13 rad, span 7.0m
+  const brBaseY = 0.96;
+  const brYaw = -0.13;
+  brGroup.position.set(brPos.x, brBaseY, brPos.z);
+  brGroup.rotation.y = brYaw;
   group.add(brGroup);
 
-  const brSpan = 5.4;
-  const brArchH = 0.78;
-  // Stone abutments anchored into both banks
+  const brSpan = 7.0;
+  const brArchH = 0.28; // Gentle low coastal arch: ends top ~1.06, crown ~1.34, clear headroom above water >= 0.95
+  const brHalfW = 0.88; // Clear deck width ~1.62m (board width 1.96m)
+
+  // Deep grounded stone masonry abutments seated solidly into west & east creek-mouth banks
   for (const bx of [-brSpan * 0.5, brSpan * 0.5]) {
     const abut = new THREE.Mesh(geos.unitBox, mats.masonry);
-    abut.scale.set(1.05, 1.85, 2.25);
-    abut.position.set(bx, -0.35, 0);
+    abut.scale.set(1.25, 2.35, 2.35);
+    abut.position.set(bx, -1.02, 0);
     abut.castShadow = true;
     abut.receiveShadow = true;
-    brGroup.add(abut);
+    const cap = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+    cap.scale.set(1.32, 0.14, 2.42);
+    cap.position.set(bx, 0.08, 0);
+    cap.receiveShadow = true;
+    brGroup.add(abut, cap);
   }
 
-  // Two arched timber stringer beams + individual curved deck planks
-  for (const bz of [-0.72, 0.72]) {
-    const archPts = [];
-    for (let i = 0; i <= 12; i += 1) {
-      const t = i / 12;
-      const x = (t - 0.5) * brSpan;
-      const y = 0.35 + Math.sin(t * Math.PI) * brArchH;
-      archPts.push(new THREE.Vector3(x, y, bz));
-    }
-    const strGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(archPts), 16, 0.11, 6, false);
+  // Two arched timber stringer beams, compliant 1.05m guardrails + mid-rails + toe kickboards (shared geometries across both sides!)
+  const archPtsCenter = [];
+  for (let i = 0; i <= 14; i += 1) {
+    const t = i / 14;
+    const x = (t - 0.5) * brSpan;
+    const y = 0.06 + Math.sin(t * Math.PI) * brArchH;
+    archPtsCenter.push(new THREE.Vector3(x, y, 0));
+  }
+  const strGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(archPtsCenter), 18, 0.11, 6, false);
+  const railTopGeo = new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(archPtsCenter.map((p) => new THREE.Vector3(p.x, p.y + ARCH_METRICS.RAIL_HEIGHT + 0.04, 0))),
+    18,
+    0.052,
+    6,
+    false,
+  );
+  const railMidGeo = new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(archPtsCenter.map((p) => new THREE.Vector3(p.x, p.y + ARCH_METRICS.MID_RAIL_HEIGHT + 0.04, 0))),
+    18,
+    0.032,
+    6,
+    false,
+  );
+  const kickGeo = new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(archPtsCenter.map((p) => new THREE.Vector3(p.x, p.y + 0.11, 0))),
+    18,
+    0.038,
+    5,
+    false,
+  );
+  disposables.push(strGeo, railTopGeo, railMidGeo, kickGeo);
+
+  for (const bz of [-brHalfW, brHalfW]) {
     const str = new THREE.Mesh(strGeo, mats.darkWood);
+    str.position.z = bz;
     str.castShadow = true;
-    brGroup.add(str);
-    disposables.push(strGeo);
+    const railTop = new THREE.Mesh(railTopGeo, mats.darkWood);
+    railTop.position.z = bz;
+    const railMid = new THREE.Mesh(railMidGeo, mats.darkWood);
+    railMid.position.z = bz;
+    const kick = new THREE.Mesh(kickGeo, mats.wood);
+    kick.position.z = bz;
+    brGroup.add(str, railTop, railMid, kick);
 
-    // Curved timber handrail above stringer
-    const railPts = archPts.map((p) => new THREE.Vector3(p.x, p.y + 0.88, p.z));
-    const railGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts), 16, 0.055, 6, false);
-    brGroup.add(new THREE.Mesh(railGeo, mats.darkWood));
-    disposables.push(railGeo);
-
-    // Vertical railing posts
-    for (let p = 0; p <= 4; p += 1) {
-      const t = p / 4;
-      const px = (t - 0.5) * (brSpan - 0.4);
-      const py = 0.35 + Math.sin(t * Math.PI) * brArchH;
+    // 7 vertical railing posts along span
+    for (let p = 0; p <= 6; p += 1) {
+      const t = p / 6;
+      const px = (t - 0.5) * (brSpan - 0.3);
+      const py = 0.06 + Math.sin(t * Math.PI) * brArchH;
       const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
-      post.scale.set(0.11, 0.96, 0.11);
-      post.position.set(px, py + 0.48, bz);
+      post.scale.set(0.10, ARCH_METRICS.RAIL_HEIGHT + 0.08, 0.10);
+      post.position.set(px, py + ARCH_METRICS.RAIL_HEIGHT * 0.5 + 0.04, bz);
       post.castShadow = true;
       brGroup.add(post);
     }
   }
 
-  const bridgePlanks = 15;
+  const bridgePlanks = 20;
   for (let i = 0; i < bridgePlanks; i += 1) {
     const t = (i + 0.5) / bridgePlanks;
     const px = (t - 0.5) * brSpan;
-    const py = 0.42 + Math.sin(t * Math.PI) * brArchH;
-    const slopeAngle = Math.cos(t * Math.PI) * (brArchH * Math.PI / brSpan);
+    const py = 0.10 + Math.sin(t * Math.PI) * brArchH;
+    const slopeAngle = Math.cos(t * Math.PI) * ((brArchH * Math.PI) / brSpan);
     const plank = new THREE.Mesh(geos.unitBox, i % 2 === 0 ? mats.plankLight : mats.wood);
-    plank.scale.set(0.3, 0.08, 1.72);
+    plank.scale.set(0.30, 0.08, 1.96);
     plank.position.set(px, py, 0);
     plank.rotation.z = Math.atan(slopeAngle);
     plank.castShadow = true;
@@ -2021,143 +2589,411 @@ export function createArchitecture(textures, disposables) {
     brGroup.add(plank);
   }
 
-  // Tall lantern post on south-east bridge pier
-  const brLampPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-  brLampPost.scale.set(0.065, 2.05, 0.065);
-  brLampPost.position.set(brSpan * 0.45, 1.38, 0.78);
-  brGroup.add(brLampPost);
-  addHangingLantern(brGroup, brSpan * 0.45, 2.28, 0.95, mats, geos);
+  // Bridge end approach landings & stone steps connecting cleanly to west & east banks
+  brGroup.updateMatrixWorld(true);
+  const brWestEndW = new THREE.Vector3(-brSpan * 0.5 - 0.35, 0.10, 0).applyMatrix4(brGroup.matrixWorld);
+  const brEastEndW = new THREE.Vector3(brSpan * 0.5 + 0.35, 0.10, 0).applyMatrix4(brGroup.matrixWorld);
+  createStoneStairFlight(group, {
+    startX: brWestEndW.x,
+    startZ: brWestEndW.z,
+    startY: brWestEndW.y,
+    endX: brWestEndW.x - 0.95,
+    endZ: brWestEndW.z - 0.10,
+    endY: getIslandHeight(brWestEndW.x - 0.95, brWestEndW.z - 0.10),
+    width: 1.72,
+    stepCount: 2,
+    mats,
+    geos,
+    sideWalls: true,
+  });
+  createStoneStairFlight(group, {
+    startX: brEastEndW.x,
+    startZ: brEastEndW.z,
+    startY: brEastEndW.y,
+    endX: brEastEndW.x + 1.0,
+    endZ: brEastEndW.z + 0.10,
+    endY: getIslandHeight(brEastEndW.x + 1.0, brEastEndW.z + 0.10),
+    width: 1.72,
+    stepCount: 3,
+    mats,
+    geos,
+    sideWalls: true,
+  });
 
-  // Mossy river stepping stones upstream along creek (natural ford)
+  // 2.5m lantern posts flanking west & east bridge abutments
+  const brLampW = new THREE.Vector3(brSpan * 0.48, 0.12, 1.02).applyMatrix4(brGroup.matrixWorld);
+  createTrailLampPost(group, { x: brLampW.x, z: brLampW.z, yaw: brYaw + Math.PI, mats, geos });
+
+  // Grounded mossy river stepping stones upstream along creek (seated solidly into creek bed, top = waterY + 0.20)
   for (let s = 0; s < 5; s += 1) {
     const t = (s - 2) * 0.56;
     const sx = -3.9 + t * 0.92;
     const sz = 11.4 + t * 0.38;
+    const bedH = getIslandHeight(sx, sz);
+    const cr = getCreekProximity(sx, sz);
+    const topY = Math.max(cr.waterY + 0.20, bedH + 0.14);
+    const botY = bedH - 0.20;
+    const stoneH = Math.max(0.26, topY - botY);
     const stone = new THREE.Mesh(geos.unitCyl, mats.darkStone);
-    stone.scale.set(0.38 + (s % 2) * 0.08, 0.22, 0.32);
-    stone.position.set(sx, 1.62, sz);
+    stone.scale.set(0.36 + (s % 2) * 0.07, stoneH, 0.31);
+    stone.position.set(sx, botY + stoneH * 0.5, sz);
     stone.rotation.y = s * 0.9;
+    stone.castShadow = true;
     stone.receiveShadow = true;
     group.add(stone);
   }
 
-  // ---- 3F. West Bluff Lookout Terrace (LANDMARKS.westLookout) ----
+  // ---- 3F. West Bluff Lookout Terrace + 3-Flight Switchback Stairs (LANDMARKS.westLookout) ----
   const wlPos = LANDMARKS.westLookout;
   const wlY = getIslandHeight(wlPos.x, wlPos.z);
   const lookout = new THREE.Group();
   lookout.name = 'WestBluffLookout';
+  // Raise deck top to wlY + 0.62 (~7.55m, cleanly above NE corner terrain 7.44m)
   lookout.position.set(wlPos.x, wlY - 0.1, wlPos.z);
   lookout.rotation.y = 0.62; // Overlooks crescent lagoon, boathouse, jetty & lighthouse
   group.add(lookout);
 
+  const wlDeckTopLocalY = 0.72;
+  const wlDeckTopWorldY = lookout.position.y + wlDeckTopLocalY;
   const wlFooting = new THREE.Mesh(geos.unitBox, mats.masonry);
-  wlFooting.scale.set(3.4, 1.8, 2.8);
-  wlFooting.position.y = -0.5;
+  wlFooting.scale.set(3.45, 2.35, 2.85);
+  wlFooting.position.y = -0.55;
   wlFooting.castShadow = true;
   wlFooting.receiveShadow = true;
   const wlDeck = new THREE.Mesh(geos.unitBox, mats.plankLight);
-  wlDeck.scale.set(3.6, 0.18, 3.0);
-  wlDeck.position.y = 0.42;
+  wlDeck.scale.set(3.68, 0.18, 3.08);
+  wlDeck.position.y = wlDeckTopLocalY - 0.09;
   wlDeck.castShadow = true;
   wlDeck.receiveShadow = true;
-  lookout.add(wlFooting, wlDeck);
+  // NE uphill low stone retaining curb so hillslope never spills onto timber deck
+  const wlCurb = new THREE.Mesh(geos.unitBox, mats.masonry);
+  wlCurb.scale.set(3.85, 0.65, 0.32);
+  wlCurb.position.set(0, 0.62, -1.68);
+  wlCurb.castShadow = true;
+  lookout.add(wlFooting, wlDeck, wlCurb);
 
-  // Timber front & side railings
-  for (const rx of [-1.65, -0.55, 0.55, 1.65]) {
-    const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    post.scale.set(0.1, 0.92, 0.1);
-    post.position.set(rx, 0.92, 1.38);
-    lookout.add(post);
-  }
-  const frontRail = new THREE.Mesh(geos.unitBox, mats.darkWood);
-  frontRail.scale.set(3.45, 0.08, 0.1);
-  frontRail.position.set(0, 1.36, 1.38);
-  lookout.add(frontRail);
+  // Compliant 1.05m railings on front, east, west (partial) & rear edges (1.15m west-side entry opening)
+  createRailingRun(
+    lookout,
+    new THREE.Vector3(-1.72, wlDeckTopLocalY, 1.44),
+    new THREE.Vector3(1.72, wlDeckTopLocalY, 1.44),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+  createRailingRun(
+    lookout,
+    new THREE.Vector3(1.72, wlDeckTopLocalY, -1.44),
+    new THREE.Vector3(1.72, wlDeckTopLocalY, 1.44),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+  createRailingRun(
+    lookout,
+    new THREE.Vector3(-1.72, wlDeckTopLocalY, -1.44),
+    new THREE.Vector3(1.72, wlDeckTopLocalY, -1.44),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
+  createRailingRun(
+    lookout,
+    new THREE.Vector3(-1.72, wlDeckTopLocalY, -1.44),
+    new THREE.Vector3(-1.72, wlDeckTopLocalY, -0.35),
+    { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
+  );
 
-  // Lookout viewing bench + brass coastal spyglass on tripod
+  // Ergonomic lookout viewing bench (0.45m seat height + timber backrest)
+  const benchY = wlDeckTopLocalY + ARCH_METRICS.BENCH_SEAT_HEIGHT;
   const wlBench = new THREE.Mesh(geos.unitBox, mats.wood);
-  wlBench.scale.set(1.55, 0.09, 0.44);
-  wlBench.position.set(-0.55, 0.85, -0.45);
-  lookout.add(wlBench);
-  for (const bx of [-1.1, 0.0]) {
+  wlBench.scale.set(1.62, 0.08, 0.44);
+  wlBench.position.set(-0.48, benchY, -0.52);
+  wlBench.castShadow = true;
+  const wlBenchBack = new THREE.Mesh(geos.unitBox, mats.wood);
+  wlBenchBack.scale.set(1.62, 0.34, 0.07);
+  wlBenchBack.position.set(-0.48, benchY + 0.28, -0.74);
+  wlBenchBack.rotation.x = -0.14;
+  wlBenchBack.castShadow = true;
+  lookout.add(wlBench, wlBenchBack);
+  for (const bx of [-1.08, 0.12]) {
     const leg = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    leg.scale.set(0.1, 0.36, 0.38);
-    leg.position.set(bx, 0.65, -0.45);
+    leg.scale.set(0.09, ARCH_METRICS.BENCH_SEAT_HEIGHT, 0.38);
+    leg.position.set(bx, wlDeckTopLocalY + ARCH_METRICS.BENCH_SEAT_HEIGHT * 0.5, -0.52);
+    const backPost = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    backPost.scale.set(0.07, 0.52, 0.07);
+    backPost.position.set(bx, benchY + 0.18, -0.72);
+    lookout.add(leg, backPost);
+  }
+
+  // Brass coastal spyglass on 3-legged iron tripod (optical axis at 1.50m above deck!)
+  const scopeCenterY = wlDeckTopLocalY + ARCH_METRICS.SCOPE_EYE_HEIGHT;
+  const scopeX = 0.96;
+  const scopeZ = 0.84;
+  const scopeHub = new THREE.Mesh(geos.unitCyl, mats.iron);
+  scopeHub.scale.set(0.065, 0.14, 0.065);
+  scopeHub.position.set(scopeX, scopeCenterY - 0.14, scopeZ);
+  lookout.add(scopeHub);
+  for (let t = 0; t < 3; t += 1) {
+    const a = (t / 3) * Math.PI * 2 + 0.4;
+    const footX = scopeX + Math.cos(a) * 0.36;
+    const footZ = scopeZ + Math.sin(a) * 0.36;
+    const legLen = Math.hypot(0.36, ARCH_METRICS.SCOPE_EYE_HEIGHT - 0.14);
+    const leg = new THREE.Mesh(geos.unitCyl, mats.iron);
+    leg.scale.set(0.028, legLen, 0.028);
+    leg.position.set((scopeX + footX) * 0.5, wlDeckTopLocalY + (ARCH_METRICS.SCOPE_EYE_HEIGHT - 0.14) * 0.5, (scopeZ + footZ) * 0.5);
+    leg.lookAt(scopeX, scopeCenterY - 0.14, scopeZ);
+    leg.rotateX(Math.PI * 0.5);
     lookout.add(leg);
   }
-  const scopePost = new THREE.Mesh(geos.unitCyl, mats.iron);
-  scopePost.scale.set(0.045, 1.15, 0.045);
-  scopePost.position.set(0.92, 1.05, 0.85);
   const scopeTube = new THREE.Mesh(geos.unitCyl, mats.brass);
-  scopeTube.rotation.x = Math.PI / 2 - 0.15;
-  scopeTube.scale.set(0.065, 0.68, 0.05);
-  scopeTube.position.set(0.92, 1.64, 0.92);
-  lookout.add(scopePost, scopeTube);
+  scopeTube.rotation.x = Math.PI / 2 - 0.12;
+  scopeTube.scale.set(0.062, 0.72, 0.052);
+  scopeTube.position.set(scopeX, scopeCenterY, scopeZ + 0.06);
+  lookout.add(scopeTube);
 
   const wlLampPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-  wlLampPost.scale.set(0.065, 2.0, 0.065);
-  wlLampPost.position.set(-1.62, 1.42, 1.35);
+  wlLampPost.scale.set(0.065, 2.35, 0.065);
+  wlLampPost.position.set(-1.68, wlDeckTopLocalY + 1.18, 1.40);
   lookout.add(wlLampPost);
-  addHangingLantern(lookout, -1.62, 2.35, 1.52, mats, geos);
+  addHangingLantern(lookout, -1.68, wlDeckTopLocalY + 2.22, 1.56, mats, geos);
 
-  // ---- 3G. Connected Coastal Pathway Stone Slabs & Warm Bollard Lanterns ----
-  const pathCurve = new THREE.CatmullRomCurve3(
-    FOOTPATH_POINTS.map((p) => new THREE.Vector3(p.x, getIslandHeight(p.x, p.z), p.z)),
-  );
+  // 3-Flight Switchback Stone Staircase Branch to West Bluff Lookout (~36 steps total + 2 mid-landings)
+  // Connects Jetty beach head (-14.8, 19.3, H=1.28) -> (-17.2, 17.5, H=1.96) -> (-19.2, 15.5, H=5.48) -> (-18.2, 14.6, H=6.59) -> deck (7.55)
+  lookout.updateMatrixWorld(true);
+  const wlEntryW = new THREE.Vector3(-1.82, wlDeckTopLocalY, 0.55).applyMatrix4(lookout.matrixWorld);
+  const wlP0 = { x: -14.8, z: 19.3, y: getIslandHeight(-14.8, 19.3) };
+  const wlP1 = { x: -17.2, z: 17.5, y: 2.35 };
+  const wlP2 = { x: -19.2, z: 15.5, y: 5.25 };
+  const wlP3 = { x: -18.2, z: 14.6, y: 6.58 };
+
+  createStoneStairFlight(group, {
+    startX: wlP0.x,
+    startZ: wlP0.z,
+    startY: wlP0.y,
+    endX: wlP1.x,
+    endZ: wlP1.z,
+    endY: wlP1.y,
+    width: 1.22,
+    stepCount: 7,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+  });
+  createLandingPad(group, { x: wlP1.x, z: wlP1.z, topY: wlP1.y, width: 1.38, depth: 1.38, yaw: 0.65, mat: mats.masonry, topMat: mats.stoneTrim, geos });
+  createStoneStairFlight(group, {
+    startX: wlP1.x,
+    startZ: wlP1.z,
+    startY: wlP1.y,
+    endX: wlP2.x,
+    endZ: wlP2.z,
+    endY: wlP2.y,
+    width: 1.22,
+    stepCount: 17,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+  });
+  createLandingPad(group, { x: wlP2.x, z: wlP2.z, topY: wlP2.y, width: 1.38, depth: 1.38, yaw: -0.75, mat: mats.masonry, topMat: mats.stoneTrim, geos });
+  createStoneStairFlight(group, {
+    startX: wlP2.x,
+    startZ: wlP2.z,
+    startY: wlP2.y,
+    endX: wlP3.x,
+    endZ: wlP3.z,
+    endY: wlP3.y,
+    width: 1.22,
+    stepCount: 8,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+  });
+  createLandingPad(group, { x: wlP3.x, z: wlP3.z, topY: wlP3.y, width: 1.32, depth: 1.32, yaw: 0.62, mat: mats.masonry, topMat: mats.stoneTrim, geos });
+  createStoneStairFlight(group, {
+    startX: wlP3.x,
+    startZ: wlP3.z,
+    startY: wlP3.y,
+    endX: wlEntryW.x,
+    endZ: wlEntryW.z,
+    endY: wlDeckTopWorldY,
+    width: 1.18,
+    stepCount: 5,
+    mats,
+    geos,
+    sideWalls: true,
+    railLeft: true,
+  });
+
+  // ---- 3G. Explicit Coastal Footpath: Steep-Segment Stone Stairs + Tangent-Aligned Slabs + 2.5m Lamps + Signposts ----
   const rngPath = createRng(3312);
-  const stepCount = 34;
-  for (let i = 0; i < stepCount; i += 1) {
-    const t = i / (stepCount - 1);
-    const pt = pathCurve.getPoint(t);
-    // Skip slabs right over the wooden creek footbridge
-    if (Math.hypot(pt.x - brPos.x, pt.z - brPos.z) < 3.1) continue;
-    const sx = pt.x + (rngPath() - 0.5) * 0.22;
-    const sz = pt.z + (rngPath() - 0.5) * 0.22;
-    // Skip steep embankment transitions so stone slab edges never poke horizontally out of a slope
-    const hC = getIslandHeight(sx, sz);
-    const hDx = Math.abs(getIslandHeight(sx + 0.5, sz) - getIslandHeight(sx - 0.5, sz));
-    const hDz = Math.abs(getIslandHeight(sx, sz + 0.5) - getIslandHeight(sx, sz - 0.5));
-    if (Math.hypot(hDx, hDz) > 0.34) continue;
+  // Village square stone paved hub at (11.2, 17.0)
+  const sqY = getIslandHeight(11.2, 17.0);
+  createLandingPad(group, {
+    x: 11.2,
+    z: 17.0,
+    topY: sqY + 0.08,
+    width: 3.4,
+    depth: 3.0,
+    yaw: 0.25,
+    topThickness: 0.14,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+    embed: 0.55,
+  });
 
-    const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
-    const w = lerp(0.54, 0.86, rngPath());
-    const d = lerp(0.4, 0.68, rngPath());
-    slab.scale.set(w, 0.18, d);
-    slab.position.set(sx, hC - 0.03, sz);
-    slab.rotation.y = rngPath() * Math.PI;
-    slab.receiveShadow = true;
-    group.add(slab);
+  for (let i = 0; i < FOOTPATH_POINTS.length - 1; i += 1) {
+    const a = FOOTPATH_POINTS[i];
+    const b = FOOTPATH_POINTS[i + 1];
+    const midX = (a.x + b.x) * 0.5;
+    const midZ = (a.z + b.z) * 0.5;
+    // Skip segments covered by the relocated Creek-Mouth Bridge or the dedicated 18-step Lighthouse Ridge Stairs
+    if (Math.hypot(midX - brPos.x, midZ - brPos.z) < 3.6) continue;
+    if (i >= FOOTPATH_POINTS.length - 3) continue;
+
+    const hA = getIslandHeight(a.x, a.z);
+    const hB = getIslandHeight(b.x, b.z);
+    const horizDist = Math.hypot(b.x - a.x, b.z - a.z);
+    const dh = hB - hA;
+    const segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
+
+    if (segClass.mode === 'stairs' && Math.abs(dh) >= 0.45) {
+      // Steep segment (>16 deg): build explicit grounded stone staircase (split tall climbs >2.2m with a mid-landing)
+      if (Math.abs(dh) > 2.2) {
+        const mx = lerp(a.x, b.x, 0.5);
+        const mz = lerp(a.z, b.z, 0.5);
+        const mY = lerp(hA, hB, 0.5);
+        createStoneStairFlight(group, {
+          startX: a.x,
+          startZ: a.z,
+          startY: hA,
+          endX: mx,
+          endZ: mz,
+          endY: mY,
+          width: 1.28,
+          mats,
+          geos,
+          sideWalls: true,
+          railRight: true,
+        });
+        createLandingPad(group, {
+          x: mx,
+          z: mz,
+          topY: mY,
+          width: 1.4,
+          depth: 1.3,
+          yaw: Math.atan2(b.x - a.x, b.z - a.z),
+          mat: mats.masonry,
+          topMat: mats.stoneTrim,
+          geos,
+        });
+        createStoneStairFlight(group, {
+          startX: mx,
+          startZ: mz,
+          startY: mY,
+          endX: b.x,
+          endZ: b.z,
+          endY: hB,
+          width: 1.28,
+          mats,
+          geos,
+          sideWalls: true,
+          railRight: true,
+        });
+      } else {
+        createStoneStairFlight(group, {
+          startX: a.x,
+          startZ: a.z,
+          startY: hA,
+          endX: b.x,
+          endZ: b.z,
+          endY: hB,
+          width: 1.28,
+          mats,
+          geos,
+          sideWalls: true,
+          railRight: Math.abs(dh) > 1.2,
+        });
+      }
+    } else {
+      // Gentle/flat segment: continuous tangent-aligned stone slabs following terrain slope
+      const segYaw = Math.atan2(b.x - a.x, b.z - a.z);
+      const slabSteps = Math.max(2, Math.round(horizDist / 0.72));
+      for (let s = 0; s < slabSteps; s += 1) {
+        const t = (s + 0.5) / slabSteps;
+        const sx = lerp(a.x, b.x, t);
+        const sz = lerp(a.z, b.z, t);
+        if (Math.hypot(sx - brPos.x, sz - brPos.z) < 3.6) continue;
+        const sy = getIslandHeight(sx, sz);
+        const n = getIslandNormal(sx, sz, 0.5);
+        const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+        const w = lerp(0.95, 1.18, rngPath());
+        const d = lerp(0.46, 0.58, rngPath());
+        slab.scale.set(w, 0.12, d);
+        slab.position.set(sx, sy - 0.015, sz);
+        slab.rotation.order = 'YXZ';
+        slab.rotation.y = segYaw + (rngPath() - 0.5) * 0.08;
+        // Gently pitch slab to match local terrain slope so corners never protrude
+        const slopePitch = Math.atan2(-(n[0] * Math.sin(segYaw) + n[2] * Math.cos(segYaw)), Math.max(n[1], 0.25));
+        slab.rotation.x = clamp(slopePitch, -0.32, 0.32);
+        slab.receiveShadow = true;
+        group.add(slab);
+      }
+    }
   }
 
-  // Warm low timber pathway bollard lanterns guiding the coastal trail at night
-  const pathLanternCoords = [
-    [-9.2, 17.5],
-    [-1.4, 17.2],
-    [6.6, 15.8],
-    [13.4, 10.6],
-    [17.6, 7.2],
-    [22.4, 3.9],
+  // Campfire beaten-earth branch stepping stones (main path (2.8, 18.6) -> campfire (4.0, 19.8))
+  const campBranch = BRANCH_FOOTPATHS.campfire;
+  for (let s = 1; s <= 3; s += 1) {
+    const t = s / 4;
+    const sx = lerp(campBranch[0].x, campBranch[1].x, t);
+    const sz = lerp(campBranch[0].z, campBranch[1].z, t);
+    const sy = getIslandHeight(sx, sz);
+    const st = new THREE.Mesh(geos.unitCyl, mats.stoneTrim);
+    st.scale.set(0.38, 0.10, 0.32);
+    st.position.set(sx, sy - 0.01, sz);
+    st.rotation.y = s * 0.8;
+    st.receiveShadow = true;
+    group.add(st);
+  }
+
+  // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline at landings/junctions (zero steep-slope bollards!)
+  const trailLampSpecs = [
+    { x: -13.6, z: 19.8, yaw: 0.4 },  // Jetty / Lookout branch junction
+    { x: -10.5, z: 20.9, yaw: 2.8 },  // West bridge approach
+    { x: -1.6, z: 21.6, yaw: 3.1 },   // Top of east-bank stairs
+    { x: 2.5, z: 17.5, yaw: 0.2 },    // Campfire trail junction
+    { x: 10.1, z: 17.6, yaw: 0.8 },   // Village square hub
+    { x: 15.5, z: 9.7, yaw: 0.6 },    // Keeper's cottage stair foot
+    { x: 21.8, z: 10.0, yaw: 2.9 },   // Lighthouse ridge stair foot
+    { x: 25.7, z: 6.8, yaw: -2.4 },   // Lighthouse shoulder landing
   ];
-  for (const [lx, lz] of pathLanternCoords) {
-    const ly = getIslandHeight(lx, lz);
-    const bg = new THREE.Group();
-    bg.position.set(lx, ly, lz);
-    const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
-    post.scale.set(0.14, 0.95, 0.14);
-    post.position.y = 0.42;
-    post.castShadow = true;
-    const lamp = new THREE.Mesh(geos.unitCyl, mats.lanternGlow);
-    lamp.scale.set(0.09, 0.16, 0.09);
-    lamp.position.y = 0.96;
-    const cap = new THREE.Mesh(geos.smallCone, mats.iron);
-    cap.scale.set(0.16, 0.1, 0.16);
-    cap.position.y = 1.09;
-    bg.add(post, lamp, cap);
-    group.add(bg);
+  for (const spec of trailLampSpecs) {
+    createTrailLampPost(group, { ...spec, mats, geos });
   }
+
+  // Wooden directional trail signposts at the 3 major junctions
+  createWoodenSignpost(group, {
+    x: -14.2,
+    z: 19.6,
+    boards: [{ yaw: 0.5 }, { yaw: -2.2 }], // Jetty / West Lookout
+    mats,
+    geos,
+  });
+  createWoodenSignpost(group, {
+    x: 12.2,
+    z: 16.2,
+    boards: [{ yaw: -0.6 }, { yaw: 1.1 }, { yaw: 2.8 }], // Cottage / Cove / Campfire
+    mats,
+    geos,
+  });
+  createWoodenSignpost(group, {
+    x: 21.2,
+    z: 9.8,
+    boards: [{ yaw: 0.8 }, { yaw: -2.6 }], // Lighthouse / Cottage
+    mats,
+    geos,
+  });
 
   // ============================================================================
-  // 4. UPGRADED WOODEN JETTY + HANDCRAFTED CLINKER BOATS + MOORING ROPE
+  // 4. UPGRADED WOODEN JETTY + HANDCRAFTED CLINKER BOATS + DYNAMIC DUAL MOORING
   // ============================================================================
   const jStart = LANDMARKS.jettyStart;
   const jEnd = LANDMARKS.jettyEnd;
@@ -2166,6 +3002,7 @@ export function createArchitecture(textures, disposables) {
   const jLen = Math.hypot(jDx, jDz);
   const jYaw = Math.atan2(jDx, jDz);
   const jDeckY = 1.28;
+  const jDeckTopY = jDeckY + 0.05;
 
   const jetty = new THREE.Group();
   jetty.name = 'UpgradedWoodenJetty';
@@ -2173,8 +3010,34 @@ export function createArchitecture(textures, disposables) {
   jetty.rotation.y = jYaw;
   group.add(jetty);
 
+  // Jetty head transition landing + 2 stone steps connecting beach path (-11.4, 20.0, H=0.96) to jetty deck (1.33)
+  createLandingPad(group, {
+    x: jStart.x,
+    z: jStart.z - 0.55,
+    topY: jDeckTopY - 0.02,
+    width: 2.55,
+    depth: 1.25,
+    yaw: jYaw,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  createStoneStairFlight(group, {
+    startX: jStart.x + 0.35,
+    startZ: jStart.z - 0.35,
+    startY: jDeckTopY - 0.02,
+    endX: -11.4,
+    endZ: 20.0,
+    endY: getIslandHeight(-11.4, 20.0),
+    width: 1.35,
+    stepCount: 2,
+    mats,
+    geos,
+    sideWalls: false,
+  });
+
   // Longitudinal stringers
-  const jBeamGeo = new THREE.BoxGeometry(0.18, 0.24, jLen);
+  const jBeamGeo = ensureUv1(new THREE.BoxGeometry(0.18, 0.24, jLen));
   for (const bx of [-0.98, 0, 0.98]) {
     const bm = new THREE.Mesh(jBeamGeo, mats.darkWood);
     bm.position.set(bx, jDeckY - 0.15, jLen * 0.5);
@@ -2182,19 +3045,31 @@ export function createArchitecture(textures, disposables) {
   }
   disposables.push(jBeamGeo);
 
-  // Timber pilings with diagonal cross-bracing
+  // Per-piling custom length computed from exact seabed depth (eliminates all 5/12 floating deep-water pilings!)
   const rngJet = createRng(5128);
-  const pilingGeo = new THREE.CylinderGeometry(0.15, 0.19, 8.6, 8);
-  disposables.push(pilingGeo);
+  const cosJ = Math.cos(jYaw);
+  const sinJ = Math.sin(jYaw);
+  const shallowPilingDecals = [];
   const pilingPairs = 6;
   for (let i = 0; i < pilingPairs; i += 1) {
     const zLocal = (i / (pilingPairs - 1)) * (jLen - 0.6) + 0.3;
     for (const side of [-1.14, 1.14]) {
-      const piling = new THREE.Mesh(pilingGeo, mats.darkWood);
-      piling.position.set(side, jDeckY - 3.7 + (rngJet() - 0.5) * 0.12, zLocal);
+      const wx = jStart.x + side * cosJ + zLocal * sinJ;
+      const wz = jStart.z - side * sinJ + zLocal * cosJ;
+      const seabedY = getIslandHeight(wx, wz);
+      const pileTopY = jDeckTopY + 0.42 + (rngJet() - 0.5) * 0.06;
+      const pm = computePilingMetrics(pileTopY, seabedY, ARCH_METRICS.PILING_EMBED_DEPTH);
+
+      const piling = new THREE.Mesh(geos.unitCyl, mats.darkWood);
+      piling.scale.set(0.165, pm.length, 0.165);
+      piling.position.set(side, pm.centerY, zLocal);
       piling.castShadow = true;
       piling.receiveShadow = true;
       jetty.add(piling);
+
+      if (seabedY > -0.1) {
+        shallowPilingDecals.push({ x: wx, z: wz, rx: 0.48, rz: 0.48, yOffset: 0.035 });
+      }
     }
     // Diagonal timber cross-brace between each pair
     if (i > 0) {
@@ -2207,7 +3082,7 @@ export function createArchitecture(textures, disposables) {
   }
 
   // Individual varied weathered deck planks
-  const jPlankGeo = new THREE.BoxGeometry(2.58, 0.1, 0.38);
+  const jPlankGeo = ensureUv1(new THREE.BoxGeometry(2.58, 0.1, 0.38));
   disposables.push(jPlankGeo);
   const plankCount = Math.floor(jLen / 0.45);
   for (let i = 0; i < plankCount; i += 1) {
@@ -2219,44 +3094,84 @@ export function createArchitecture(textures, disposables) {
     jetty.add(p);
   }
 
-  // One-sided rope-and-post handrail along east side of jetty (keeps west side open for boats!)
-  const ropePts = [];
-  for (let i = 0; i < 5; i += 1) {
-    const zPos = 1.2 + i * ((jLen - 2.6) / 4);
+  // West-side 0.12m timber toe curb along mooring edge (leaves clear gap at boarding ladder z = jLen - 3.2)
+  const westCurbA = new THREE.Mesh(geos.unitBox, mats.darkWood);
+  westCurbA.scale.set(0.11, 0.12, jLen - 4.4);
+  westCurbA.position.set(-1.22, jDeckTopY + 0.06, (jLen - 4.4) * 0.5 + 0.15);
+  const westCurbB = new THREE.Mesh(geos.unitBox, mats.darkWood);
+  westCurbB.scale.set(0.11, 0.12, 2.1);
+  westCurbB.position.set(-1.22, jDeckTopY + 0.06, jLen - 1.15);
+  jetty.add(westCurbA, westCurbB);
+
+  // Compliant 1.05m east-side rope railing with tight sag (<=0.06m), mid-rope, and closed pier-head return
+  const ropeTopPts = [];
+  const ropeMidPts = [];
+  const railPostCount = 6;
+  const railPostH = ARCH_METRICS.RAIL_HEIGHT + 0.04;
+  for (let i = 0; i < railPostCount; i += 1) {
+    const zPos = 0.8 + i * ((jLen - 1.1) / (railPostCount - 1));
     const rPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-    rPost.scale.set(0.08, 1.05, 0.08);
-    rPost.position.set(1.14, jDeckY + 0.52, zPos);
+    rPost.scale.set(0.08, railPostH, 0.08);
+    rPost.position.set(1.14, jDeckTopY + railPostH * 0.5, zPos);
     rPost.castShadow = true;
     jetty.add(rPost);
-    ropePts.push(new THREE.Vector3(1.14, jDeckY + 0.92, zPos));
-    if (i < 4) {
-      const nextZ = 1.2 + (i + 1) * ((jLen - 2.6) / 4);
-      ropePts.push(new THREE.Vector3(1.14, jDeckY + 0.74, (zPos + nextZ) * 0.5));
+    ropeTopPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT, zPos));
+    ropeMidPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT, zPos));
+    if (i < railPostCount - 1) {
+      const nextZ = 0.8 + (i + 1) * ((jLen - 1.1) / (railPostCount - 1));
+      ropeTopPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT - 0.055, (zPos + nextZ) * 0.5));
+      ropeMidPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT - 0.055, (zPos + nextZ) * 0.5));
     }
   }
-  const jRopeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropePts), 24, 0.032, 6, false);
-  jetty.add(new THREE.Mesh(jRopeGeo, mats.rope));
-  disposables.push(jRopeGeo);
+  // Close end rail across pier head from east corner (+1.14) to west corner (-1.14)
+  const endWestPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
+  endWestPost.scale.set(0.08, railPostH, 0.08);
+  endWestPost.position.set(-1.14, jDeckTopY + railPostH * 0.5, jLen - 0.30);
+  endWestPost.castShadow = true;
+  jetty.add(endWestPost);
+  ropeTopPts.push(new THREE.Vector3(0.0, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT - 0.05, jLen - 0.30));
+  ropeTopPts.push(new THREE.Vector3(-1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT, jLen - 0.30));
+  ropeMidPts.push(new THREE.Vector3(0.0, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT - 0.05, jLen - 0.30));
+  ropeMidPts.push(new THREE.Vector3(-1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT, jLen - 0.30));
 
-  // Wooden boarding ladder dipping into the turquoise lagoon on west side
-  for (const lz of [jLen - 3.0, jLen - 2.35]) {
+  const jRopeTopGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeTopPts), 32, 0.032, 6, false);
+  const jRopeMidGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeMidPts), 32, 0.024, 6, false);
+  jetty.add(new THREE.Mesh(jRopeTopGeo, mats.rope), new THREE.Mesh(jRopeMidGeo, mats.rope));
+  disposables.push(jRopeTopGeo, jRopeMidGeo);
+
+  // Extended wooden boarding ladder (8 rungs down to y=-1.25 below low tide) aligned directly with moored boat!
+  const ladderZ = jLen - 3.2;
+  for (const lz of [ladderZ - 0.34, ladderZ + 0.34]) {
     const rail = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-    rail.scale.set(0.04, 1.95, 0.04);
-    rail.position.set(-1.3, jDeckY - 0.75, lz);
-    jetty.add(rail);
+    rail.scale.set(0.042, 3.15, 0.042);
+    rail.position.set(-1.32, jDeckTopY - 1.10, lz);
+    const bracket = new THREE.Mesh(geos.unitBox, mats.iron);
+    bracket.scale.set(0.18, 0.06, 0.08);
+    bracket.position.set(-1.24, jDeckTopY - 0.05, lz);
+    jetty.add(rail, bracket);
   }
-  for (let r = 0; r < 5; r += 1) {
+  for (let r = 0; r < 8; r += 1) {
     const rung = new THREE.Mesh(geos.unitBox, mats.plankLight);
-    rung.scale.set(0.08, 0.05, 0.68);
-    rung.position.set(-1.3, jDeckY - 0.12 - r * 0.35, jLen - 2.675);
+    rung.scale.set(0.08, 0.05, 0.72);
+    rung.position.set(-1.32, jDeckTopY - 0.16 - r * 0.34, ladderZ);
     jetty.add(rung);
   }
 
-  // Mooring bollards with coiled ropes + pier fish baskets
+  // 3 dark rubber/rope docking fenders protecting boat hull alongside west mooring berth
+  for (const fz of [jLen - 1.75, jLen - 3.2, jLen - 4.75]) {
+    const fender = new THREE.Mesh(geos.unitCyl, mats.iron);
+    fender.scale.set(0.11, 0.56, 0.11);
+    fender.position.set(-1.35, jDeckTopY - 0.65, fz);
+    jetty.add(fender);
+  }
+
+  // Mooring bollards with coiled ropes aligned with bow & stern of moored boat
   const ropeCoilGeo = new THREE.TorusGeometry(0.2, 0.048, 6, 14);
   ropeCoilGeo.rotateX(Math.PI / 2);
   disposables.push(ropeCoilGeo);
-  for (const [bx, bz] of [[-1.02, jLen - 1.0], [-1.02, jLen - 5.2], [1.0, jLen - 3.6]]) {
+  const bowBollardLocal = new THREE.Vector3(-1.02, jDeckTopY + 0.32, jLen - 1.15);
+  const sternBollardLocal = new THREE.Vector3(-1.02, jDeckTopY + 0.32, jLen - 5.25);
+  for (const [bx, bz] of [[-1.02, jLen - 1.15], [-1.02, jLen - 5.25], [1.0, jLen - 3.6]]) {
     const b = new THREE.Mesh(geos.unitCyl, mats.darkWood);
     b.scale.set(0.12, 0.58, 0.12);
     b.position.set(bx, jDeckY + 0.28, bz);
@@ -2293,8 +3208,9 @@ export function createArchitecture(textures, disposables) {
   const jetStringAnchor = new THREE.Vector3(1.06, jDeckY + 2.88, jLen - 0.45).applyMatrix4(jetty.matrixWorld);
   addFestoonStringLights(group, bhStringAnchor, jetStringAnchor, 0.92, 9, mats, geos, disposables);
 
-  // ---- Primary Bobbing Clinker Fishing Boat (LANDMARKS.boat) ----
-  const boatPos = LANDMARKS.boat;
+  // ---- Primary Bobbing Clinker Fishing Boat moored parallel alongside Jetty Boarding Berth ----
+  const boatBerthWorld = new THREE.Vector3(-2.55, 0.05, jLen - 3.2).applyMatrix4(jetty.matrixWorld);
+  const boatPos = { x: boatBerthWorld.x, z: boatBerthWorld.z };
   const boat = createDetailedRowboat(mats, geos, disposables, {
     hullColor: '#8d452e',
     accentColor: '#ebe0cc',
@@ -2303,32 +3219,91 @@ export function createArchitecture(textures, disposables) {
   boat.name = 'ClinkerFishingBoat';
   boat.userData.dynamic = true;
   boat.position.set(boatPos.x, 0.05, boatPos.z);
+  boat.rotation.y = jYaw;
   group.add(boat);
 
-  // Catenary mooring rope visually connecting boat bow to jetty end bollard
-  const jettyBollardWorld = new THREE.Vector3(-1.02, jDeckY + 0.35, jLen - 1.0).applyMatrix4(jetty.matrixWorld);
-  const moorPts = [
-    new THREE.Vector3(boatPos.x + 1.35, 0.62, boatPos.z + 1.4),
-    new THREE.Vector3(lerp(boatPos.x + 1.35, jettyBollardWorld.x, 0.5), 0.55, lerp(boatPos.z + 1.4, jettyBollardWorld.z, 0.5)),
-    jettyBollardWorld,
-  ];
-  const moorGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(moorPts), 12, 0.032, 5, false);
-  group.add(new THREE.Mesh(moorGeo, mats.rope));
-  disposables.push(moorGeo);
+  // Dual dynamic bow & stern mooring lines updated every frame as the boat bobs on ocean waves
+  const bowBollardWorld = bowBollardLocal.clone().applyMatrix4(jetty.matrixWorld);
+  const sternBollardWorld = sternBollardLocal.clone().applyMatrix4(jetty.matrixWorld);
+  const bowLineMesh = new THREE.Mesh(geos.unitCyl, mats.rope);
+  bowLineMesh.userData.dynamic = true;
+  const sternLineMesh = new THREE.Mesh(geos.unitCyl, mats.rope);
+  sternLineMesh.userData.dynamic = true;
+  group.add(bowLineMesh, sternLineMesh);
 
-  // ---- Second Smaller Coastal Skiff genuinely beached on the dry golden sand spit ----
-  const skiffX = 13.8;
-  const skiffZ = 23.2;
+  const tmpCleatBow = new THREE.Vector3();
+  const tmpCleatStern = new THREE.Vector3();
+  const tmpLineDir = new THREE.Vector3();
+  const tmpLineMid = new THREE.Vector3();
+  const upAxisY = new THREE.Vector3(0, 1, 0);
+  const tmpQuat = new THREE.Quaternion();
+
+  function syncMooringLine(mesh, worldA, worldB) {
+    tmpLineMid.addVectors(worldA, worldB).multiplyScalar(0.5);
+    tmpLineDir.subVectors(worldB, worldA);
+    const len = Math.max(tmpLineDir.length(), 0.05);
+    tmpLineDir.divideScalar(len);
+    tmpQuat.setFromUnitVectors(upAxisY, tmpLineDir);
+    mesh.position.copy(tmpLineMid);
+    mesh.quaternion.copy(tmpQuat);
+    mesh.scale.set(0.026, len, 0.026);
+  }
+
+  // ---- Second Smaller Coastal Skiff moved close to waterline on sand spit with wooden rollers & anchor stake ----
+  const skiffX = 21.3;
+  const skiffZ = 23.1;
   const skiffY = getIslandHeight(skiffX, skiffZ);
+  const skiffNorm = getIslandNormal(skiffX, skiffZ, 0.7);
+  const skiffYaw = 0.78;
   const beachedSkiff = createDetailedRowboat(mats, geos, disposables, {
     hullColor: '#3c6e78',
     accentColor: '#efe6d5',
-    scale: 0.82,
+    scale: 0.80,
   });
   beachedSkiff.name = 'BeachedCoastalSkiff';
-  beachedSkiff.position.set(skiffX, skiffY + 0.04, skiffZ);
-  beachedSkiff.rotation.set(0.05, 0.85, 0.14);
+  beachedSkiff.position.set(skiffX, skiffY - 0.02, skiffZ);
+  beachedSkiff.rotation.set(
+    clamp(skiffNorm[2] * 0.45, -0.18, 0.18),
+    skiffYaw,
+    clamp(-skiffNorm[0] * 0.45, -0.20, 0.20),
+  );
   group.add(beachedSkiff);
+
+  // Two weathered wooden haul-out roller logs beneath skiff + grounded bow tie-off stake & mooring line
+  for (const rOff of [-0.65, 0.55]) {
+    const rx = skiffX + Math.sin(skiffYaw) * rOff;
+    const rz = skiffZ + Math.cos(skiffYaw) * rOff;
+    const ry = getIslandHeight(rx, rz);
+    const roller = new THREE.Mesh(geos.unitCyl, mats.darkWood);
+    roller.scale.set(0.075, 1.55, 0.075);
+    roller.position.set(rx, ry + 0.03, rz);
+    roller.rotation.order = 'YXZ';
+    roller.rotation.y = skiffYaw;
+    roller.rotation.z = Math.PI * 0.5;
+    roller.receiveShadow = true;
+    group.add(roller);
+  }
+  const stakeX = 22.8;
+  const stakeZ = 24.4;
+  const stakeY = getIslandHeight(stakeX, stakeZ);
+  createGroundedPost(group, {
+    x: stakeX,
+    z: stakeZ,
+    topY: stakeY + 0.58,
+    radius: 0.055,
+    isSquare: false,
+    mat: mats.darkWood,
+    geos,
+    embed: 0.4,
+  });
+  const skiffRopePts = [
+    new THREE.Vector3(skiffX + Math.sin(skiffYaw) * 1.75, skiffY + 0.48, skiffZ + Math.cos(skiffYaw) * 1.75),
+    new THREE.Vector3(lerp(skiffX + 1.2, stakeX, 0.5), lerp(skiffY, stakeY, 0.5) + 0.24, lerp(skiffZ + 1.2, stakeZ, 0.5)),
+    new THREE.Vector3(stakeX, stakeY + 0.42, stakeZ),
+  ];
+  const skiffRopeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(skiffRopePts), 10, 0.024, 5, false);
+  group.add(new THREE.Mesh(skiffRopeGeo, mats.rope));
+  disposables.push(skiffRopeGeo);
 
   const boatTerrainH = getIslandHeight(boatPos.x, boatPos.z);
 
@@ -2345,8 +3320,9 @@ export function createArchitecture(textures, disposables) {
   const charWoodMat = new THREE.MeshStandardMaterial({ color: '#382418', roughness: 0.94 });
   const driftwoodMat = new THREE.MeshStandardMaterial({
     color: '#917a62',
-    map: woodMap,
-    normalMap: woodNorm,
+    map: woodWeathMap,
+    normalMap: woodWeathNorm,
+    roughnessMap: woodWeathRough,
     roughness: 0.9,
   });
   const emberMat = new THREE.MeshStandardMaterial({
@@ -2382,63 +3358,106 @@ export function createArchitecture(textures, disposables) {
     const a = (i / 5) * Math.PI * 2 + 0.2;
     const log = new THREE.Mesh(geos.unitCyl, charWoodMat);
     log.scale.set(0.11, 1.38, 0.11);
-    log.position.set(Math.cos(a) * 0.28, 0.28, Math.sin(a) * 0.28);
+    log.position.set(Math.cos(a) * 0.28, 0.26, Math.sin(a) * 0.28);
     log.rotation.set(Math.PI * 0.38, a, 0);
     log.castShadow = true;
     campGroup.add(log);
   }
 
-  // Wooden 3-pole Cooking Tripod + Hanging Cast-Iron Stew Pot over the flames!
+  // Realistic Wooden 3-Pole Cooking Tripod (anchored with base stones & iron apex ring) + 0.38m Stew Pot!
   for (let i = 0; i < 3; i += 1) {
     const a = (i / 3) * Math.PI * 2 + 0.45;
     const pole = new THREE.Mesh(geos.unitCyl, mats.darkWood);
-    pole.scale.set(0.048, 2.38, 0.048);
+    pole.scale.set(0.044, 2.38, 0.044);
     pole.position.set(Math.cos(a) * 0.54, 1.06, Math.sin(a) * 0.54);
-    pole.lookAt(0, 2.15, 0);
+    pole.lookAt(0, 2.13, 0);
     pole.rotateX(Math.PI * 0.5);
     pole.castShadow = true;
     campGroup.add(pole);
+
+    // Anchor stone securing each tripod foot into beach sand
+    const anchorStone = new THREE.Mesh(stoneGeo, mats.darkStone);
+    anchorStone.position.set(Math.cos(a) * 1.06, 0.08, Math.sin(a) * 1.06);
+    anchorStone.scale.set(0.95, 0.55, 0.85);
+    anchorStone.receiveShadow = true;
+    campGroup.add(anchorStone);
   }
+  // Iron apex binding ring connecting tripod poles directly to hanging pot chain (eliminates 0.11m gap!)
+  const apexRingGeo = new THREE.TorusGeometry(0.085, 0.018, 6, 12);
+  apexRingGeo.rotateX(Math.PI / 2);
+  const apexRing = new THREE.Mesh(apexRingGeo, mats.iron);
+  apexRing.position.y = 2.12;
   const potChain = new THREE.Mesh(geos.unitCyl, mats.iron);
-  potChain.scale.set(0.02, 0.72, 0.02);
-  potChain.position.y = 1.66;
+  potChain.scale.set(0.018, 1.24, 0.018);
+  potChain.position.y = 1.50; // Connects y=2.12 apex ring directly to pot bail at y=0.88!
+  // Realistic 0.38m diameter x 0.30m tall cast-iron stew pot (~12L, bottom 0.42m above ember bed)
   const stewPot = new THREE.Mesh(geos.smallSphere, mats.iron);
-  stewPot.scale.set(0.36, 0.28, 0.36);
-  stewPot.position.y = 1.15;
+  stewPot.scale.set(0.19, 0.15, 0.19);
+  stewPot.position.y = 0.72;
   stewPot.castShadow = true;
-  const potRimGeo = new THREE.TorusGeometry(0.32, 0.03, 6, 14);
+  const potRimGeo = new THREE.TorusGeometry(0.175, 0.02, 6, 14);
   potRimGeo.rotateX(Math.PI / 2);
   const potRim = new THREE.Mesh(potRimGeo, mats.iron);
-  potRim.position.y = 1.32;
-  campGroup.add(potChain, stewPot, potRim);
-  disposables.push(potRimGeo);
+  potRim.position.y = 0.83;
+  campGroup.add(apexRing, potChain, stewPot, potRim);
+  disposables.push(apexRingGeo, potRimGeo);
 
-  // Two grounded driftwood log benches + folded woven coastal blanket + camp crate & lantern
-  const benchGeo = new THREE.CylinderGeometry(0.24, 0.29, 2.55, 10);
+  // Two slope-matched grounded driftwood log benches + thin contoured draped coastal blanket
+  const benchGeo = ensureUv1(new THREE.CylinderGeometry(0.23, 0.27, 2.55, 10));
   benchGeo.rotateZ(Math.PI / 2);
   disposables.push(benchGeo);
 
-  const b1WorldY = getIslandHeight(campPos.x - 2.15, campPos.z + 1.35);
+  const b1Yaw = 0.52;
+  const b1x = -2.15;
+  const b1z = 1.35;
+  const b1EndL = getIslandHeight(campPos.x + b1x - Math.cos(b1Yaw) * 1.1, campPos.z + b1z + Math.sin(b1Yaw) * 1.1);
+  const b1EndR = getIslandHeight(campPos.x + b1x + Math.cos(b1Yaw) * 1.1, campPos.z + b1z - Math.sin(b1Yaw) * 1.1);
+  const b1MidY = (b1EndL + b1EndR) * 0.5;
+  const b1Tilt = Math.atan2(b1EndR - b1EndL, 2.2);
   const bench1 = new THREE.Mesh(benchGeo, driftwoodMat);
-  bench1.position.set(-2.15, b1WorldY - campY + 0.14, 1.35);
-  bench1.rotation.y = 0.52;
+  bench1.position.set(b1x, b1MidY - campY + 0.22, b1z);
+  bench1.rotation.order = 'YXZ';
+  bench1.rotation.y = b1Yaw;
+  bench1.rotation.z = b1Tilt;
   bench1.castShadow = true;
   bench1.receiveShadow = true;
   campGroup.add(bench1);
 
-  // Woven striped coastal blanket draped neatly across bench 1
-  const blanket = new THREE.Mesh(geos.unitBox, mats.awning);
-  blanket.scale.set(0.76, 0.34, 0.56);
-  blanket.position.set(-2.02, b1WorldY - campY + 0.25, 1.28);
-  blanket.rotation.y = 0.52;
+  // Thin woven coastal blanket contoured smoothly over driftwood bench 1 (replaces 0.34m thick box!)
+  const blanketGeo = new THREE.PlaneGeometry(0.86, 0.82, 10, 12);
+  const blPos = blanketGeo.attributes.position;
+  for (let i = 0; i < blPos.count; i += 1) {
+    const u = blPos.getX(i); // along log length
+    const v = blPos.getY(i); // wraps over cylinder circumference
+    const wrapAngle = (v / 0.41) * 1.55; // drapes down both sides of log
+    const r = 0.265 + Math.sin(u * 14.0) * 0.008;
+    const lx = u;
+    const ly = Math.cos(wrapAngle) * r;
+    const lz = Math.sin(wrapAngle) * r;
+    blPos.setXYZ(i, lx, ly, lz);
+  }
+  blanketGeo.computeVertexNormals();
+  const blanket = new THREE.Mesh(blanketGeo, mats.awning);
+  blanket.position.set(b1x + 0.1, b1MidY - campY + 0.23, b1z - 0.06);
+  blanket.rotation.order = 'YXZ';
+  blanket.rotation.y = b1Yaw;
+  blanket.rotation.z = b1Tilt;
   blanket.castShadow = true;
   campGroup.add(blanket);
+  disposables.push(blanketGeo);
 
-  const b2WorldY = getIslandHeight(campPos.x + 2.05, campPos.z + 1.42);
+  const b2Yaw = -0.60;
+  const b2x = 2.05;
+  const b2z = 1.42;
+  const b2EndL = getIslandHeight(campPos.x + b2x - Math.cos(b2Yaw) * 1.1, campPos.z + b2z + Math.sin(b2Yaw) * 1.1);
+  const b2EndR = getIslandHeight(campPos.x + b2x + Math.cos(b2Yaw) * 1.1, campPos.z + b2z - Math.sin(b2Yaw) * 1.1);
+  const b2MidY = (b2EndL + b2EndR) * 0.5;
+  const b2Tilt = Math.atan2(b2EndR - b2EndL, 2.2);
   const bench2 = new THREE.Mesh(benchGeo, driftwoodMat);
-  bench2.position.set(2.05, b2WorldY - campY + 0.08, 1.42);
-  bench2.rotation.y = -0.6;
-  bench2.rotation.z = -0.06;
+  bench2.position.set(b2x, b2MidY - campY + 0.22, b2z);
+  bench2.rotation.order = 'YXZ';
+  bench2.rotation.y = b2Yaw;
+  bench2.rotation.z = b2Tilt;
   bench2.castShadow = true;
   bench2.receiveShadow = true;
   campGroup.add(bench2);
@@ -2500,15 +3519,15 @@ export function createArchitecture(textures, disposables) {
     blending: THREE.AdditiveBlending,
   });
 
-  const flameOuterGeo = new THREE.ConeGeometry(0.52, 1.48, 12, 8, true);
+  const flameOuterGeo = new THREE.ConeGeometry(0.42, 1.05, 12, 8, true);
   const flameOuter = new THREE.Mesh(flameOuterGeo, flameMat);
   flameOuter.userData.dynamic = true;
-  flameOuter.position.y = 0.84;
+  flameOuter.position.y = 0.58;
   flameOuter.renderOrder = 3;
-  const flameInnerGeo = new THREE.ConeGeometry(0.3, 1.04, 10, 6, true);
+  const flameInnerGeo = new THREE.ConeGeometry(0.24, 0.72, 10, 6, true);
   const flameInner = new THREE.Mesh(flameInnerGeo, flameMat);
   flameInner.userData.dynamic = true;
-  flameInner.position.y = 0.66;
+  flameInner.position.y = 0.44;
   flameInner.rotation.y = 1.1;
   flameInner.renderOrder = 3;
   campGroup.add(flameOuter, flameInner);
@@ -2614,6 +3633,25 @@ export function createArchitecture(textures, disposables) {
   const chimneySmoke = createChimneySmokeSystem(chimneyAnchors, textures, disposables);
   group.add(chimneySmoke.points);
 
+  // ---- Single-Draw-Call Radial Contact Shadow Decals grounding Architecture, Boats & Pilings ----
+  const archDecalSpecs = [
+    { x: lhPos.x, z: lhPos.z, rx: 5.4, rz: 5.4, yOffset: 0.06 },
+    { x: cotPos.x, z: cotPos.z, rx: 4.5, rz: 3.6, yaw: cottage.rotation.y, yOffset: 0.055 },
+    { x: bhPos.x, z: bhPos.z, rx: 3.9, rz: 4.2, yaw: boathouse.rotation.y, yOffset: 0.055 },
+    { x: fhPos.x, z: fhPos.z, rx: 4.6, rz: 3.8, yaw: fisherHouse.rotation.y, yOffset: 0.055 },
+    { x: chPos.x, z: chPos.z, rx: 4.2, rz: 3.6, yaw: coveHouse.rotation.y, yOffset: 0.055 },
+    { x: wlPos.x, z: wlPos.z, rx: 2.9, rz: 2.5, yaw: lookout.rotation.y, yOffset: 0.055 },
+    { x: nrPos.x, z: nrPos.z, rx: 2.6, rz: 1.9, yaw: nrYaw, yOffset: 0.05 },
+    { x: campPos.x, z: campPos.z, rx: 2.1, rz: 2.1, yOffset: 0.045 },
+    { x: skiffX, z: skiffZ, rx: 2.2, rz: 1.1, yaw: skiffYaw, yOffset: 0.04 },
+    ...shallowPilingDecals,
+  ];
+  const archContactShadows = createContactShadowDecals(archDecalSpecs, textures?.contactShadow, disposables, {
+    opacity: 0.42,
+    name: 'ArchitectureContactShadows',
+  });
+  if (archContactShadows) group.add(archContactShadows);
+
   // Batch repeated static architectural meshes into InstancedMeshes for low draw-call count
   batchStaticArchitectureMeshes(group);
 
@@ -2633,14 +3671,21 @@ export function createArchitecture(textures, disposables) {
     villageGlowLight.intensity = nightAmt * 14.5;
     wharfLight.intensity = nightAmt * 13.5;
 
-    // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves
+    // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves + dynamic dual mooring ropes
     const hCenter = getWaveHeight(boatPos.x, boatPos.z, elapsedTime, boatTerrainH);
     const hFore = getWaveHeight(boatPos.x, boatPos.z + 1.5, elapsedTime, boatTerrainH);
     const hSide = getWaveHeight(boatPos.x + 1.1, boatPos.z, elapsedTime, boatTerrainH);
     boat.position.y = hCenter + 0.04;
     boat.rotation.x = (hCenter - hFore) * 0.28;
     boat.rotation.z = (hSide - hCenter) * 0.25;
-    boat.rotation.y = 0.62 + Math.sin(elapsedTime * 0.35) * 0.07;
+    boat.rotation.y = jYaw + Math.sin(elapsedTime * 0.35) * 0.045;
+    boat.updateMatrixWorld(true);
+
+    // Sync bow & stern mooring lines dynamically to the bobbing hull cleats
+    tmpCleatBow.set(0.32, 0.56, 2.05).applyMatrix4(boat.matrixWorld);
+    tmpCleatStern.set(0.32, 0.54, -1.95).applyMatrix4(boat.matrixWorld);
+    syncMooringLine(bowLineMesh, tmpCleatBow, bowBollardWorld);
+    syncMooringLine(sternLineMesh, tmpCleatStern, sternBollardWorld);
 
     // 3. Gentle coastal breeze swaying the village laundry line
     for (let i = 0; i < laundryCloths.length; i += 1) {

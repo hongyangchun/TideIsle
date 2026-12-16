@@ -368,31 +368,39 @@ function createHeroRockFormations(textures, disposables) {
   });
   if (rockDecals) group.add(rockDecals);
 
-  // Flat wet basalt rock rims ringing both western tide pools
+  // Flat wet basalt rock rims ringing both western tide pools (batched into 1 InstancedMesh -> saves 25 draw calls!)
   const rng = createRng(5521);
   const rimRockGeo = createStratifiedRockGeometry(0.65, 0.45, 97);
   disposables.push(rimRockGeo);
 
+  const rimCountPerPool = 13;
+  const totalRimRocks = TIDE_POOLS.length * rimCountPerPool;
+  const rimInst = new THREE.InstancedMesh(rimRockGeo, wetRimMat, totalRimRocks);
+  rimInst.castShadow = true;
+  rimInst.receiveShadow = true;
+  const rimDummy = new THREE.Object3D();
+  let rimIdx = 0;
+
   for (const pool of TIDE_POOLS) {
-    const count = 13;
-    for (let i = 0; i < count; i += 1) {
-      const a = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+    for (let i = 0; i < rimCountPerPool; i += 1) {
+      const a = (i / rimCountPerPool) * Math.PI * 2 + (rng() - 0.5) * 0.22;
       const rx = pool.rx * lerp(0.95, 1.24, rng());
       const rz = pool.rz * lerp(0.95, 1.24, rng());
       const x = pool.x + Math.cos(a) * rx;
       const z = pool.z + Math.sin(a) * rz;
       const y = getIslandHeight(x, z);
 
-      const rimRock = new THREE.Mesh(rimRockGeo, wetRimMat);
-      rimRock.position.set(x, Math.min(y, pool.waterY + 0.25) - 0.12, z);
-      rimRock.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+      rimDummy.position.set(x, Math.min(y, pool.waterY + 0.25) - 0.12, z);
+      rimDummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
       const s = lerp(0.75, 1.28, rng());
-      rimRock.scale.set(s * 1.15, s * 0.45, s);
-      rimRock.castShadow = true;
-      rimRock.receiveShadow = true;
-      group.add(rimRock);
+      rimDummy.scale.set(s * 1.15, s * 0.45, s);
+      rimDummy.updateMatrix();
+      rimInst.setMatrixAt(rimIdx, rimDummy.matrix);
+      rimIdx += 1;
     }
   }
+  rimInst.instanceMatrix.needsUpdate = true;
+  group.add(rimInst);
 
   return group;
 }
