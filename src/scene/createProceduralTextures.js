@@ -564,26 +564,26 @@ export function createProceduralEnvironments(renderer) {
   pmrem.compileEquirectangularShader();
 
   const dayRT = bakeAtmosphericEnvMap(pmrem, {
-    zenith: [0.22, 0.52, 0.92],
-    horizon: [0.82, 0.92, 0.98],
-    ground: [0.16, 0.34, 0.42],
-    sunColor: [1.0, 0.96, 0.86],
+    zenith: [0.11, 0.31, 0.59],
+    horizon: [0.73, 0.83, 0.91],
+    ground: [0.12, 0.22, 0.28],
+    sunColor: [1.0, 0.95, 0.88],
     sunPos: [0.35, 0.78, 0.45],
   });
 
   const goldenRT = bakeAtmosphericEnvMap(pmrem, {
-    zenith: [0.16, 0.28, 0.56],
-    horizon: [0.98, 0.68, 0.44],
-    ground: [0.18, 0.24, 0.32],
-    sunColor: [1.0, 0.82, 0.52],
+    zenith: [0.12, 0.23, 0.37],
+    horizon: [0.84, 0.68, 0.50],
+    ground: [0.14, 0.17, 0.20],
+    sunColor: [1.0, 0.72, 0.40],
     sunPos: [-0.82, 0.22, 0.48],
   });
 
   const nightRT = bakeAtmosphericEnvMap(pmrem, {
-    zenith: [0.04, 0.09, 0.22],
-    horizon: [0.14, 0.24, 0.42],
-    ground: [0.05, 0.1, 0.18],
-    sunColor: [0.72, 0.84, 1.0],
+    zenith: [0.03, 0.07, 0.15],
+    horizon: [0.14, 0.22, 0.35],
+    ground: [0.04, 0.08, 0.14],
+    sunColor: [0.66, 0.77, 0.92],
     sunPos: [0.45, 0.65, 0.55],
   });
 
@@ -606,8 +606,8 @@ export function createProceduralEnvironments(renderer) {
       else scene.environment = dayRT.texture;
     }
 
-    // Subtle intensity modulation for miniature-diorama luster without washing out shadows
-    scene.environmentIntensity = lerp(0.55, 0.92, celestial.dayFactor) + celestial.sunsetFactor * 0.18;
+    // Natural photographic IBL fill: day 0.55-0.64, golden ~0.52, night 0.28-0.34 (keeps shadow contrast crisp)
+    scene.environmentIntensity = lerp(0.30, 0.62, celestial.dayFactor) + celestial.sunsetFactor * 0.06;
   }
 
   function dispose() {

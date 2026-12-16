@@ -29,6 +29,7 @@ import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
 
 function initApp() {
+  const initStartMs = performance.now();
   const canvas = document.getElementById('scene-canvas');
   if (!canvas) return;
 
@@ -43,7 +44,8 @@ function initApp() {
   });
   const quality = getQualityConfig(initialTier);
   const adaptiveQuality = createAdaptiveQualityController(quality);
-  let activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, 1.0);
+  const baseResScale = quality.defaultResolutionScale ?? 1.0;
+  let activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, baseResScale);
 
   // ---- Renderer Setup (ACESFilmic + PCFSoftShadowMap + Quality-Capped DPR) ----
   const renderer = new THREE.WebGLRenderer({
@@ -56,12 +58,13 @@ function initApp() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.info.autoReset = false;
 
   // ---- Scene & Fog ----
   const scene = new THREE.Scene();
-  const fog = new THREE.FogExp2('#a67f6f', 0.00165);
+  const fog = new THREE.FogExp2('#9fa3a1', 0.00145);
   scene.fog = fog;
 
   // ---- Camera ----
@@ -72,8 +75,8 @@ function initApp() {
     1200,
   );
 
-  // ---- 3-Point Miniature-Diorama Lighting + Pre-baked PMREM IBL ----
-  const keyLight = new THREE.DirectionalLight('#ffd0a0', 2.4);
+  // ---- Natural Key-Dominant Coastal Lighting + Pre-baked PMREM IBL ----
+  const keyLight = new THREE.DirectionalLight('#fff2e0', 2.6);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
   keyLight.shadow.camera.near = 10;
@@ -87,20 +90,20 @@ function initApp() {
   keyLight.shadow.normalBias = 0.04;
   scene.add(keyLight);
 
-  // Sculpted counter-rim bounce light (zero shadow cost, gives chiseled diorama contact & depth)
-  const rimLight = new THREE.DirectionalLight('#7db0e8', 0.52);
+  // Faint atmospheric sky bounce (heavily attenuated from legacy studio rimLight to preserve shadow volume)
+  const rimLight = new THREE.DirectionalLight('#7a9ec2', 0.1);
   rimLight.position.set(-65, 32, -55);
   scene.add(rimLight);
 
-  const hemiLight = new THREE.HemisphereLight('#8db2d6', '#3c4230', 0.78);
+  const hemiLight = new THREE.HemisphereLight('#7fa4c8', '#2c3024', 0.36);
   scene.add(hemiLight);
 
   // ---- Procedural Textures, IBL Environments & World Modules ----
-  const textures = createProceduralTextureLibrary();
+  const textures = createProceduralTextureLibrary({ renderer, quality });
   const environments = quality.enableEnvMap ? createProceduralEnvironments(renderer) : null;
 
   const sky = createSky();
-  const terrain = createTerrain({ segments: quality.terrainSegments });
+  const terrain = createTerrain({ segments: quality.terrainSegments, textures });
   const landforms = createLandforms({ textures, quality });
   const ocean = createOcean({
     radialRings: quality.oceanRings,
@@ -111,8 +114,9 @@ function initApp() {
 
   scene.add(sky.group, terrain.mesh, landforms.group, ocean.mesh, props.group);
 
-  // ---- HDR Post-Processing Pipeline (Bloom + Cinematic Grade + ACES OutputPass) ----
+  // ---- HDR Post-Processing Pipeline (Bloom + Photographic Grade + ACES OutputPass) ----
   const postProcessing = createPostProcessing(renderer, scene, camera, quality);
+  const initDurationMs = Number((performance.now() - initStartMs).toFixed(1));
 
   // ---- Application State ----
   let currentHours = DEFAULT_START_HOUR;
@@ -121,10 +125,15 @@ function initApp() {
   let lastFrameMs = performance.now();
   const celestialState = createCelestialStateBuffer();
 
-  // Lightweight rolling FPS tracker (zero per-frame allocation)
+  // Lightweight rolling FPS & frame-time percentile tracker (zero per-frame allocation)
   let fpsFrameCount = 0;
   let fpsWindowStart = performance.now();
   let measuredFps = 60;
+  const frameHistory = new Float32Array(300);
+  let frameHistoryIdx = 0;
+  let frameHistoryCount = 0;
+  let lastFullFrameCalls = 0;
+  let lastFullFrameTriangles = 0;
 
   // ---- Audio Engine ----
   let hud = null;
@@ -211,29 +220,30 @@ function initApp() {
 
     if (cel.useMoonShadow) {
       keyLight.color.setRGB(p.moonLight[0], p.moonLight[1], p.moonLight[2], THREE.SRGBColorSpace);
-      keyLight.intensity = cel.moonLightIntensity * 1.55;
+      keyLight.intensity = cel.moonLightIntensity * 0.92;
     } else {
       keyLight.color.setRGB(p.sunLight[0], p.sunLight[1], p.sunLight[2], THREE.SRGBColorSpace);
-      keyLight.intensity = cel.sunLightIntensity * 1.18;
+      keyLight.intensity = cel.sunLightIntensity * 1.15;
     }
 
-    // Opposite-side sky/horizon bounce rim light sculpts rock strata & shaded cliff faces
+    // Minimal indirect sky-fill opposite the sun (attenuated ~80% vs legacy studio rim light)
     rimLight.position.set(-dir[0] * 76, 36, -dir[2] * 76);
     rimLight.color.setRGB(p.hemiSky[0], p.hemiSky[1], p.hemiSky[2], THREE.SRGBColorSpace);
-    rimLight.intensity = 0.28 + cel.dayFactor * 0.26 + cel.sunsetFactor * 0.24;
+    rimLight.intensity = 0.05 + cel.dayFactor * 0.05 + cel.sunsetFactor * 0.03;
 
     hemiLight.color.setRGB(p.hemiSky[0], p.hemiSky[1], p.hemiSky[2], THREE.SRGBColorSpace);
     hemiLight.groundColor.setRGB(p.hemiGround[0], p.hemiGround[1], p.hemiGround[2], THREE.SRGBColorSpace);
-    hemiLight.intensity = cel.hemiIntensity * 0.88;
+    hemiLight.intensity = cel.hemiIntensity * 0.85;
 
     fog.color.setRGB(p.fog[0], p.fog[1], p.fog[2], THREE.SRGBColorSpace);
-    fog.density = cel.fogDensity * 0.94;
+    fog.density = cel.fogDensity;
 
     if (environments) {
       environments.update(scene, cel);
     }
 
-    renderer.toneMappingExposure = 1.08 + cel.sunsetFactor * 0.06 + cel.nightFactor * 0.14;
+    // Photographic exposure calibration: day ~1.00, golden ~1.03, blue hour/night ~0.98 (no night boost!)
+    renderer.toneMappingExposure = 1.0 + cel.sunsetFactor * 0.03 - cel.nightFactor * 0.02;
   }
 
   // ---- Resize & Visibility Handling (cancels rAF in background tabs to save CPU/GPU) ----
@@ -244,7 +254,7 @@ function initApp() {
     camera.aspect = aspect;
     cameraRig.setAspect(aspect);
     camera.updateProjectionMatrix();
-    activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, dprScale);
+    activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, baseResScale * dprScale);
     renderer.setPixelRatio(activeDpr);
     renderer.setSize(w, h, false);
     postProcessing.setSize(w, h, activeDpr);
@@ -266,9 +276,16 @@ function initApp() {
     }
     rafId = requestAnimationFrame(animate);
 
-    const dt = Math.min((nowMs - lastFrameMs) / 1000, 0.05);
+    const rawDeltaMs = nowMs - lastFrameMs;
+    const dt = Math.min(rawDeltaMs / 1000, 0.05);
     lastFrameMs = nowMs;
     elapsedTime += dt;
+
+    if (rawDeltaMs > 0.5 && rawDeltaMs < 250) {
+      frameHistory[frameHistoryIdx] = rawDeltaMs;
+      frameHistoryIdx = (frameHistoryIdx + 1) % frameHistory.length;
+      if (frameHistoryCount < frameHistory.length) frameHistoryCount += 1;
+    }
 
     if (isCyclePlaying) {
       currentHours = normalizeHours(currentHours + dt * DEFAULT_CYCLE_SPEED);
@@ -294,7 +311,10 @@ function initApp() {
       soundEngine.updateAtmosphere(celestialState.dayFactor);
     }
 
+    renderer.info.reset();
     postProcessing.render(elapsedTime, celestialState);
+    lastFullFrameCalls = renderer.info.render.calls;
+    lastFullFrameTriangles = renderer.info.render.triangles;
 
     fpsFrameCount += 1;
     const fpsElapsed = nowMs - fpsWindowStart;
@@ -360,19 +380,39 @@ function initApp() {
     getQualityInfo: () => ({
       tier: quality.tier,
       dpr: activeDpr,
+      defaultResolutionScale: baseResScale,
       terrainSegments: quality.terrainSegments,
       shadowMapSize: quality.shadowMapSize,
+      textureSize: quality.textureSize,
       postProcessing: postProcessing.enabled,
       bloom: postProcessing.bloomEnabled,
+      initDurationMs,
     }),
+    getPerfMetrics: () => {
+      if (frameHistoryCount === 0) {
+        return { samples: 0, avgFps: measuredFps, p95Ms: 0, onePercentLowFps: measuredFps, initDurationMs };
+      }
+      const arr = Array.from(frameHistory.subarray(0, frameHistoryCount)).sort((a, b) => a - b);
+      const sum = arr.reduce((a, b) => a + b, 0);
+      const avgMs = sum / arr.length;
+      const p95Ms = arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.95))];
+      const p99Ms = arr[Math.min(arr.length - 1, Math.floor(arr.length * 0.99))];
+      return {
+        samples: arr.length,
+        avgFps: Number((1000 / Math.max(avgMs, 0.1)).toFixed(1)),
+        p95Ms: Number(p95Ms.toFixed(2)),
+        onePercentLowFps: Number((1000 / Math.max(p99Ms, 0.1)).toFixed(1)),
+        initDurationMs,
+      };
+    },
     getRenderStats: () => {
       let pointLights = 0;
       scene.traverse((obj) => {
         if (obj.isPointLight) pointLights += 1;
       });
       return {
-        calls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
+        calls: lastFullFrameCalls || renderer.info.render.calls,
+        triangles: lastFullFrameTriangles || renderer.info.render.triangles,
         geometries: renderer.info.memory.geometries,
         textures: renderer.info.memory.textures,
         pointLights,
