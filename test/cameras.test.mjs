@@ -80,3 +80,25 @@ test('Arc-lifted transitions between all 6 camera presets maintain safe terrain 
     }
   }
 });
+
+test('All 6 camera presets have distinct view directions and concise non-truncating captions', () => {
+  const viewDirs = CAMERA_PRESETS.map((p) => {
+    const dx = p.target[0] - p.position[0];
+    const dy = p.target[1] - p.position[1];
+    const dz = p.target[2] - p.position[2];
+    const len = Math.hypot(dx, dy, dz) || 1;
+    return [dx / len, dy / len, dz / len];
+  });
+
+  for (let i = 0; i < CAMERA_PRESETS.length; i += 1) {
+    const desc = CAMERA_PRESETS[i].description;
+    assert.ok(desc.length >= 12 && desc.length <= 44, `Preset ${CAMERA_PRESETS[i].id} caption length (${desc.length}) should stay concise`);
+    for (let j = i + 1; j < CAMERA_PRESETS.length; j += 1) {
+      const dot =
+        viewDirs[i][0] * viewDirs[j][0] +
+        viewDirs[i][1] * viewDirs[j][1] +
+        viewDirs[i][2] * viewDirs[j][2];
+      assert.ok(dot < 0.985, `Presets ${CAMERA_PRESETS[i].id} and ${CAMERA_PRESETS[j].id} share nearly identical sightline`);
+    }
+  }
+});

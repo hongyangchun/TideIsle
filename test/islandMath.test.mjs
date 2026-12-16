@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ARCHITECTURAL_FOOTPRINTS,
   CREEK_POINTS,
   FOOTPATH_POINTS,
   ISLAND_WORLD_SPAN,
@@ -17,6 +18,7 @@ import {
   getTerrainHeight,
   getTidePoolInfo,
   getWaveHeight,
+  isInsideClearZone,
 } from '../src/data/islandMath.js';
 
 test('createRng produces deterministic sequence for same seed', () => {
@@ -134,4 +136,42 @@ test('bakeIslandHeightField produces valid RGBA byte texture with bathymetry, cr
   }
   assert.ok(maxGreen > 120, `expected creek outflow plume in G channel, got max=${maxGreen}`);
   assert.ok(maxBlue > 180, `expected rocky surf mask in B channel, got max=${maxBlue}`);
+});
+
+test('Sprint 2 fishing village landmarks sit on grounded terraces with clear separation', () => {
+  const buildings = [
+    { key: 'lighthouse', minH: 11.0, maxSlope: 0.12 },
+    { key: 'cottage', minH: 7.5, maxSlope: 0.14 },
+    { key: 'boathouse', minH: 0.9, maxSlope: 0.18 },
+    { key: 'fisherHouse', minH: 5.0, maxSlope: 0.14 },
+    { key: 'coveHouse', minH: 3.8, maxSlope: 0.14 },
+    { key: 'westLookout', minH: 5.8, maxSlope: 0.18 },
+    { key: 'netRack', minH: 0.4, maxSlope: 0.22 },
+  ];
+
+  for (const b of buildings) {
+    const pt = LANDMARKS[b.key];
+    assert.ok(pt, `Missing LANDMARKS.${b.key}`);
+    const info = getSurfaceZone(pt.x, pt.z);
+    assert.ok(info.height >= b.minH, `${b.key} elevation too low: ${info.height.toFixed(2)}`);
+    assert.ok(info.slope <= b.maxSlope, `${b.key} slope too steep (${info.slope.toFixed(2)} > ${b.maxSlope})`);
+    assert.equal(isInsideClearZone(pt.x, pt.z), true, `${b.key} must be protected by isInsideClearZone`);
+  }
+
+  // Creek footbridge spans directly over the active creek channel along the footpath
+  const br = LANDMARKS.creekBridge;
+  assert.ok(getCreekProximity(br.x, br.z).dist < 1.2, 'creekBridge must sit directly over the creek');
+  assert.ok(getFootpathMask(br.x, br.z) > 0.6, 'creekBridge must align with FOOTPATH_POINTS');
+
+  // Ensure major enclosed buildings never overlap each other's foundations
+  const houses = ['lighthouse', 'cottage', 'boathouse', 'fisherHouse', 'coveHouse', 'westLookout'];
+  for (let i = 0; i < houses.length; i += 1) {
+    for (let j = i + 1; j < houses.length; j += 1) {
+      const a = LANDMARKS[houses[i]];
+      const b = LANDMARKS[houses[j]];
+      const d = Math.hypot(a.x - b.x, a.z - b.z);
+      assert.ok(d >= 5.5, `Buildings ${houses[i]} and ${houses[j]} too close (${d.toFixed(2)})`);
+    }
+  }
+  assert.ok(ARCHITECTURAL_FOOTPRINTS.length >= 10);
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldIgnoreGlobalShortcut, shouldSyncTimeSlider } from '../src/ui/hud.js';
+import { resolveHudAtmosphere, shouldIgnoreGlobalShortcut, shouldSyncTimeSlider } from '../src/ui/hud.js';
 
 test('shouldIgnoreGlobalShortcut blocks shortcuts when form inputs or contentEditable hold focus', () => {
   assert.equal(shouldIgnoreGlobalShortcut({ tagName: 'INPUT', isContentEditable: false }), true);
@@ -30,4 +30,11 @@ test('shouldSyncTimeSlider prevents auto-play overwrite during pointer scrub, sl
     shouldSyncTimeSlider({ isScrubbing: false, isSliderFocused: false, nowMs: 2000, lastManualInputMs: 900 }),
     true,
   );
+});
+
+test('resolveHudAtmosphere maps day, dusk, and night celestial factors accurately', () => {
+  assert.equal(resolveHudAtmosphere({ nightFactor: 0.85, sunsetFactor: 0.1 }), 'night');
+  assert.equal(resolveHudAtmosphere({ nightFactor: 0.15, sunsetFactor: 0.65 }), 'dusk');
+  assert.equal(resolveHudAtmosphere({ nightFactor: 0.0, sunsetFactor: 0.05 }), 'day');
+  assert.equal(resolveHudAtmosphere(null), 'day');
 });

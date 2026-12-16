@@ -177,7 +177,65 @@ export const LANDMARKS = Object.freeze({
   eastStack: Object.freeze({ x: 40.5, z: -8.5 }),
   northIslet: Object.freeze({ x: -24.5, z: -27.5 }),
   westStack: Object.freeze({ x: -35.5, z: 18.0 }),
+  // Sprint 2 living fishing village, bridge & coastal narrative anchors
+  boathouse: Object.freeze({ x: -14.2, z: 17.8 }),
+  netRack: Object.freeze({ x: -10.2, z: 18.6 }),
+  creekBridge: Object.freeze({ x: -5.4, z: 16.5 }),
+  fisherHouse: Object.freeze({ x: 8.6, z: 11.8 }),
+  coveHouse: Object.freeze({ x: 13.8, z: 15.0 }),
+  westLookout: Object.freeze({ x: -17.6, z: 12.6 }),
 });
+
+/**
+ * Architectural & key landmark footprints shared by vegetation scattering and unit tests
+ * so trees, bushes, and boulders never clip into buildings, paths, or hero sightlines.
+ */
+export const ARCHITECTURAL_FOOTPRINTS = Object.freeze([
+  Object.freeze({ id: 'lighthouse', x: LANDMARKS.lighthouse.x, z: LANDMARKS.lighthouse.z, radius: 5.6 }),
+  Object.freeze({ id: 'cottage', x: LANDMARKS.cottage.x, z: LANDMARKS.cottage.z, radius: 4.8 }),
+  Object.freeze({ id: 'boathouse', x: LANDMARKS.boathouse.x, z: LANDMARKS.boathouse.z, radius: 4.0 }),
+  Object.freeze({ id: 'netRack', x: LANDMARKS.netRack.x, z: LANDMARKS.netRack.z, radius: 2.8 }),
+  Object.freeze({ id: 'creekBridge', x: LANDMARKS.creekBridge.x, z: LANDMARKS.creekBridge.z, radius: 3.1 }),
+  Object.freeze({ id: 'fisherHouse', x: LANDMARKS.fisherHouse.x, z: LANDMARKS.fisherHouse.z, radius: 4.6 }),
+  Object.freeze({ id: 'coveHouse', x: LANDMARKS.coveHouse.x, z: LANDMARKS.coveHouse.z, radius: 4.5 }),
+  Object.freeze({ id: 'westLookout', x: LANDMARKS.westLookout.x, z: LANDMARKS.westLookout.z, radius: 3.4 }),
+  Object.freeze({ id: 'campfire', x: LANDMARKS.campfire.x, z: LANDMARKS.campfire.z, radius: 4.6 }),
+  Object.freeze({ id: 'jettyStart', x: LANDMARKS.jettyStart.x, z: LANDMARKS.jettyStart.z, radius: 3.8 }),
+]);
+
+/**
+ * Returns true if (x, z) falls inside any building footprint, waterway, footpath, or key sightline.
+ */
+export function isInsideClearZone(x, z, extraMargin = 0) {
+  for (let i = 0; i < ARCHITECTURAL_FOOTPRINTS.length; i += 1) {
+    const fp = ARCHITECTURAL_FOOTPRINTS[i];
+    if (Math.hypot(x - fp.x, z - fp.z) < fp.radius + extraMargin) return true;
+  }
+  const arch = getSeaArchInfo();
+  const landformZones = [
+    { x: LANDMARKS.waterfallTop.x, z: LANDMARKS.waterfallTop.z, r: 4.6 },
+    { x: LANDMARKS.plungePool.x, z: LANDMARKS.plungePool.z, r: 4.8 },
+    { x: LANDMARKS.streamMouth.x, z: LANDMARKS.streamMouth.z, r: 3.8 },
+    { x: LANDMARKS.sandSpit.x, z: LANDMARKS.sandSpit.z, r: 5.2 },
+    { x: arch.center.x, z: arch.center.z, r: 8.6 },
+    { x: LANDMARKS.tidePool.x, z: LANDMARKS.tidePool.z, r: 4.0 },
+    { x: LANDMARKS.tidePoolUpper.x, z: LANDMARKS.tidePoolUpper.z, r: 3.4 },
+    // Preserve foreground sightlines along cove beach and village promenade
+    { x: 16.5, z: 24.0, r: 5.5 },
+    { x: 8.5, z: 22.0, r: 4.2 },
+  ];
+  for (let i = 0; i < landformZones.length; i += 1) {
+    const zc = landformZones[i];
+    if (Math.hypot(x - zc.x, z - zc.z) < zc.r + extraMargin * 0.5) return true;
+  }
+  // Keep waterfall cascade corridor unobstructed from bay & village viewpoints
+  if (x > -5.8 && x < 2.2 && z > -3.0 && z < 11.2) return true;
+  const creek = getCreekProximity(x, z);
+  if (creek.dist < creek.width + 1.55 + extraMargin * 0.4) return true;
+  if (getFootpathMask(x, z) > 0.34) return true;
+  if (getTidePoolInfo(x, z).inPool) return true;
+  return false;
+}
 
 /**
  * Ordered centerline polyline for the mountain creek flowing from the plunge pool into the bay.
@@ -467,6 +525,23 @@ export function getIslandHeight(x, z) {
   const jettyStartDist = Math.hypot(x - LANDMARKS.jettyStart.x, z - LANDMARKS.jettyStart.z);
   const jettyFlat = 1 - smoothstep(1.8, 5.0, jettyStartDist);
   h = lerp(h, 0.95, jettyFlat * 0.86);
+
+  // 6. Sprint 2 fishing village architectural terraces (gentle local benches for zero floating foundations)
+  const bhDist = Math.hypot(x - LANDMARKS.boathouse.x, z - LANDMARKS.boathouse.z);
+  const bhFlat = 1 - smoothstep(2.1, 4.6, bhDist);
+  h = lerp(h, 1.35, bhFlat * 0.85);
+
+  const fhDist = Math.hypot(x - LANDMARKS.fisherHouse.x, z - LANDMARKS.fisherHouse.z);
+  const fhFlat = 1 - smoothstep(2.4, 5.2, fhDist);
+  h = lerp(h, 5.85, fhFlat * 0.86);
+
+  const chDist = Math.hypot(x - LANDMARKS.coveHouse.x, z - LANDMARKS.coveHouse.z);
+  const chFlat = 1 - smoothstep(2.4, 5.0, chDist);
+  h = lerp(h, 4.62, chFlat * 0.86);
+
+  const wlDist = Math.hypot(x - LANDMARKS.westLookout.x, z - LANDMARKS.westLookout.z);
+  const wlFlat = 1 - smoothstep(1.8, 4.2, wlDist);
+  h = lerp(h, 6.85, wlFlat * 0.82);
 
   return h;
 }

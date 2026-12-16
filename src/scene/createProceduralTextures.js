@@ -226,12 +226,257 @@ function createSoftMistTexture(size = 96) {
 }
 
 /**
+ * Generates coursed coastal ashlar stone masonry PBR textures (albedo, normal, roughness).
+ */
+function createStoneMasonryTextures(size = 256) {
+  const heights = new Float32Array(size * size);
+  const albedoData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+
+  const rows = 8;
+  const cols = 4;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const rowF = v * rows;
+    const rowIdx = Math.floor(rowF);
+    const rowLocal = rowF - rowIdx;
+    const offsetU = (rowIdx % 2) * 0.5;
+
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const colF = (u * cols + offsetU) % cols;
+      const colIdx = Math.floor(colF);
+      const colLocal = colF - colIdx;
+
+      // Mortar joints between ashlar blocks
+      const jointY = Math.min(rowLocal, 1 - rowLocal);
+      const jointX = Math.min(colLocal, 1 - colLocal);
+      const mortar = Math.max(
+        1 - clamp(jointY / 0.085, 0, 1),
+        1 - clamp(jointX / 0.055, 0, 1),
+      );
+
+      // Per-block warm/cool limestone variation
+      const blockHash = Math.abs(Math.sin(rowIdx * 127.1 + colIdx * 311.7) * 43758.5453) % 1;
+      const grain = periodicNoise(u, v, 5.2, 5.2, 13.7) * 0.5 + 0.5;
+      const bevel = clamp(Math.min(jointY / 0.16, jointX / 0.11), 0, 1);
+
+      const h = clamp((0.58 + grain * 0.34 + blockHash * 0.1) * (0.45 + 0.55 * bevel) - mortar * 0.55, 0, 1);
+      heights[y * size + x] = h;
+
+      const baseShade = lerp(0.62, 0.88, blockHash * 0.55 + grain * 0.45);
+      let r = baseShade * lerp(0.95, 1.07, blockHash);
+      let g = baseShade * lerp(0.94, 1.02, blockHash);
+      let b = baseShade * lerp(0.94, 0.90, blockHash);
+
+      // Warm lime-sand mortar groove tint
+      r = lerp(r, 0.46, mortar * 0.82);
+      g = lerp(g, 0.44, mortar * 0.82);
+      b = lerp(b, 0.40, mortar * 0.82);
+
+      const idx = (y * size + x) * 4;
+      albedoData[idx] = Math.round(clamp(r, 0, 1) * 255);
+      albedoData[idx + 1] = Math.round(clamp(g, 0, 1) * 255);
+      albedoData[idx + 2] = Math.round(clamp(b, 0, 1) * 255);
+      albedoData[idx + 3] = 255;
+
+      const rough = clamp(0.76 + (1 - h) * 0.18 + mortar * 0.14, 0.62, 0.98);
+      const rByte = Math.round(rough * 255);
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const map = new THREE.DataTexture(albedoData, size, size, THREE.RGBAFormat);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.needsUpdate = true;
+
+  const normalMap = buildNormalMapFromHeight(heights, size, 3.8);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Generates overlapping coastal clay/slate roof shingle tile textures (albedo, normal, roughness).
+ * Neutral-bright albedo allows tinting roofs cleanly into terracotta, weathered slate-blue, or cedar.
+ */
+function createRoofTileTextures(size = 256) {
+  const heights = new Float32Array(size * size);
+  const albedoData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+
+  const rows = 10;
+  const cols = 12;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    const rowF = v * rows;
+    const rowIdx = Math.floor(rowF);
+    const rowLocal = rowF - rowIdx;
+    const shift = (rowIdx % 2) * 0.5;
+
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const colF = (u * cols + shift) % cols;
+      const colIdx = Math.floor(colF);
+      const colLocal = colF - colIdx;
+
+      // Curved barrel-tile arch profile across X, overlapping lip shadow along Y
+      const arch = Math.sin(colLocal * Math.PI);
+      const overlap = clamp(rowLocal / 0.18, 0, 1);
+      const tileVar = Math.abs(Math.sin(rowIdx * 73.1 + colIdx * 197.3) * 19283.1) % 1;
+      const grain = periodicNoise(u, v, 4.0, 4.0, 22.1) * 0.5 + 0.5;
+
+      const h = clamp(arch * 0.52 + (1 - rowLocal) * 0.34 + grain * 0.14 - (1 - overlap) * 0.38, 0, 1);
+      heights[y * size + x] = h;
+
+      // Subtle lichen & kiln color variation per tile
+      const shade = clamp(0.68 + arch * 0.2 + (tileVar - 0.5) * 0.16 + grain * 0.08 - (1 - overlap) * 0.24, 0.35, 1.0);
+      const idx = (y * size + x) * 4;
+      albedoData[idx] = Math.round(clamp(shade * lerp(0.96, 1.04, tileVar), 0, 1) * 255);
+      albedoData[idx + 1] = Math.round(clamp(shade * lerp(0.95, 1.02, tileVar), 0, 1) * 255);
+      albedoData[idx + 2] = Math.round(clamp(shade * lerp(0.94, 1.0, 1 - tileVar), 0, 1) * 255);
+      albedoData[idx + 3] = 255;
+
+      const rough = clamp(0.70 + (1 - h) * 0.22, 0.55, 0.96);
+      const rByte = Math.round(rough * 255);
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+    }
+  }
+
+  const map = new THREE.DataTexture(albedoData, size, size, THREE.RGBAFormat);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.needsUpdate = true;
+
+  const normalMap = buildNormalMapFromHeight(heights, size, 3.6);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Generates ringed fibrous coconut palm bark PBR textures (albedo & normal).
+ */
+function createPalmBarkTextures(size = 128) {
+  const heights = new Float32Array(size * size);
+  const albedoData = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const ringWave = Math.sin(v * Math.PI * 26.0 + periodicNoise(u, v, 2.0, 2.0, 5.1) * 1.4) * 0.5 + 0.5;
+      const scar = Math.pow(ringWave, 2.2);
+      const fibers = periodicNoise(u, v, 6.5, 2.2, 17.3) * 0.5 + 0.5;
+      const h = clamp(scar * 0.65 + fibers * 0.35, 0, 1);
+      heights[y * size + x] = h;
+
+      const shade = lerp(0.46, 0.88, h);
+      const idx = (y * size + x) * 4;
+      albedoData[idx] = Math.round(clamp(shade * 1.08, 0, 1) * 255);
+      albedoData[idx + 1] = Math.round(clamp(shade * 0.94, 0, 1) * 255);
+      albedoData[idx + 2] = Math.round(clamp(shade * 0.78, 0, 1) * 255);
+      albedoData[idx + 3] = 255;
+    }
+  }
+
+  const map = new THREE.DataTexture(albedoData, size, size, THREE.RGBAFormat);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+  const normalMap = buildNormalMapFromHeight(heights, size, 3.2);
+  return { map, normalMap };
+}
+
+/**
+ * Generates subtle coastal woven canvas striped awning texture (zero external image).
+ */
+function createAwningTexture(size = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#efe5d2';
+  ctx.fillRect(0, 0, size, size);
+
+  const stripes = 8;
+  const sw = size / stripes;
+  for (let i = 0; i < stripes; i += 2) {
+    ctx.fillStyle = '#b7523a';
+    ctx.fillRect(i * sw, 0, sw, size);
+  }
+  // Fine linen weave
+  ctx.fillStyle = 'rgba(40, 28, 18, 0.06)';
+  for (let y = 0; y < size; y += 4) {
+    ctx.fillRect(0, y, size, 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+/**
+ * Generates a delicate translucent knotted fishing-net CanvasTexture.
+ */
+function createFishingNetTexture(size = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(218, 202, 174, 0.92)';
+  ctx.lineWidth = 2.4;
+  const step = 16;
+  for (let i = -size; i <= size * 2; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(i, size);
+    ctx.lineTo(i + size, 0);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.5, 1.5);
+  return tex;
+}
+
+/**
  * Creates the shared procedural PBR texture library (100% zero external files).
  */
 export function createProceduralTextureLibrary() {
   const rock = createStratifiedRockTextures(256);
   const wood = createWoodTextures(256);
   const plaster = createPlasterTextures(128);
+  const masonry = createStoneMasonryTextures(256);
+  const roofTiles = createRoofTileTextures(256);
+  const palmBark = createPalmBarkTextures(128);
+  const awning = createAwningTexture(128);
+  const fishingNet = createFishingNetTexture(128);
   const mistSprite = createSoftMistTexture(96);
 
   function dispose() {
@@ -243,10 +488,20 @@ export function createProceduralTextureLibrary() {
     wood.roughnessMap.dispose();
     plaster.normalMap.dispose();
     plaster.roughnessMap.dispose();
+    masonry.map.dispose();
+    masonry.normalMap.dispose();
+    masonry.roughnessMap.dispose();
+    roofTiles.map.dispose();
+    roofTiles.normalMap.dispose();
+    roofTiles.roughnessMap.dispose();
+    palmBark.map.dispose();
+    palmBark.normalMap.dispose();
+    awning.dispose();
+    fishingNet.dispose();
     mistSprite.dispose();
   }
 
-  return { rock, wood, plaster, mistSprite, dispose };
+  return { rock, wood, plaster, masonry, roofTiles, palmBark, awning, fishingNet, mistSprite, dispose };
 }
 
 /**
