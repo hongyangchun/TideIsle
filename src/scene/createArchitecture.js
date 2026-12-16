@@ -17,6 +17,7 @@ import {
   ARCH_METRICS,
   classifyPathSlope,
   computePilingMetrics,
+  planStairFlight,
 } from '../data/architectureMetrics.js';
 import {
   createGroundedPost,
@@ -26,9 +27,13 @@ import {
   createTrailLampPost,
   createWoodenSignpost,
   getPadEdgePoint,
+  getPadFacePoint,
   getPadTopY,
   recordSceneProp,
+  recordSceneRailing,
+  recordSceneStructure,
   resetSceneGeometryLog,
+  resolvePadAnchoredEndpoints,
 } from './createStairs.js';
 import { createContactShadowDecals, enhanceMaterial, ensureUv1 } from './textureForge.js';
 
@@ -966,6 +971,13 @@ export function createArchitecture(textures, disposables) {
   plinthRetain.castShadow = true;
   plinthRetain.receiveShadow = true;
   towerGroup.add(plinthRetain);
+  recordSceneStructure('lighthouse-plinth', {
+    shape: 'circle',
+    category: 'plinth',
+    x: lhPos.x,
+    z: lhPos.z,
+    radius: 4.55,
+  });
 
   const plinthFootGeo = ensureUv1(new THREE.CylinderGeometry(3.2, 3.85, 1.35, 8));
   const plinthFoot = new THREE.Mesh(plinthFootGeo, mats.masonry);
@@ -1085,17 +1097,17 @@ export function createArchitecture(textures, disposables) {
   }
 
   // Ridge Stone Staircase (2 edge-anchored auto-planned flights + cliffside mid landing)
-  // Descends from Lighthouse shoulder (24.9,6.1) to mid landing (27.5,7.5) then to Cottage East Yard
-  // (21.8,9.0,H≈8.89). Each flight starts/ends on the matching pad edge, never at pad centers.
+  // Descends from Lighthouse shoulder (24.9,6.1) to mid landing (28.2,7.8) then to Cottage East Yard
+  // (21.8,9.0,H≈8.89). Flights anchor on distinct faces (west vs south) of the enlarged mid landing.
   const lhShoulderPadW = 1.45;
   const lhShoulderPadD = 1.35;
   const lhShoulderYaw = -0.78;
   const lhShoulderH = getPadTopY(24.9, 6.1, lhShoulderPadW, lhShoulderPadD, lhShoulderYaw, 0.12);
-  const lhMidX = 27.5;
-  const lhMidZ = 7.5;
-  const lhMidYaw = -0.78;
-  const lhMidPadW = 1.15;
-  const lhMidPadD = 1.15;
+  const lhMidX = 28.2;
+  const lhMidZ = 7.8;
+  const lhMidYaw = -0.35;
+  const lhMidPadW = 1.85;
+  const lhMidPadD = 2.1;
   const lhMidY = getPadTopY(lhMidX, lhMidZ, lhMidPadW, lhMidPadD, lhMidYaw, 0.12);
   const lhBotX = 21.8;
   const lhBotZ = 9.0;
@@ -1125,16 +1137,14 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
-  const lhUpperStart = getPadEdgePoint(lhShoulderPad, lhMidX, lhMidZ);
-  const lhUpperEnd = getPadEdgePoint(lhMidPad, lhShoulderPad.x, lhShoulderPad.z);
+  const lhUpperAnchors = resolvePadAnchoredEndpoints(
+    { pad: lhShoulderPad, side: 'east' },
+    { pad: lhMidPad, side: 'west', along: -0.35 },
+    1.28,
+  );
   createStoneStairFlight(group, {
     name: 'lighthouse-upper',
-    startX: lhUpperStart.x,
-    startZ: lhUpperStart.z,
-    startY: lhShoulderH,
-    endX: lhUpperEnd.x,
-    endZ: lhUpperEnd.z,
-    endY: lhMidY,
+    ...lhUpperAnchors,
     width: 1.28,
     mats,
     geos,
@@ -1150,15 +1160,14 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 1.1,
   });
-  const lhLowerStart = getPadEdgePoint(lhMidPad, lhBotX, lhBotZ);
+  const lhLowerAnchors = resolvePadAnchoredEndpoints(
+    { pad: lhMidPad, side: 'south', along: 0.0 },
+    { x: lhBotX, z: lhBotZ, y: lhBotY },
+    1.28,
+  );
   createStoneStairFlight(group, {
     name: 'lighthouse-lower',
-    startX: lhLowerStart.x,
-    startZ: lhLowerStart.z,
-    startY: lhMidY,
-    endX: lhBotX,
-    endZ: lhBotZ,
-    endY: lhBotY,
+    ...lhLowerAnchors,
     targetRiser: 0.185,
     width: 1.28,
     mats,
@@ -1568,25 +1577,60 @@ export function createArchitecture(textures, disposables) {
   cottage.add(cotDoor, cotDoorTrim, cotDoorSill);
   addHangingLantern(cottage, -0.45, 2.82, 2.65, mats, geos);
 
-  // Edge-anchored cottage stairs: porch 5-step flight from porch deck edge to landing pad
-  // north edge; landing pad (top 9.025) turns east; 3-step flight starts at its east edge and
-  // lands at the real front-yard footpath node (17.7, 8.9, H≈8.58).
+  // Edge-anchored cottage stairs: porch 5-step flight from porch deck edge to 2.0x1.9m
+  // landing pad north edge; landing turns east to dedicated yard pad at FOOTPATH_POINTS[11].
   cottage.updateMatrixWorld(true);
+  const cotPorchW = new THREE.Vector3(-1.15, 0, 2.48).applyMatrix4(cottage.matrixWorld);
+  recordSceneStructure('cottage-foundation', {
+    shape: 'rect',
+    category: 'building',
+    x: cotPos.x,
+    z: cotPos.z,
+    width: 5.9,
+    depth: 4.4,
+    yaw: cottage.rotation.y,
+  });
+  recordSceneStructure('cottage-porch', {
+    shape: 'rect',
+    category: 'porch',
+    x: cotPorchW.x,
+    z: cotPorchW.z,
+    width: 2.35,
+    depth: 1.48,
+    yaw: cottage.rotation.y,
+  });
   const cotPorchStart = new THREE.Vector3(-1.15, 0.80, 3.22).applyMatrix4(cottage.matrixWorld);
-  const cotLandingCenter = new THREE.Vector3(-1.15, 0, 5.15).applyMatrix4(cottage.matrixWorld);
-  const cotLandingTopY = 9.024769604766282;
+  const cotLandingCenter = new THREE.Vector3(-1.15, 0, 5.72).applyMatrix4(cottage.matrixWorld);
+  const cotLandingW = 2.0;
+  const cotLandingD = 1.9;
+  const cotLandingTopY = Math.max(
+    9.024769604766282,
+    getPadTopY(cotLandingCenter.x, cotLandingCenter.z, cotLandingW, cotLandingD, cottage.rotation.y, 0.08),
+  );
   const cotLandingPad = {
     name: 'cottage-porch-landing',
     x: cotLandingCenter.x,
     z: cotLandingCenter.z,
     topY: cotLandingTopY,
-    width: 1.5,
-    depth: 1.0,
+    width: cotLandingW,
+    depth: cotLandingD,
     yaw: cottage.rotation.y,
   };
-  const cotPathNode =
-    FOOTPATH_POINTS.find((p) => Math.abs(p.x - 17.7) < 0.06 && Math.abs(p.z - 8.9) < 0.06) || FOOTPATH_POINTS[11];
-  const cotPathMeetY = getIslandHeight(cotPathNode.x, cotPathNode.z);
+  const cotPathNode = FOOTPATH_POINTS[11];
+  const cotYardLandingW = 1.55;
+  const cotYardLandingD = 1.55;
+  const cotYardLandingYaw = -0.25;
+  const cotYardPad = {
+    name: 'cottage-yard-landing',
+    x: cotPathNode.x,
+    z: cotPathNode.z,
+    // Floor at 8.0m: keeps the porch descent ergonomic and puts the ridge climb from the
+    // mid-slope pad within a feasible run on this saddle ledge.
+    topY: Math.max(getPadTopY(cotPathNode.x, cotPathNode.z, cotYardLandingW, cotYardLandingD, cotYardLandingYaw, 0.28), 8.0),
+    width: cotYardLandingW,
+    depth: cotYardLandingD,
+    yaw: cotYardLandingYaw,
+  };
 
   createLandingPad(group, {
     ...cotLandingPad,
@@ -1595,32 +1639,37 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.9,
   });
-  const cotPorchEdge = getPadEdgePoint(cotLandingPad, cotPorchStart.x, cotPorchStart.z);
+  createLandingPad(group, {
+    ...cotYardPad,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+    embed: 0.9,
+  });
+  const cotPorchAnchors = resolvePadAnchoredEndpoints(
+    { x: cotPorchStart.x, z: cotPorchStart.z, y: cotPorchStart.y },
+    { pad: cotLandingPad, side: 'north' },
+    1.38,
+  );
   createStoneStairFlight(group, {
     name: 'cottage-porch-5',
-    startX: cotPorchStart.x,
-    startZ: cotPorchStart.z,
-    startY: cotPorchStart.y,
-    endX: cotPorchEdge.x,
-    endZ: cotPorchEdge.z,
-    endY: cotLandingTopY,
-    width: 1.50,
+    ...cotPorchAnchors,
+    width: 1.38,
     mats,
     geos,
     sideWalls: true,
     railLeft: true,
     railRight: true,
   });
-  const cotEastEdge = getPadEdgePoint(cotLandingPad, cotPathNode.x, cotPathNode.z);
+  const cotYardAnchors = resolvePadAnchoredEndpoints(
+    { pad: cotLandingPad, side: 'east', along: -0.4 },
+    { pad: cotYardPad, side: 'west', along: -0.7 },
+    1.34,
+  );
   createStoneStairFlight(group, {
     name: 'cottage-yard-transition-3',
-    startX: cotEastEdge.x,
-    startZ: cotEastEdge.z,
-    startY: cotLandingTopY,
-    endX: cotPathNode.x,
-    endZ: cotPathNode.z,
-    endY: cotPathMeetY,
-    width: 1.44,
+    ...cotYardAnchors,
+    width: 1.34,
     mats,
     geos,
     sideWalls: true,
@@ -1649,7 +1698,7 @@ export function createArchitecture(textures, disposables) {
   addDetailedWindow(cottage, { x: -2.72, y: 2.18, z: 0.15, ry: -Math.PI * 0.5, w: 0.76, h: 0.82, shutterMat: mats.shutterBlue }, mats, geos);
 
   // Grounded SE stone yard apron & terrain-seated props (compacted pad; four corners above terrain)
-  const cotYardCenter = new THREE.Vector3(2.0, 0, 2.4).applyMatrix4(cottage.matrixWorld);
+  const cotYardCenter = new THREE.Vector3(0.6, 0, 2.4).applyMatrix4(cottage.matrixWorld);
   const cotYardW = 2.2;
   const cotYardD = 1.6;
   const cotYardTopY = getPadTopY(cotYardCenter.x, cotYardCenter.z, cotYardW, cotYardD, cottage.rotation.y, 0.05);
@@ -1665,27 +1714,27 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
-  recordSceneProp('cottage-barrel-1', new THREE.Vector3(2.25, 0, 2.25).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(2.25, 0, 2.25).applyMatrix4(cottage.matrixWorld).z, 0.28, { allowOnPad: true });
-  recordSceneProp('cottage-barrel-2', new THREE.Vector3(2.88, 0, 2.02).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(2.88, 0, 2.02).applyMatrix4(cottage.matrixWorld).z, 0.26, { allowOnPad: true });
-  recordSceneProp('cottage-crate', new THREE.Vector3(-2.55, 0, 2.32).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(-2.55, 0, 2.32).applyMatrix4(cottage.matrixWorld).z, 0.36);
-  recordSceneProp('cottage-firewood', new THREE.Vector3(3.05, 0, -0.75).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(3.05, 0, -0.75).applyMatrix4(cottage.matrixWorld).z, 0.45);
+  recordSceneProp('cottage-barrel-1', new THREE.Vector3(1.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(1.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).z, 0.28, { allowOnPad: true });
+  recordSceneProp('cottage-barrel-2', new THREE.Vector3(1.6, 0, 2.6).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(1.6, 0, 2.6).applyMatrix4(cottage.matrixWorld).z, 0.26, { allowOnPad: true });
+  recordSceneProp('cottage-crate', new THREE.Vector3(-3.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(-3.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).z, 0.36);
+  recordSceneProp('cottage-firewood', new THREE.Vector3(3.63, 0, -0.2).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(3.63, 0, -0.2).applyMatrix4(cottage.matrixWorld).z, 0.45);
 
   // Firewood rack seated directly on terrain with timber sleepers & two grounded end frames
-  const rackCenterW = new THREE.Vector3(3.05, 0, -0.75).applyMatrix4(cottage.matrixWorld);
+  const rackCenterW = new THREE.Vector3(3.63, 0, -0.2).applyMatrix4(cottage.matrixWorld);
   const rackBaseLocalY = getIslandHeight(rackCenterW.x, rackCenterW.z) - cottage.position.y;
-  for (const rz of [-1.28, -0.22]) {
+  for (const rz of [-0.73, 0.33]) {
     const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
     post.scale.set(0.10, 1.35, 0.54);
-    post.position.set(3.02, rackBaseLocalY + 0.55, rz);
+    post.position.set(3.60, rackBaseLocalY + 0.55, rz);
     post.castShadow = true;
     cottage.add(post);
   }
   const rackSleeper = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
   rackSleeper.scale.set(0.62, 0.22, 1.24);
-  rackSleeper.position.set(3.02, rackBaseLocalY + 0.02, -0.75);
+  rackSleeper.position.set(3.60, rackBaseLocalY + 0.02, -0.2);
   const rackRoof = new THREE.Mesh(geos.unitBox, mats.roofCedar);
   rackRoof.scale.set(0.82, 0.09, 1.55);
-  rackRoof.position.set(3.05, rackBaseLocalY + 1.24, -0.75);
+  rackRoof.position.set(3.63, rackBaseLocalY + 1.24, -0.2);
   rackRoof.rotation.z = -0.25;
   cottage.add(rackSleeper, rackRoof);
   for (let row = 0; row < 3; row += 1) {
@@ -1693,20 +1742,41 @@ export function createArchitecture(textures, disposables) {
       const log = new THREE.Mesh(geos.unitCyl, mats.wood);
       log.rotation.z = Math.PI / 2;
       log.scale.set(0.085, 0.55, 0.085);
-      log.position.set(3.02, rackBaseLocalY + 0.21 + row * 0.165, -1.08 + col * 0.22);
+      log.position.set(3.60, rackBaseLocalY + 0.21 + row * 0.165, -0.53 + col * 0.22);
       cottage.add(log);
     }
   }
   const yardLocalY = cotYardTopY - cottage.position.y;
-  addBarrel(cottage, 2.25, yardLocalY + 0.33, 2.25, 1.0, mats, geos);
-  addBarrel(cottage, 2.88, yardLocalY + 0.30, 2.02, 0.92, mats, geos);
-  const cotCrateW = new THREE.Vector3(-2.55, 0, 2.32).applyMatrix4(cottage.matrixWorld);
+  addBarrel(cottage, 1.4, yardLocalY + 0.33, 2.7, 1.0, mats, geos);
+  addBarrel(cottage, 1.6, yardLocalY + 0.30, 2.6, 0.92, mats, geos);
+  const cotCrateW = new THREE.Vector3(-3.4, 0, 2.7).applyMatrix4(cottage.matrixWorld);
   const cotCrateLocalY = getIslandHeight(cotCrateW.x, cotCrateW.z) - cottage.position.y;
-  addCrate(cottage, -2.55, cotCrateLocalY + 0.30, 2.32, 0.72, 0.6, 0.62, 0.22, mats, geos);
+  addCrate(cottage, -3.4, cotCrateLocalY + 0.30, 2.7, 0.72, 0.6, 0.62, 0.22, mats, geos);
 
   // ============================================================================
   // 3. COASTAL FISHING VILLAGE (3 DISTINCT BUILDINGS + NET RACK + BRIDGE + LOOKOUT)
   // ============================================================================
+
+  // Shared jetty frame & head landing pad (used by boathouse-jetty-connector & Section 4 Wooden Jetty)
+  const jStart = LANDMARKS.jettyStart;
+  const jEnd = LANDMARKS.jettyEnd;
+  const jDx = jEnd.x - jStart.x;
+  const jDz = jEnd.z - jStart.z;
+  const jLen = Math.hypot(jDx, jDz);
+  const jYaw = Math.atan2(jDx, jDz);
+  const cosJ = Math.cos(jYaw);
+  const sinJ = Math.sin(jYaw);
+  const jDeckY = 1.35;
+  const jDeckTopY = jDeckY + 0.05;
+  const jettyHeadPad = {
+    name: 'jetty-head-landing',
+    x: jStart.x + (0.35) * cosJ + 1.95 * sinJ,
+    z: jStart.z - (0.35) * sinJ + 1.95 * cosJ,
+    topY: jDeckTopY - 0.02,
+    width: 1.2,
+    depth: 1.0,
+    yaw: 0.25,
+  };
 
   // ---- 3A. Boat Repair & Gear Shed (Plan B: compact workshop + outdoor 3m tender on sawhorses + 1.4m slipway) ----
   const bhPos = LANDMARKS.boathouse;
@@ -1721,14 +1791,14 @@ export function createArchitecture(textures, disposables) {
   const bhDeckY = 0.56;
   const bhDeckTopWorldY = boathouse.position.y + bhDeckY + 0.12; // ~1.98
   const bhApron = new THREE.Mesh(geos.unitBox, mats.plankLight);
-  bhApron.scale.set(4.85, 0.24, 5.45);
-  bhApron.position.set(0, bhDeckY, 0.45);
+  bhApron.scale.set(4.85, 0.24, 3.55);
+  bhApron.position.set(0, bhDeckY, -0.50);
   bhApron.castShadow = true;
   bhApron.receiveShadow = true;
   boathouse.add(bhApron);
 
   // Heavy under-deck cross-girders tying all pilings cleanly together
-  for (const gz of [-1.9, 0.45, 2.85]) {
+  for (const gz of [-1.9, -0.45, 1.0]) {
     const girder = new THREE.Mesh(geos.unitBox, mats.darkWood);
     girder.scale.set(4.6, 0.22, 0.22);
     girder.position.set(0, bhDeckY - 0.22, gz);
@@ -1757,18 +1827,18 @@ export function createArchitecture(textures, disposables) {
   for (const sideAngle of [0.46, -0.46]) {
     const kBrace = new THREE.Mesh(geos.unitBox, mats.darkWood);
     kBrace.scale.set(0.12, 2.1, 0.12);
-    kBrace.position.set(-1.46, bhDeckY - 1.15, 2.85);
+    kBrace.position.set(-1.46, bhDeckY - 1.15, 1.0);
     kBrace.rotation.z = sideAngle;
     boathouse.add(kBrace);
   }
   const waterRiprap = new THREE.Mesh(geos.unitBox, mats.darkStone);
   waterRiprap.scale.set(1.65, 1.4, 1.55);
-  waterRiprap.position.set(-2.1, bhDeckY - 2.35, 2.75);
+  waterRiprap.position.set(-2.1, bhDeckY - 2.35, 1.0);
   waterRiprap.receiveShadow = true;
   boathouse.add(waterRiprap);
 
   for (const px of [-2.18, -0.75, 0.75, 2.18]) {
-    for (const pz of [-1.9, 0.45, 2.85]) {
+    for (const pz of [-1.9, -0.45, 1.0]) {
       const pile = new THREE.Mesh(geos.unitCyl, mats.darkWood);
       pile.scale.set(0.17, 5.8, 0.17);
       pile.position.set(px, bhDeckY - 2.8, pz);
@@ -1861,11 +1931,11 @@ export function createArchitecture(textures, disposables) {
   }
   disposables.push(buoyGeo);
 
-  // Wharf crates, barrel & colorful glass fishing floats
-  addCrate(boathouse, 1.72, bhDeckY + 0.42, 1.85, 0.76, 0.58, 0.64, 0.35, mats, geos);
-  addCrate(boathouse, 1.58, bhDeckY + 0.92, 1.78, 0.52, 0.44, 0.52, -0.25, mats, geos);
-  addBarrel(boathouse, -1.68, bhDeckY + 0.44, 2.18, 0.95, mats, geos);
-  for (const [fx, fz, fm] of [[-1.12, 2.48, mats.floatTeal], [-0.82, 2.62, mats.floatAmber], [1.18, 2.38, mats.floatTeal]]) {
+  // Wharf crates, barrel & colorful glass fishing floats seated on trimmed apron
+  addCrate(boathouse, 1.72, bhDeckY + 0.42, 0.88, 0.76, 0.58, 0.64, 0.35, mats, geos);
+  addCrate(boathouse, 1.58, bhDeckY + 0.92, 0.82, 0.52, 0.44, 0.52, -0.25, mats, geos);
+  addBarrel(boathouse, -1.68, bhDeckY + 0.44, 0.96, 0.95, mats, geos);
+  for (const [fx, fz, fm] of [[-1.12, 1.08, mats.floatTeal], [-0.82, 1.14, mats.floatAmber], [1.18, 1.05, mats.floatTeal]]) {
     const fl = new THREE.Mesh(geos.smallSphere, fm);
     fl.scale.setScalar(0.15);
     fl.position.set(fx, bhDeckY + 0.24, fz);
@@ -1873,9 +1943,9 @@ export function createArchitecture(textures, disposables) {
   }
 
   // Boat Repair Shed Plan B:
-  // 1) Dedicated 1.4m-wide timber launching slipway descending from seaward apron into lagoon water
+  // 1) Dedicated 1.4m-wide timber launching slipway descending from seaward apron edge into lagoon water
   boathouse.updateMatrixWorld(true);
-  const slipTopW = new THREE.Vector3(-1.35, bhDeckY + 0.08, 3.12).applyMatrix4(boathouse.matrixWorld);
+  const slipTopW = new THREE.Vector3(-1.35, bhDeckY + 0.08, 1.25).applyMatrix4(boathouse.matrixWorld);
   const slipBotW = new THREE.Vector3(-1.35, bhDeckY - 2.35, 9.25).applyMatrix4(boathouse.matrixWorld);
   const slipDx = slipBotW.x - slipTopW.x;
   const slipDy = slipBotW.y - slipTopW.y;
@@ -1937,22 +2007,48 @@ export function createArchitecture(textures, disposables) {
   repairTender.rotation.y = boathouse.rotation.y;
   group.add(repairTender);
 
-  // 3) Landside 6-step stone staircase from the apron north edge down to the beach path head
-  // (FOOTPATH_POINTS[0] = -12.4, 20.6, H≈0.96). Both flights stay clear of the jetty and
-  // net-drying platform footprints.
-  const bhLandStartX = -14.6;
-  const bhLandStartZ = 21.59;
-  const bhLandEndX = FOOTPATH_POINTS[0].x;
-  const bhLandEndZ = FOOTPATH_POINTS[0].z;
+  const bhBodyW = new THREE.Vector3(-0.25, 0, -0.45).applyMatrix4(boathouse.matrixWorld);
+  recordSceneStructure('boathouse-body', {
+    shape: 'rect',
+    category: 'building',
+    x: bhBodyW.x,
+    z: bhBodyW.z,
+    width: 3.85,
+    depth: 3.45,
+    yaw: boathouse.rotation.y,
+  });
+  const bhApronW = new THREE.Vector3(0, 0, -0.50).applyMatrix4(boathouse.matrixWorld);
+  const bhApronPad = {
+    name: 'boathouse-apron',
+    x: bhApronW.x,
+    z: bhApronW.z,
+    topY: bhDeckTopWorldY,
+    width: 4.85,
+    depth: 3.55,
+    yaw: boathouse.rotation.y,
+  };
+  recordSceneStructure('boathouse-apron', {
+    shape: 'rect',
+    category: 'deck',
+    x: bhApronPad.x,
+    z: bhApronPad.z,
+    width: bhApronPad.width,
+    depth: bhApronPad.depth,
+    yaw: bhApronPad.yaw,
+  });
+
+  // 3) Landside stone staircase anchored on apron east face down to clear gravel approach (-10.8, 17.0).
+  const bhLandEndX = -10.8;
+  const bhLandEndZ = 17.0;
+  const bhLandAnchors = resolvePadAnchoredEndpoints(
+    { pad: bhApronPad, side: 'east', along: -0.15 },
+    { x: bhLandEndX, z: bhLandEndZ, y: getIslandHeight(bhLandEndX, bhLandEndZ) },
+    1.25,
+  );
   createStoneStairFlight(group, {
     name: 'boathouse-landside',
-    startX: bhLandStartX,
-    startZ: bhLandStartZ,
-    startY: bhDeckTopWorldY,
-    endX: bhLandEndX,
-    endZ: bhLandEndZ,
-    endY: getIslandHeight(bhLandEndX, bhLandEndZ),
-    width: 1.32,
+    ...bhLandAnchors,
+    width: 1.25,
     mats,
     geos,
     sideWalls: true,
@@ -1960,16 +2056,17 @@ export function createArchitecture(textures, disposables) {
     railRight: false,
   });
 
-  // 4) 4-step timber connector from the apron north edge down to the jetty deck head (1.33)
+  // 4) Unobstructed 4-step timber connector from apron south face onto the jetty-head landing
+  //    (north face), leaving the east lane free for the jetty-head stair down to the beach.
+  const bhJettyAnchors = resolvePadAnchoredEndpoints(
+    { pad: bhApronPad, side: 'south', along: 0.45 },
+    { pad: jettyHeadPad, side: 'north', along: -0.45 },
+    1.15,
+  );
   createStoneStairFlight(group, {
     name: 'boathouse-jetty-connector',
-    startX: -11.45,
-    startZ: 19.95,
-    startY: bhDeckTopWorldY,
-    endX: -11.56,
-    endZ: 21.14,
-    endY: 1.33,
-    width: 1.25,
+    ...bhJettyAnchors,
+    width: 1.15,
     mats,
     geos,
     stepMat: mats.plankLight,
@@ -2079,6 +2176,26 @@ export function createArchitecture(textures, disposables) {
   fisherHouse.add(fhSlopeSkirt);
 
   fisherHouse.updateMatrixWorld(true);
+  const fhBaseW = new THREE.Vector3(0.35, 0, 0).applyMatrix4(fisherHouse.matrixWorld);
+  const fhVerandaW = new THREE.Vector3(-0.55, 0, 2.25).applyMatrix4(fisherHouse.matrixWorld);
+  recordSceneStructure('fisherhouse-foundation', {
+    shape: 'rect',
+    category: 'building',
+    x: fhBaseW.x,
+    z: fhBaseW.z,
+    width: 6.2,
+    depth: 4.8,
+    yaw: fisherHouse.rotation.y,
+  });
+  recordSceneStructure('fisherhouse-veranda', {
+    shape: 'rect',
+    category: 'porch',
+    x: fhVerandaW.x,
+    z: fhVerandaW.z,
+    width: 3.85,
+    depth: 1.38,
+    yaw: fisherHouse.rotation.y,
+  });
   const fhDeckTopLocalY = 1.01;
   const fhDeckTopWorldY = fisherHouse.position.y + fhDeckTopLocalY;
   for (const vx of [-2.32, -1.15, 0.05, 1.24]) {
@@ -2117,8 +2234,8 @@ export function createArchitecture(textures, disposables) {
   );
 
   // 13-step auto-planned stone staircase from threshold pad east edge down to the branch
-  // landing (11.2, 18.0) — outside the compact village square pad footprint.
-  const fhStairFootX = FOOTPATH_POINTS.length && BRANCH_FOOTPATHS.fisherHouse[1].x;
+  // landing (11.8, 18.2) — outside the compact village square pad footprint.
+  const fhStairFootX = BRANCH_FOOTPATHS.fisherHouse[1].x;
   const fhStairFootZ = BRANCH_FOOTPATHS.fisherHouse[1].z;
   const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ);
   const fhThresholdW = new THREE.Vector3(1.9, 0, 2.25).applyMatrix4(fisherHouse.matrixWorld);
@@ -2138,15 +2255,14 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.9,
   });
-  const fhStairEdge = getPadEdgePoint(fhThresholdPad, fhStairFootX, fhStairFootZ);
+  const fhStairAnchors = resolvePadAnchoredEndpoints(
+    { pad: fhThresholdPad, side: 'east' },
+    { x: fhStairFootX, z: fhStairFootZ, y: fhStairFootY },
+    1.18,
+  );
   createStoneStairFlight(group, {
     name: 'fisherhouse-veranda',
-    startX: fhStairEdge.x,
-    startZ: fhStairEdge.z,
-    startY: fhDeckTopWorldY,
-    endX: fhStairFootX,
-    endZ: fhStairFootZ,
-    endY: fhStairFootY,
+    ...fhStairAnchors,
     width: 1.18,
     mats,
     geos,
@@ -2171,15 +2287,38 @@ export function createArchitecture(textures, disposables) {
   addDetailedWindow(fisherHouse, { x: -2.62, y: 4.18, z: -0.15, ry: -Math.PI * 0.5, w: 0.54, h: 0.56, shutters: false }, mats, geos);
   addDetailedWindow(fisherHouse, { x: -0.55, y: 2.2, z: -1.96, ry: Math.PI, w: 0.84, h: 0.86, shutterMat: mats.shutterSage }, mats, geos);
 
-  // Grounded coastal bench (0.45m seat height) moved to the free front-left yard, clear of stairs;
-  // barrel, crate & laundry post (relocated away from main-path stairs).
-  const fhBenchLocalX = -1.9;
-  const fhBenchLocalZ = 3.8;
+  // Grounded coastal bench seated on a level 1.80x0.92m stone terrace plinth in front-left yard
+  const fhBenchLocalX = -1.85;
+  const fhBenchLocalZ = 4.15;
   const fhBenchW = new THREE.Vector3(fhBenchLocalX, 0, fhBenchLocalZ).applyMatrix4(fisherHouse.matrixWorld);
-  const fhBenchGroundLocalY = getIslandHeight(fhBenchW.x, fhBenchW.z) - fisherHouse.position.y;
+  const fhBenchTerraceW = 1.80;
+  const fhBenchTerraceD = 0.92;
+  const fhBenchTerraceTopY = getPadTopY(
+    fhBenchW.x,
+    fhBenchW.z,
+    fhBenchTerraceW,
+    fhBenchTerraceD,
+    fisherHouse.rotation.y,
+    0.05,
+  );
+  createLandingPad(group, {
+    name: 'fisherhouse-bench-terrace',
+    x: fhBenchW.x,
+    z: fhBenchW.z,
+    topY: fhBenchTerraceTopY,
+    width: fhBenchTerraceW,
+    depth: fhBenchTerraceD,
+    yaw: fisherHouse.rotation.y,
+    topThickness: 0.14,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+    embed: 1.55,
+  });
+  const fhBenchSeatLocalY = fhBenchTerraceTopY - fisherHouse.position.y + ARCH_METRICS.BENCH_SEAT_HEIGHT;
   const benchSeat = new THREE.Mesh(geos.unitBox, mats.plankLight);
   benchSeat.scale.set(1.35, 0.08, 0.42);
-  benchSeat.position.set(fhBenchLocalX, fhBenchGroundLocalY + ARCH_METRICS.BENCH_SEAT_HEIGHT, fhBenchLocalZ);
+  benchSeat.position.set(fhBenchLocalX, fhBenchSeatLocalY, fhBenchLocalZ);
   benchSeat.castShadow = true;
   fisherHouse.add(benchSeat);
   for (const lx of [fhBenchLocalX - 0.53, fhBenchLocalX + 0.53]) {
@@ -2187,27 +2326,35 @@ export function createArchitecture(textures, disposables) {
     createGroundedPost(group, {
       x: legW.x,
       z: legW.z,
-      topY: fisherHouse.position.y + fhBenchGroundLocalY + ARCH_METRICS.BENCH_SEAT_HEIGHT - 0.02,
+      topY: fhBenchTerraceTopY + ARCH_METRICS.BENCH_SEAT_HEIGHT - 0.02,
       radius: 0.055,
       mat: mats.darkWood,
       geos,
-      embed: 0.25,
+      embed: 0.35,
     });
   }
-  recordSceneProp('fisherhouse-bench', fhBenchW.x, fhBenchW.z, 0.72);
+  recordSceneProp('fisherhouse-bench', fhBenchW.x, fhBenchW.z, 0.72, {
+    allowOnPad: true,
+    benchTerracePad: 'fisherhouse-bench-terrace',
+    benchSeatY: fhBenchTerraceTopY + ARCH_METRICS.BENCH_SEAT_HEIGHT,
+    benchSurfaceY: fhBenchTerraceTopY,
+    benchWidth: 1.35,
+    benchDepth: 0.42,
+    benchYaw: fisherHouse.rotation.y,
+  });
 
-  const fhBarrelW = new THREE.Vector3(3.15, 0, 1.75).applyMatrix4(fisherHouse.matrixWorld);
+  const fhBarrelW = new THREE.Vector3(2.35, 0, 3.85).applyMatrix4(fisherHouse.matrixWorld);
   const fhBarrelLocalY = getIslandHeight(fhBarrelW.x, fhBarrelW.z) - fisherHouse.position.y;
-  addBarrel(fisherHouse, 3.15, fhBarrelLocalY + 0.31, 1.75, 0.95, mats, geos);
+  addBarrel(fisherHouse, 2.35, fhBarrelLocalY + 0.31, 3.85, 0.95, mats, geos);
   recordSceneProp('fisherhouse-barrel', fhBarrelW.x, fhBarrelW.z, 0.28);
 
-  const fhCrateW = new THREE.Vector3(-2.55, 0, 2.02).applyMatrix4(fisherHouse.matrixWorld);
+  const fhCrateW = new THREE.Vector3(-3.6, 0, 4.6).applyMatrix4(fisherHouse.matrixWorld);
   const fhCrateLocalY = getIslandHeight(fhCrateW.x, fhCrateW.z) - fisherHouse.position.y;
-  addCrate(fisherHouse, -2.55, fhCrateLocalY + 0.275, 2.02, 0.68, 0.55, 0.6, 0.18, mats, geos);
+  addCrate(fisherHouse, -3.6, fhCrateLocalY + 0.275, 4.6, 0.68, 0.55, 0.6, 0.18, mats, geos);
   recordSceneProp('fisherhouse-crate', fhCrateW.x, fhCrateW.z, 0.36);
 
   // Subtle coastal laundry line between annex corner and grounded timber garden post (sways in breeze!)
-  const laundryPostLocal = new THREE.Vector3(4.4, 2.58, -3.0);
+  const laundryPostLocal = new THREE.Vector3(3.4, 2.58, -4.7);
   const laundryPostW = laundryPostLocal.clone().applyMatrix4(fisherHouse.matrixWorld);
   createGroundedPost(group, {
     x: laundryPostW.x,
@@ -2345,6 +2492,25 @@ export function createArchitecture(textures, disposables) {
 
   // 4 full-height veranda/awning posts extending straight down into grounded stone plinth piers (zero hover!)
   coveHouse.updateMatrixWorld(true);
+  const chDeckW = new THREE.Vector3(0, 0, 2.55).applyMatrix4(coveHouse.matrixWorld);
+  recordSceneStructure('covehouse-foundation', {
+    shape: 'rect',
+    category: 'building',
+    x: chPos.x,
+    z: chPos.z,
+    width: 5.4,
+    depth: 4.3,
+    yaw: coveHouse.rotation.y,
+  });
+  recordSceneStructure('covehouse-deck', {
+    shape: 'rect',
+    category: 'porch',
+    x: chDeckW.x,
+    z: chDeckW.z,
+    width: 4.95,
+    depth: 1.85,
+    yaw: coveHouse.rotation.y,
+  });
   const chDeckTopLocalY = 0.90;
   const chDeckTopWorldY = coveHouse.position.y + chDeckTopLocalY;
   for (const ax of [-2.25, -0.75, 0.75, 2.25]) {
@@ -2391,10 +2557,10 @@ export function createArchitecture(textures, disposables) {
   );
 
   // Cove House staircase: 2 perpendicular steps straight out through the real front railing
-  // opening (local x -2.38..-0.75, clear of deck footprint), then a turn landing and 7 diagonal
-  // steps down-left to the coveHouse branch foot. All tread footprints stay outside the deck.
+  // opening (local x -2.38..-0.75, clear of deck footprint), then a turn landing and 10 steps
+  // west to the coveHouse branch foot (9.77, 20.16). Both flights anchor on distinct pad sides.
   const chStairA0 = new THREE.Vector3(-1.565, chDeckTopLocalY, 3.56).applyMatrix4(coveHouse.matrixWorld);
-  const chLandingW = new THREE.Vector3(-1.565, 0, 4.62).applyMatrix4(coveHouse.matrixWorld);
+  const chLandingW = new THREE.Vector3(-1.565, 0, 4.85).applyMatrix4(coveHouse.matrixWorld);
   const chDeckTopY = chDeckTopWorldY;
   const chStairATopY = chDeckTopY - 0.34;
   const chLandingPad = {
@@ -2402,8 +2568,8 @@ export function createArchitecture(textures, disposables) {
     x: chLandingW.x,
     z: chLandingW.z,
     topY: chStairATopY,
-    width: 1.55,
-    depth: 1.0,
+    width: 1.65,
+    depth: 1.45,
     yaw: coveHouse.rotation.y,
   };
   createLandingPad(group, {
@@ -2413,15 +2579,14 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 1.1,
   });
-  const chOutwardEdge = getPadEdgePoint(chLandingPad, chStairA0.x, chStairA0.z);
+  const chOutwardAnchors = resolvePadAnchoredEndpoints(
+    { x: chStairA0.x, z: chStairA0.z, y: chDeckTopY },
+    { pad: chLandingPad, side: 'north' },
+    1.34,
+  );
   createStoneStairFlight(group, {
     name: 'covehouse-outward-2',
-    startX: chStairA0.x,
-    startZ: chStairA0.z,
-    startY: chDeckTopY,
-    endX: chOutwardEdge.x,
-    endZ: chOutwardEdge.z,
-    endY: chStairATopY,
+    ...chOutwardAnchors,
     width: 1.34,
     mats,
     geos,
@@ -2431,17 +2596,16 @@ export function createArchitecture(textures, disposables) {
     railLeft: true,
     railRight: true,
   });
-  const chStairB1 = new THREE.Vector3(-4.28, 0, 3.70).applyMatrix4(coveHouse.matrixWorld);
+  const chStairB1 = new THREE.Vector3(-5.30, 0, 3.85).applyMatrix4(coveHouse.matrixWorld);
   const chStairB1Y = getIslandHeight(chStairB1.x, chStairB1.z);
-  const chLowerEdge = getPadEdgePoint(chLandingPad, chStairB1.x, chStairB1.z);
+  const chLowerAnchors = resolvePadAnchoredEndpoints(
+    { pad: chLandingPad, side: 'west' },
+    { x: chStairB1.x, z: chStairB1.z, y: chStairB1Y },
+    1.2,
+  );
   createStoneStairFlight(group, {
-    name: 'covehouse-lower-7',
-    startX: chLowerEdge.x,
-    startZ: chLowerEdge.z,
-    startY: chStairATopY,
-    endX: chStairB1.x,
-    endZ: chStairB1.z,
-    endY: chStairB1Y,
+    name: 'covehouse-lower-10',
+    ...chLowerAnchors,
     width: 1.2,
     mats,
     geos,
@@ -2499,9 +2663,9 @@ export function createArchitecture(textures, disposables) {
 
   // ---- 3D. Covered Timber Net-Drying Rack on Leveled Working Platform (LANDMARKS.netRack) ----
   const nrPos = LANDMARKS.netRack;
-  const nrYaw = 0.68;
-  const nrPadW = 3.1;
-  const nrPadD = 1.7;
+  const nrYaw = 1.35;
+  const nrPadW = 2.0;
+  const nrPadD = 1.25;
   const nrDeckTopY = Math.max(getIslandHeight(nrPos.x, nrPos.z) + 0.42, getPadTopY(nrPos.x, nrPos.z, nrPadW, nrPadD, nrYaw, 0.05));
   const nrPlatformPad = {
     name: 'netrack-platform',
@@ -2512,7 +2676,7 @@ export function createArchitecture(textures, disposables) {
     depth: nrPadD,
     yaw: nrYaw,
   };
-  // Leveled 3.6x2.2m working platform with deeply grounded masonry/timber base (four corners above terrain)
+  // Leveled 2.0x1.25m working platform with deeply grounded masonry/timber base (four corners above terrain)
   createLandingPad(group, {
     ...nrPlatformPad,
     topThickness: 0.14,
@@ -2521,18 +2685,17 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.75,
   });
-  // 3 transition steps descending from the platform edge toward the bridge-west path shoulder
-  const nrStepTargetX = -11.6;
-  const nrStepTargetZ = 21.0;
-  const nrStepEdge = getPadEdgePoint(nrPlatformPad, nrStepTargetX, nrStepTargetZ);
+  // 2 transition steps descending from the platform edge north toward the gravelly coastal flat
+  const nrStepTargetX = -9.0;
+  const nrStepTargetZ = 17.2;
+  const nrStepAnchors = resolvePadAnchoredEndpoints(
+    { pad: nrPlatformPad, side: 'east' },
+    { x: nrStepTargetX, z: nrStepTargetZ, y: getIslandHeight(nrStepTargetX, nrStepTargetZ) },
+    1.1,
+  );
   createStoneStairFlight(group, {
-    name: 'netrack-transition-3',
-    startX: nrStepEdge.x,
-    startZ: nrStepEdge.z,
-    startY: nrDeckTopY,
-    endX: nrStepTargetX,
-    endZ: nrStepTargetZ,
-    endY: getIslandHeight(nrStepTargetX, nrStepTargetZ),
+    name: 'netrack-transition-2',
+    ...nrStepAnchors,
     width: 1.1,
     mats,
     geos,
@@ -2545,7 +2708,7 @@ export function createArchitecture(textures, disposables) {
   netRack.rotation.y = nrYaw;
   group.add(netRack);
 
-  for (const sx of [-1.45, 1.45]) {
+  for (const sx of [-0.85, 0.85]) {
     const legF = new THREE.Mesh(geos.unitCyl, mats.darkWood);
     legF.scale.set(0.065, 2.25, 0.065);
     legF.position.set(sx, 1.05, 0.34);
@@ -2560,30 +2723,30 @@ export function createArchitecture(textures, disposables) {
   }
   const topPole = new THREE.Mesh(geos.unitCyl, mats.plankLight);
   topPole.rotation.z = Math.PI / 2;
-  topPole.scale.set(0.065, 3.45, 0.065);
+  topPole.scale.set(0.065, 2.05, 0.065);
   topPole.position.y = 2.08;
   netRack.add(topPole);
 
   // Miniature shingle canopy protecting the top of the net rack
   const nrCanopyL = new THREE.Mesh(geos.unitBox, mats.roofCedar);
-  nrCanopyL.scale.set(3.4, 0.09, 0.72);
+  nrCanopyL.scale.set(2.0, 0.09, 0.72);
   nrCanopyL.position.set(0, 2.26, -0.28);
   nrCanopyL.rotation.x = -0.42;
   nrCanopyL.castShadow = true;
   const nrCanopyR = new THREE.Mesh(geos.unitBox, mats.roofCedar);
-  nrCanopyR.scale.set(3.4, 0.09, 0.72);
+  nrCanopyR.scale.set(2.0, 0.09, 0.72);
   nrCanopyR.position.set(0, 2.26, 0.28);
   nrCanopyR.rotation.x = 0.42;
   nrCanopyR.castShadow = true;
   netRack.add(nrCanopyL, nrCanopyR);
 
   // Draped translucent fishing net curtain + colorful cork/glass floats
-  const netPlaneGeo = new THREE.PlaneGeometry(2.65, 1.56, 10, 8);
+  const netPlaneGeo = new THREE.PlaneGeometry(1.65, 1.56, 10, 8);
   const nPos = netPlaneGeo.attributes.position;
   for (let i = 0; i < nPos.count; i += 1) {
     const vx = nPos.getX(i);
     const vy = nPos.getY(i);
-    const billow = Math.sin((vx + 1.3) * 2.4) * 0.12 + Math.cos(vy * 2.5) * 0.06;
+    const billow = Math.sin((vx + 0.82) * 2.8) * 0.12 + Math.cos(vy * 2.5) * 0.06;
     nPos.setZ(i, billow);
   }
   netPlaneGeo.computeVertexNormals();
@@ -2593,7 +2756,7 @@ export function createArchitecture(textures, disposables) {
   disposables.push(netPlaneGeo);
 
   for (let f = 0; f < 6; f += 1) {
-    const fx = lerp(-1.1, 1.1, f / 5);
+    const fx = lerp(-0.7, 0.7, f / 5);
     const fl = new THREE.Mesh(geos.smallSphere, f % 2 === 0 ? mats.floatAmber : mats.floatTeal);
     fl.scale.setScalar(0.11);
     fl.position.set(fx, 0.44 + (f % 2) * 0.05, 0.20);
@@ -2602,9 +2765,9 @@ export function createArchitecture(textures, disposables) {
   // Wicker fish basket & wooden crate seated cleanly on the level working platform
   const basket = new THREE.Mesh(geos.unitCyl, mats.rope);
   basket.scale.set(0.32, 0.42, 0.32);
-  basket.position.set(1.55, 0.21, 0.48);
+  basket.position.set(0.85, 0.21, 0.35);
   netRack.add(basket);
-  addCrate(netRack, -1.55, 0.23, 0.45, 0.56, 0.46, 0.5, 0.25, mats, geos);
+  addCrate(netRack, -0.82, 0.20, 0.35, 0.44, 0.40, 0.42, 0.25, mats, geos);
 
   // ---- 3E. Relocated Creek-Mouth Low Timber Bridge (LANDMARKS.creekBridge at -7.3, 20.3) ----
   const brPos = LANDMARKS.creekBridge;
@@ -2624,7 +2787,27 @@ export function createArchitecture(textures, disposables) {
   const brHalfW = 0.88; // Clear deck width ~1.62m (board width 1.96m)
 
   // Deep grounded stone masonry abutments seated solidly into west & east creek-mouth banks
+  brGroup.updateMatrixWorld(true);
+  recordSceneStructure('creek-bridge-deck', {
+    shape: 'rect',
+    category: 'bridge',
+    x: brPos.x,
+    z: brPos.z,
+    width: brSpan,
+    depth: 1.96,
+    yaw: brYaw,
+  });
   for (const bx of [-brSpan * 0.5, brSpan * 0.5]) {
+    const abutW = new THREE.Vector3(bx, 0, 0).applyMatrix4(brGroup.matrixWorld);
+    recordSceneStructure(bx < 0 ? 'creek-bridge-west-abut' : 'creek-bridge-east-abut', {
+      shape: 'rect',
+      category: 'bridge',
+      x: abutW.x,
+      z: abutW.z,
+      width: 1.32,
+      depth: 2.42,
+      yaw: brYaw,
+    });
     const abut = new THREE.Mesh(geos.unitBox, mats.masonry);
     abut.scale.set(1.25, 2.35, 2.35);
     abut.position.set(bx, -1.02, 0);
@@ -2763,6 +2946,15 @@ export function createArchitecture(textures, disposables) {
   wlCurb.position.set(0, 0.62, -1.68);
   wlCurb.castShadow = true;
   lookout.add(wlFooting, wlDeck, wlCurb);
+  recordSceneStructure('westlookout-deck', {
+    shape: 'rect',
+    category: 'deck',
+    x: wlPos.x,
+    z: wlPos.z,
+    width: 3.68,
+    depth: 3.08,
+    yaw: lookout.rotation.y,
+  });
 
   // Compliant 1.05m railings on front, east, west (partial) & rear edges (1.15m west-side entry opening)
   createRailingRun(
@@ -2844,37 +3036,49 @@ export function createArchitecture(textures, disposables) {
   lookout.add(wlLampPost);
   addHangingLantern(lookout, -1.68, wlDeckTopLocalY + 2.22, 1.56, mats, geos);
 
-  // Edge-anchored 5-flight switchback staircase to the West Bluff Lookout.
-  // Every landing is a 1.0x1.0m stone platform with top = highest footprint corner + 0.12m
-  // (four corners never buried); every flight starts/ends on pad edges, never pad centers.
-  // P0 (-14.8,19.3,H=1.28) -> L1 (-20.05,17.1) -> L2 (-16.3,14.35) -> L3 (-19.55,15.1) -> L4 (-20.55,13.6) -> deck entry
+  // Edge-anchored 4-flight switchback staircase to the West Bluff Lookout (3 landings).
+  // Every flight departs/arrives near-perpendicular to its pad face so no tread clips a pad corner,
+  // and consecutive flight bands run 1.8-2.0m apart with zero core-rectangle intersections.
+  // P0 (-16.8,19.3) -> L1 (-22.6,18.9) -> L2 (-18.5,17.0) -> L3 (-23.4,15.2) -> deck west entry
   lookout.updateMatrixWorld(true);
   const wlEntryW = new THREE.Vector3(-1.84, wlDeckTopLocalY, -1.28).applyMatrix4(lookout.matrixWorld);
-  const wlPadW = 1.0;
-  const wlPadD = 1.0;
-  const wlP0 = { x: -14.7, z: 19.4, y: getIslandHeight(-14.7, 19.4), isPad: false };
-  const wlLandingCoords = [
-    { x: -20.24, z: 17.25, yaw: 0.8, raise: 0 },
-    { x: -17.27, z: 16.21, yaw: 2.0, raise: 0.316 },
-    { x: -20.22, z: 15.84, yaw: 1.0226, raise: 0.384 },
-    { x: -21.55, z: 13.85, yaw: 0.62, raise: 0 },
+  const wlP0 = {
+    x: BRANCH_FOOTPATHS.westLookout[0].x,
+    z: BRANCH_FOOTPATHS.westLookout[0].z,
+    y: getIslandHeight(BRANCH_FOOTPATHS.westLookout[0].x, BRANCH_FOOTPATHS.westLookout[0].z),
+    isPad: false,
+  };
+  const wlLandingSpecs = [
+    { x: -22.6, z: 18.9, w: 1.5, d: 2.2, raise: 0, startSide: 'east', startAlong: 0.9, endSide: 'east', endAlong: -0.9 },
+    { x: -18.5, z: 17.0, w: 1.4, d: 2.6, raise: 0, startSide: 'west', startAlong: 1.0, endSide: 'west', endAlong: -1.0 },
+    { x: -23.4, z: 15.2, w: 1.5, d: 2.0, raise: 0, startSide: 'east', startAlong: 0.8, endSide: 'east', endAlong: -0.8 },
   ];
-  const wlLandings = wlLandingCoords.map((p, i) => {
-    const autoTop = getPadTopY(p.x, p.z, wlPadW, wlPadD, p.yaw, 0.12);
+  const wlLandings = wlLandingSpecs.map((p, i) => {
+    const autoTop = getPadTopY(p.x, p.z, p.w, p.d, p.yaw, 0.12);
     return {
       name: `westlookout-landing-${i + 1}`,
       x: p.x,
       z: p.z,
       topY: autoTop + p.raise,
-      width: wlPadW,
-      depth: wlPadD,
+      width: p.w,
+      depth: p.d,
       yaw: p.yaw,
       isPad: true,
+      startSide: p.startSide,
+      startAlong: p.startAlong ?? 0,
+      endSide: p.endSide,
+      endAlong: p.endAlong ?? 0,
     };
   });
   for (const pad of wlLandings) {
     createLandingPad(group, {
-      ...pad,
+      name: pad.name,
+      x: pad.x,
+      z: pad.z,
+      topY: pad.topY,
+      width: pad.width,
+      depth: pad.depth,
+      yaw: pad.yaw,
       mat: mats.masonry,
       topMat: mats.stoneTrim,
       geos,
@@ -2882,20 +3086,18 @@ export function createArchitecture(textures, disposables) {
     });
   }
   const wlNodes = [wlP0, ...wlLandings];
-  const wlFlightNames = ['westlookout-01', 'westlookout-02', 'westlookout-03', 'westlookout-04', 'westlookout-deck-05'];
-  for (let f = 0; f < 5; f += 1) {
+  const wlFlightNames = ['westlookout-01', 'westlookout-02', 'westlookout-03', 'westlookout-04'];
+  for (let f = 0; f < 4; f += 1) {
     const a = wlNodes[f];
-    const b = f === 4 ? { x: wlEntryW.x, z: wlEntryW.z, topY: wlDeckTopWorldY, isPad: false } : wlNodes[f + 1];
-    const start = a.isPad ? getPadEdgePoint(a, b.x, b.z) : { x: a.x, z: a.z };
-    const end = b.isPad ? getPadEdgePoint(b, a.x, a.z) : { x: b.x, z: b.z };
+    const b = f === 3 ? { x: wlEntryW.x, z: wlEntryW.z, y: wlDeckTopWorldY, isPad: false } : wlNodes[f + 1];
+    const anchors = resolvePadAnchoredEndpoints(
+      a.isPad ? { pad: a, side: a.endSide, along: a.endAlong } : { x: a.x, z: a.z, y: a.y },
+      b.isPad ? { pad: b, side: b.startSide, along: b.startAlong } : { x: b.x, z: b.z, y: b.y },
+      1.18,
+    );
     createStoneStairFlight(group, {
       name: wlFlightNames[f],
-      startX: start.x,
-      startZ: start.z,
-      startY: a.isPad ? a.topY : a.y,
-      endX: end.x,
-      endZ: end.z,
-      endY: b.isPad ? b.topY : b.topY,
+      ...anchors,
       width: 1.18,
       mats,
       geos,
@@ -2926,19 +3128,19 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.55,
   });
-  const pathNodePads = new Map([[8, sqPad]]);
+  const pathNodePads = new Map([[8, sqPad], [11, cotYardPad]]);
 
-  // East-bank turn landing at path node 4: 1.0x1.0 pad whose top sits 0.05m above its highest
-  // footprint corner. Both adjoining flights start/end on its edges (4 steps + 3 steps).
+  // East-bank turn landing at path node 4 (-1.25, 22.75): 1.45x1.45m pad rotated along hillslope
+  // contour so bridge-east flight (path-seg-3) anchors cleanly on its west edge.
   const p4Center = FOOTPATH_POINTS[4];
   const pathLandingPad = {
     name: 'path-landing-4',
     x: p4Center.x,
     z: p4Center.z,
-    topY: getPadTopY(p4Center.x, p4Center.z, 1.0, 1.0, 0, 0.05),
-    width: 1.0,
-    depth: 1.0,
-    yaw: 0,
+    topY: getPadTopY(p4Center.x, p4Center.z, 1.45, 1.45, -0.60, 0.05),
+    width: 1.45,
+    depth: 1.45,
+    yaw: -0.60,
   };
   createLandingPad(group, {
     ...pathLandingPad,
@@ -2947,6 +3149,32 @@ export function createArchitecture(textures, disposables) {
     geos,
   });
   pathNodePads.set(4, pathLandingPad);
+
+  // Mid-slope turn landing at path node 10 (14.75, 11.80) separating path-seg-9 and path-seg-10
+  const p10Center = FOOTPATH_POINTS[10];
+  const p10Pad = {
+    name: 'path-node-10',
+    x: p10Center.x,
+    z: p10Center.z,
+    topY: getPadTopY(p10Center.x, p10Center.z, 1.45, 1.45, -0.35, 0.05),
+    width: 1.45,
+    depth: 1.45,
+    yaw: -0.35,
+  };
+  createLandingPad(group, {
+    ...p10Pad,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  pathNodePads.set(10, p10Pad);
+
+  const pathAnchorOverrides = new Map([
+    [3, { end: { side: 'west' } }],
+    [9, { end: { side: 'west' } }],
+    [10, { start: { side: 'east' }, end: { side: 'west', along: 0.7 } }],
+    [11, { start: { side: 'north', along: 0.35 } }],
+  ]);
 
   function isOnBridgeDeckZone(x, z) {
     const dx = x - brPos.x;
@@ -2966,24 +3194,25 @@ export function createArchitecture(textures, disposables) {
 
     const padA = pathNodePads.get(i) || null;
     const padB = pathNodePads.get(i + 1) || null;
-    const start = padA ? getPadEdgePoint(padA, b.x, b.z) : { x: a.x, z: a.z };
-    const end = padB ? getPadEdgePoint(padB, a.x, a.z) : { x: b.x, z: b.z };
     const hA = i === 3 ? brDeckEndTopY : padA ? padA.topY : getIslandHeight(a.x, a.z);
     const hB = padB ? padB.topY : getIslandHeight(b.x, b.z);
-    const horizDist = Math.hypot(end.x - start.x, end.z - start.z);
-    const dh = hB - hA;
+    const override = pathAnchorOverrides.get(i) || {};
+    const anchors = resolvePadAnchoredEndpoints(
+      padA ? { pad: padA, ...override.start } : { x: a.x, z: a.z, y: hA },
+      padB ? { pad: padB, ...override.end } : { x: b.x, z: b.z, y: hB },
+      1.28,
+    );
+    const horizDist = Math.hypot(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
+    const dh = anchors.endY - anchors.startY;
     const segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
+    // Short steep segments cannot host an ergonomic flight (rise below 2x minimum riser) — render slabs instead.
+    const stairFeasible = planStairFlight(anchors.startY, anchors.endY, horizDist).feasible;
 
-    if (segClass.mode === 'stairs' && Math.abs(dh) >= 0.2) {
+    if (segClass.mode === 'stairs' && Math.abs(dh) >= 0.2 && stairFeasible) {
       // Steep segment (>16 deg): explicit auto-planned grounded stone staircase between effective nodes
       createStoneStairFlight(group, {
         name: `path-seg-${i}`,
-        startX: start.x,
-        startZ: start.z,
-        startY: hA,
-        endX: end.x,
-        endZ: end.z,
-        endY: hB,
+        ...anchors,
         width: 1.28,
         mats,
         geos,
@@ -2992,13 +3221,15 @@ export function createArchitecture(textures, disposables) {
       });
     } else {
       // Gentle/flat segment: continuous tangent-aligned stone slabs following terrain slope
-      const segYaw = Math.atan2(end.x - start.x, end.z - start.z);
+      const segYaw = Math.atan2(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
       const slabSteps = Math.max(2, Math.round(horizDist / 0.72));
       for (let s = 0; s < slabSteps; s += 1) {
         const t = (s + 0.5) / slabSteps;
-        const sx = lerp(start.x, end.x, t);
-        const sz = lerp(start.z, end.z, t);
+        const sx = lerp(anchors.startX, anchors.endX, t);
+        const sz = lerp(anchors.startZ, anchors.endZ, t);
         if (isOnBridgeDeckZone(sx, sz)) continue;
+        if (padA && Math.hypot(sx - padA.x, sz - padA.z) < 0.9) continue;
+        if (padB && Math.hypot(sx - padB.x, sz - padB.z) < 0.9) continue;
         const sy = getIslandHeight(sx, sz);
         const n = getIslandNormal(sx, sz, 0.5);
         const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
@@ -3032,17 +3263,17 @@ export function createArchitecture(textures, disposables) {
     group.add(st);
   }
 
-  // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline at landings/junctions (zero steep-slope bollards!)
+  // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline and clear of all architecture
   const trailLampSpecs = [
-    { x: -0.7, z: 21.13, yaw: 0.6 },  // East bank / bridge approach
-    { x: -10.9, z: 18.2, yaw: 0.4 },  // Boathouse / jetty junction
-    { x: -11.8, z: 21.4, yaw: 2.8 },  // Boathouse beach approach
-    { x: -0.2, z: 22.0, yaw: 3.1 },   // East-bank stair landing
-    { x: 2.5, z: 17.5, yaw: 0.2 },    // Campfire trail junction
-    { x: 12.3, z: 18.1, yaw: 0.8 },   // Fisher House / village branch
-    { x: 16.8, z: 7.3, yaw: 0.6 },    // Keeper's cottage porch approach
-    { x: 18.6, z: 7.9, yaw: 2.9 },    // Keeper's cottage front yard
-    { x: 26.1, z: 5.7, yaw: -2.4 },   // Lighthouse shoulder / mid ridge
+    { x: 0.1, z: 21.8, yaw: 0.6 },   // East bank / bridge approach
+    { x: -10.9, z: 18.2, yaw: 0.4 }, // Boathouse / jetty junction
+    { x: -11.8, z: 18.7, yaw: 2.8 }, // Boathouse beach approach
+    { x: -0.4, z: 23.6, yaw: 3.1 },  // East-bank stair landing
+    { x: 2.5, z: 17.5, yaw: 0.2 },   // Campfire trail junction
+    { x: 8.4, z: 19.2, yaw: 0.8 },   // Fisher House / village branch
+    { x: 16.6, z: 13.4, yaw: 0.6 },  // Mid-slope footpath approach
+    { x: 18.8, z: 13.4, yaw: 2.9 },  // Keeper's cottage yard overlook
+    { x: 23.0, z: 11.5, yaw: -2.4 }, // Cottage yard east, outside lighthouse plinth skirt
   ];
   for (const spec of trailLampSpecs) {
     createTrailLampPost(group, { ...spec, mats, geos });
@@ -3050,8 +3281,8 @@ export function createArchitecture(textures, disposables) {
 
   // Wooden directional trail signposts at the 3 major junctions
   createWoodenSignpost(group, {
-    x: -14.2,
-    z: 19.6,
+    x: -17.5,
+    z: 17.9,
     boards: [
       { yaw: 0.5, label: 'Jetty', arrow: '>' },
       { yaw: -2.2, label: 'West Lookout', arrow: '<' },
@@ -3061,7 +3292,7 @@ export function createArchitecture(textures, disposables) {
     disposables,
   });
   createWoodenSignpost(group, {
-    x: 12.2,
+    x: 8.6,
     z: 16.2,
     boards: [
       { yaw: -0.6, label: 'Lighthouse', arrow: '^' },
@@ -3073,8 +3304,8 @@ export function createArchitecture(textures, disposables) {
     disposables,
   });
   createWoodenSignpost(group, {
-    x: 21.2,
-    z: 9.8,
+    x: 22.3,
+    z: 10.6,
     boards: [
       { yaw: 0.8, label: 'Lighthouse', arrow: '^' },
       { yaw: -2.6, label: 'Cottage', arrow: '<' },
@@ -3087,32 +3318,23 @@ export function createArchitecture(textures, disposables) {
   // ============================================================================
   // 4. UPGRADED WOODEN JETTY + HANDCRAFTED CLINKER BOATS + DYNAMIC DUAL MOORING
   // ============================================================================
-  const jStart = LANDMARKS.jettyStart;
-  const jEnd = LANDMARKS.jettyEnd;
-  const jDx = jEnd.x - jStart.x;
-  const jDz = jEnd.z - jStart.z;
-  const jLen = Math.hypot(jDx, jDz);
-  const jYaw = Math.atan2(jDx, jDz);
-  const jDeckY = 1.28;
-  const jDeckTopY = jDeckY + 0.05;
-
   const jetty = new THREE.Group();
   jetty.name = 'UpgradedWoodenJetty';
   jetty.position.set(jStart.x, 0, jStart.z);
   jetty.rotation.y = jYaw;
   group.add(jetty);
-
-  // Jetty head transition landing + 2 stone steps from the landing pad's beach-side edge
-  // down to the beach path node (-11.4, 20.0, H=0.96).
-  const jettyHeadPad = {
-    name: 'jetty-head-landing',
-    x: jStart.x,
-    z: jStart.z - 0.55,
-    topY: jDeckTopY - 0.02,
-    width: 1.9,
-    depth: 1.0,
+  recordSceneStructure('jetty-deck', {
+    shape: 'rect',
+    category: 'deck',
+    x: jStart.x + (jLen * 0.5) * sinJ,
+    z: jStart.z + (jLen * 0.5) * cosJ,
+    width: 2.58,
+    depth: jLen,
     yaw: jYaw,
-  };
+  });
+
+  // Jetty head transition landing seated inside jetty plank width + 2 stone steps down to
+  // the beach path node (FOOTPATH_POINTS[0] = -11.95, 20.1, H≈0.96).
   createLandingPad(group, {
     ...jettyHeadPad,
     mat: mats.masonry,
@@ -3121,16 +3343,15 @@ export function createArchitecture(textures, disposables) {
   });
   const jettyStepTargetX = FOOTPATH_POINTS[0].x;
   const jettyStepTargetZ = FOOTPATH_POINTS[0].z;
-  const jettyStepEdge = getPadEdgePoint(jettyHeadPad, jettyStepTargetX, jettyStepTargetZ);
+  const jettyStepAnchors = resolvePadAnchoredEndpoints(
+    { pad: jettyHeadPad, side: 'south', along: 0.2 },
+    { x: jettyStepTargetX, z: jettyStepTargetZ, y: getIslandHeight(jettyStepTargetX, jettyStepTargetZ) },
+    1.25,
+  );
   createStoneStairFlight(group, {
     name: 'jetty-head-2',
-    startX: jettyStepEdge.x,
-    startZ: jettyStepEdge.z,
-    startY: jettyHeadPad.topY,
-    endX: jettyStepTargetX,
-    endZ: jettyStepTargetZ,
-    endY: getIslandHeight(jettyStepTargetX, jettyStepTargetZ),
-    width: 1.35,
+    ...jettyStepAnchors,
+    width: 1.0,
     mats,
     geos,
     sideWalls: false,
@@ -3147,8 +3368,6 @@ export function createArchitecture(textures, disposables) {
 
   // Per-piling custom length computed from exact seabed depth (eliminates all 5/12 floating deep-water pilings!)
   const rngJet = createRng(5128);
-  const cosJ = Math.cos(jYaw);
-  const sinJ = Math.sin(jYaw);
   const shallowPilingDecals = [];
   const pilingPairs = 6;
   for (let i = 0; i < pilingPairs; i += 1) {
@@ -3203,13 +3422,19 @@ export function createArchitecture(textures, disposables) {
   westCurbB.position.set(-1.22, jDeckTopY + 0.06, jLen - 1.15);
   jetty.add(westCurbA, westCurbB);
 
-  // Compliant 1.05m east-side rope railing with tight sag (<=0.06m), mid-rope, and closed pier-head return
+  // Compliant 1.05m east-side rope railing starting past jetty-head-landing (z>=2.65) so walkway stays clear
   const ropeTopPts = [];
   const ropeMidPts = [];
-  const railPostCount = 6;
+  const railPostCount = 5;
+  const railStartZ = 2.65;
+  const railEndZ = jLen - 0.30;
   const railPostH = ARCH_METRICS.RAIL_HEIGHT + 0.04;
+  const toJettyWorldXZ = (lx, lz) => ({
+    x: jStart.x + lx * cosJ + lz * sinJ,
+    z: jStart.z - lx * sinJ + lz * cosJ,
+  });
   for (let i = 0; i < railPostCount; i += 1) {
-    const zPos = 0.8 + i * ((jLen - 1.1) / (railPostCount - 1));
+    const zPos = railStartZ + i * ((railEndZ - railStartZ) / (railPostCount - 1));
     const rPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
     rPost.scale.set(0.08, railPostH, 0.08);
     rPost.position.set(1.14, jDeckTopY + railPostH * 0.5, zPos);
@@ -3218,21 +3443,39 @@ export function createArchitecture(textures, disposables) {
     ropeTopPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT, zPos));
     ropeMidPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT, zPos));
     if (i < railPostCount - 1) {
-      const nextZ = 0.8 + (i + 1) * ((jLen - 1.1) / (railPostCount - 1));
+      const nextZ = railStartZ + (i + 1) * ((railEndZ - railStartZ) / (railPostCount - 1));
       ropeTopPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT - 0.055, (zPos + nextZ) * 0.5));
       ropeMidPts.push(new THREE.Vector3(1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT - 0.055, (zPos + nextZ) * 0.5));
+      const p0 = toJettyWorldXZ(1.14, zPos);
+      const p1 = toJettyWorldXZ(1.14, nextZ);
+      recordSceneRailing(`jetty-east-rail-${i}`, {
+        x1: p0.x,
+        z1: p0.z,
+        x2: p1.x,
+        z2: p1.z,
+        postRadius: 0.08,
+      });
     }
   }
   // Close end rail across pier head from east corner (+1.14) to west corner (-1.14)
   const endWestPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
   endWestPost.scale.set(0.08, railPostH, 0.08);
-  endWestPost.position.set(-1.14, jDeckTopY + railPostH * 0.5, jLen - 0.30);
+  endWestPost.position.set(-1.14, jDeckTopY + railPostH * 0.5, railEndZ);
   endWestPost.castShadow = true;
   jetty.add(endWestPost);
-  ropeTopPts.push(new THREE.Vector3(0.0, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT - 0.05, jLen - 0.30));
-  ropeTopPts.push(new THREE.Vector3(-1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT, jLen - 0.30));
-  ropeMidPts.push(new THREE.Vector3(0.0, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT - 0.05, jLen - 0.30));
-  ropeMidPts.push(new THREE.Vector3(-1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT, jLen - 0.30));
+  const endE = toJettyWorldXZ(1.14, railEndZ);
+  const endW = toJettyWorldXZ(-1.14, railEndZ);
+  recordSceneRailing('jetty-end-rail', {
+    x1: endE.x,
+    z1: endE.z,
+    x2: endW.x,
+    z2: endW.z,
+    postRadius: 0.08,
+  });
+  ropeTopPts.push(new THREE.Vector3(0.0, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT - 0.05, railEndZ));
+  ropeTopPts.push(new THREE.Vector3(-1.14, jDeckTopY + ARCH_METRICS.RAIL_HEIGHT, railEndZ));
+  ropeMidPts.push(new THREE.Vector3(0.0, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT - 0.05, railEndZ));
+  ropeMidPts.push(new THREE.Vector3(-1.14, jDeckTopY + ARCH_METRICS.MID_RAIL_HEIGHT, railEndZ));
 
   const jRopeTopGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeTopPts), 32, 0.032, 6, false);
   const jRopeMidGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropeMidPts), 32, 0.024, 6, false);

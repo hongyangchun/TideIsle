@@ -14,6 +14,7 @@ const sceneGeometryLog = {
   pads: [],
   railings: [],
   props: [],
+  structures: [],
 };
 
 export function resetSceneGeometryLog() {
@@ -21,6 +22,7 @@ export function resetSceneGeometryLog() {
   sceneGeometryLog.pads.length = 0;
   sceneGeometryLog.railings.length = 0;
   sceneGeometryLog.props.length = 0;
+  sceneGeometryLog.structures.length = 0;
 }
 
 export function getSceneGeometryLog() {
@@ -31,8 +33,22 @@ export function getSceneGeometryLog() {
  * Records a prop footprint (bench, lamp post, signpost, barrel, crate, laundry post, woodpile...)
  * for scene-level clearance assertions.
  */
-export function recordSceneProp(name, x, z, radius = 0.25, { allowOnPad = false } = {}) {
-  sceneGeometryLog.props.push({ name, x, z, radius, allowOnPad });
+export function recordSceneProp(name, x, z, radius = 0.25, extra = {}) {
+  sceneGeometryLog.props.push({ name, x, z, radius, allowOnPad: false, ...extra });
+}
+
+/**
+ * Records an architectural solid/deck/plinth footprint for scene-level obstacle clearance checks.
+ */
+export function recordSceneStructure(name, spec) {
+  sceneGeometryLog.structures.push({ name, ...spec });
+}
+
+/**
+ * Records a guardrail post or span (e.g. jetty rope railing) for clearance assertions.
+ */
+export function recordSceneRailing(name, spec) {
+  sceneGeometryLog.railings.push({ name, ...spec });
 }
 
 /**
@@ -57,6 +73,159 @@ export function getPadEdgePoint(pad, towardX, towardZ) {
   // tread cross-section starts/ends outside the pad footprint, even on angled approaches.
   const t = halfW * Math.abs(lx) + halfD * Math.abs(lz);
   return { x: pad.x + ux * t, z: pad.z + uz * t, y: pad.topY };
+}
+
+/**
+ * Returns the world anchor point on a specific local face ('north' | 'south' | 'east' | 'west')
+ * of a rectangular pad, optionally shifted laterally by `alongOffset` along that edge.
+ */
+export function getPadFacePoint(pad, side, alongOffset = 0) {
+  const yaw = pad.yaw || 0;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const halfW = (pad.width || 1.3) * 0.5;
+  const halfD = (pad.depth || 1.3) * 0.5;
+  let lx = 0;
+  let lz = 0;
+  if (side === 'north') {
+    lx = alongOffset;
+    lz = -halfD;
+  } else if (side === 'south') {
+    lx = alongOffset;
+    lz = halfD;
+  } else if (side === 'east') {
+    lx = halfW;
+    lz = alongOffset;
+  } else if (side === 'west') {
+    lx = -halfW;
+    lz = alongOffset;
+  } else {
+    throw new Error(`Unsupported pad face side: ${side}`);
+  }
+  return {
+    x: pad.x + lx * cosY + lz * sinY,
+    z: pad.z - lx * sinY + lz * cosY,
+    y: pad.topY,
+  };
+}
+
+function obbCorners2D(cx, cz, halfW, halfD, yaw) {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [
+    [-halfW, -halfD],
+    [halfW, -halfD],
+    [halfW, halfD],
+    [-halfW, halfD],
+  ].map(([lx, lz]) => [cx + lx * c + lz * s, cz - lx * s + lz * c]);
+}
+
+function satOverlapDepth2D(polyA, polyB) {
+  let minDepth = Infinity;
+  for (const poly of [polyA, polyB]) {
+    for (let i = 0; i < 4; i += 1) {
+      const p0 = poly[i];
+      const p1 = poly[(i + 1) % 4];
+      const ex = p1[0] - p0[0];
+      const ez = p1[1] - p0[1];
+      const len = Math.hypot(ex, ez);
+      if (len < 1e-6) continue;
+      const ax = -ez / len;
+      const az = ex / len;
+      let minA = Infinity;
+      let maxA = -Infinity;
+      let minB = Infinity;
+      let maxB = -Infinity;
+      for (const [x, z] of polyA) {
+        const proj = x * ax + z * az;
+        if (proj < minA) minA = proj;
+        if (proj > maxA) maxA = proj;
+      }
+      for (const [x, z] of polyB) {
+        const proj = x * ax + z * az;
+        if (proj < minB) minB = proj;
+        if (proj > maxB) maxB = proj;
+      }
+      const overlap = Math.min(maxA, maxB) - Math.max(minA, minB);
+      if (overlap <= 0) return 0;
+      if (overlap < minDepth) minDepth = overlap;
+    }
+  }
+  return minDepth;
+}
+
+function maxFlightPadOverlap(aPt, bPt, stairWidth, pad) {
+  if (!pad) return 0;
+  const runDist = Math.hypot(bPt.x - aPt.x, bPt.z - aPt.z);
+  const plan = planStairFlight(aPt.y, bPt.y, runDist);
+  if (!plan.feasible || !plan.stepCount) return 0;
+  const yaw = Math.atan2(bPt.x - aPt.x, bPt.z - aPt.z);
+  const dx = bPt.x - aPt.x;
+  const dz = bPt.z - aPt.z;
+  const padPoly = obbCorners2D(pad.x, pad.z, pad.width * 0.5, pad.depth * 0.5, pad.yaw || 0);
+  let worst = 0;
+  for (let i = 0; i < plan.stepCount; i += 1) {
+    const t = (i + 0.5) / plan.stepCount;
+    const stepPoly = obbCorners2D(
+      aPt.x + dx * t,
+      aPt.z + dz * t,
+      stairWidth * 0.5,
+      plan.stepRun * 0.5,
+      yaw,
+    );
+    worst = Math.max(worst, satOverlapDepth2D(stepPoly, padPoly));
+  }
+  return worst;
+}
+
+/**
+ * Resolves exact flight endpoints from pad faces or edge rays, nudging outward along travel
+ * only if an angled entry tread would otherwise clip a pad corner.
+ */
+export function resolvePadAnchoredEndpoints(aSpec, bSpec, stairWidth, { margin = 0.015 } = {}) {
+  let ax = aSpec.x;
+  let az = aSpec.z;
+  let ay = aSpec.y;
+  let bx = bSpec.x;
+  let bz = bSpec.z;
+  let by = bSpec.y;
+  if (aSpec.pad) {
+    const pt = aSpec.side
+      ? getPadFacePoint(aSpec.pad, aSpec.side, aSpec.along ?? 0)
+      : getPadEdgePoint(aSpec.pad, bx, bz);
+    ax = pt.x;
+    az = pt.z;
+    ay = pt.y;
+  }
+  if (bSpec.pad) {
+    const pt = bSpec.side
+      ? getPadFacePoint(bSpec.pad, bSpec.side, bSpec.along ?? 0)
+      : getPadEdgePoint(bSpec.pad, ax, az);
+    bx = pt.x;
+    bz = pt.z;
+    by = pt.y;
+  }
+  for (let iter = 0; iter < 12; iter += 1) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const run = Math.hypot(dx, dz);
+    if (run < 1e-4) break;
+    const plan = planStairFlight(ay, by, run);
+    if (!plan.feasible) break;
+    const ux = dx / run;
+    const uz = dz / run;
+    const ovA = aSpec.pad ? maxFlightPadOverlap({ x: ax, z: az, y: ay }, { x: bx, z: bz, y: by }, stairWidth, aSpec.pad) : 0;
+    const ovB = bSpec.pad ? maxFlightPadOverlap({ x: ax, z: az, y: ay }, { x: bx, z: bz, y: by }, stairWidth, bSpec.pad) : 0;
+    if (ovA <= 0.005 && ovB <= 0.005) break;
+    const pushA = ovA > 0.005 ? Math.min(ovA + margin, 0.25) : 0;
+    const pushB = ovB > 0.005 ? Math.min(ovB + margin, 0.25) : 0;
+    if (run - pushA - pushB < (plan.requiredRun || 0.28)) break;
+    ax += ux * pushA;
+    az += uz * pushA;
+    bx -= ux * pushB;
+    bz -= uz * pushB;
+  }
+  return { startX: ax, startZ: az, startY: ay, endX: bx, endZ: bz, endY: by };
 }
 
 /**
@@ -464,6 +633,7 @@ export function createStoneStairFlight(
     endZ,
     endY,
     width,
+    sideWalls,
     horizontalRun: runDist,
     rise,
     stepCount: count,
