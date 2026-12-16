@@ -271,7 +271,7 @@ function createClouds() {
   const totalPuffs = clusterCount * puffsPerCluster;
   const wrapLimit = 285;
 
-  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const geo = new THREE.SphereGeometry(1, 16, 12);
   const pAttr = geo.attributes.position;
   for (let i = 0; i < pAttr.count; i += 1) {
     const vx = pAttr.getX(i);
@@ -279,9 +279,9 @@ function createClouds() {
     const vz = pAttr.getZ(i);
     const bumpy =
       1.0 +
-      0.11 * Math.sin(vx * 3.2 + vz * 2.1) +
-      0.08 * Math.cos(vy * 3.8 - vx * 2.4);
-    const flatBottomY = vy < 0 ? vy * 0.56 : vy * 0.92;
+      0.08 * Math.sin(vx * 3.0 + vz * 2.1) +
+      0.06 * Math.cos(vy * 3.4 - vx * 2.2);
+    const flatBottomY = vy < 0 ? vy * 0.58 : vy * 0.94;
     pAttr.setXYZ(i, vx * bumpy, flatBottomY * bumpy, vz * bumpy);
   }
   geo.computeVertexNormals();

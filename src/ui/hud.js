@@ -25,7 +25,19 @@ export function shouldSyncTimeSlider({ isScrubbing, isSliderFocused, nowMs, last
 }
 
 /**
- * Wires the restrained cinematic HUD controls, keyboard shortcuts, and state sync.
+ * Pure helper selecting the HUD atmospheric surface theme ('day' | 'dusk' | 'night')
+ * so panels blend subtly into starlit night skies without losing contrast.
+ */
+export function resolveHudAtmosphere(celestial) {
+  if (!celestial) return 'day';
+  if (celestial.nightFactor >= 0.52) return 'night';
+  if (celestial.sunsetFactor >= 0.34) return 'dusk';
+  return 'day';
+}
+
+/**
+ * Wires the restrained cinematic HUD controls, on-demand shortcut help popover,
+ * keyboard shortcuts, and state sync.
  */
 export function createHud(callbacks) {
   const hudRoot = document.getElementById('hud');
@@ -41,6 +53,9 @@ export function createHud(callbacks) {
   const audioLabel = document.getElementById('audio-label');
   const volumeSlider = document.getElementById('volume-slider');
   const resetCamBtn = document.getElementById('reset-cam-btn');
+  const helpBtn = document.getElementById('help-btn');
+  const closeHelpBtn = document.getElementById('close-help-btn');
+  const shortcutPopover = document.getElementById('shortcut-popover');
   const hideHudBtn = document.getElementById('hide-hud-btn');
   const cameraBar = document.getElementById('camera-bar');
   const cameraDescEl = document.getElementById('camera-desc');
@@ -48,6 +63,8 @@ export function createHud(callbacks) {
   let isScrubbingTime = false;
   let lastManualTimeInputMs = -Infinity;
   let hudHidden = false;
+  let helpOpen = false;
+  let lastAtmosphere = '';
   const cameraButtons = [];
 
   // Build 6 camera buttons dynamically from pure CAMERA_PRESETS data
@@ -67,6 +84,35 @@ export function createHud(callbacks) {
     cameraBar.appendChild(btn);
     cameraButtons.push(btn);
   }
+
+  // On-demand shortcut help popover toggle (keeps viewport clutter-free by default)
+  function setHelpOpen(open) {
+    helpOpen = Boolean(open);
+    if (shortcutPopover) {
+      shortcutPopover.hidden = !helpOpen;
+    }
+    if (helpBtn) {
+      helpBtn.classList.toggle('is-active', helpOpen);
+      helpBtn.setAttribute('aria-expanded', String(helpOpen));
+    }
+  }
+
+  if (helpBtn) {
+    helpBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setHelpOpen(!helpOpen);
+    });
+  }
+  if (closeHelpBtn) {
+    closeHelpBtn.addEventListener('click', () => setHelpOpen(false));
+  }
+
+  function handleDocumentClick(e) {
+    if (!helpOpen || !shortcutPopover) return;
+    if (shortcutPopover.contains(e.target) || (helpBtn && helpBtn.contains(e.target))) return;
+    setHelpOpen(false);
+  }
+  document.addEventListener('click', handleDocumentClick);
 
   // Time scrubber pointer & keyboard tracking (releases reliably even if pointer ends outside slider)
   const releaseTimeScrub = () => {
@@ -117,6 +163,7 @@ export function createHud(callbacks) {
 
   function setHudHidden(hidden) {
     hudHidden = Boolean(hidden);
+    if (hudHidden && helpOpen) setHelpOpen(false);
     hudRoot.classList.toggle('hud-hidden', hudHidden);
     hudRoot.setAttribute('aria-hidden', String(hudHidden));
     if ('inert' in hudRoot) {
@@ -132,10 +179,24 @@ export function createHud(callbacks) {
   hideHudBtn.addEventListener('click', () => setHudHidden(true));
   restoreHudBtn.addEventListener('click', () => setHudHidden(false));
 
-  // Keyboard shortcuts: 1-6 camera, Space day/night play-pause, M mute, R reset, H hide HUD
+  // Keyboard shortcuts: 1-6 camera, Space day/night play-pause, M mute, R reset, H hide HUD, ? help, Escape close help
   function handleKeyDown(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === 'Escape' && helpOpen) {
+      e.preventDefault();
+      setHelpOpen(false);
+      if (helpBtn) helpBtn.focus();
+      return;
+    }
+
     if (shouldIgnoreGlobalShortcut(document.activeElement)) return;
+
+    if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+      e.preventDefault();
+      setHelpOpen(!helpOpen);
+      return;
+    }
 
     if (e.key >= '1' && e.key <= '6') {
       e.preventDefault();
@@ -171,6 +232,12 @@ export function createHud(callbacks) {
     phaseZhEl.textContent = celestial.phase.zh;
     phaseEnEl.textContent = celestial.phase.en;
 
+    const atm = resolveHudAtmosphere(celestial);
+    if (atm !== lastAtmosphere) {
+      lastAtmosphere = atm;
+      hudRoot.dataset.atmosphere = atm;
+    }
+
     const canSyncSlider = shouldSyncTimeSlider({
       isScrubbing: isScrubbingTime,
       isSliderFocused: document.activeElement === timeSlider,
@@ -193,7 +260,7 @@ export function createHud(callbacks) {
       cameraButtons[i].setAttribute('aria-pressed', String(active));
     }
     if (cameraDescEl) {
-      cameraDescEl.innerHTML = `<span class="caption-title">${preset.name} · ${preset.en}</span><span class="caption-detail"> — ${preset.description}</span>`;
+      cameraDescEl.innerHTML = `<span class="caption-title">${preset.name} · ${preset.en}</span><span class="caption-sep" aria-hidden="true"> · </span><span class="caption-detail">${preset.description}</span>`;
     }
   }
 
@@ -219,9 +286,11 @@ export function createHud(callbacks) {
     updateCameraUI,
     updateAudioUI,
     setHudHidden,
-    getDebugState: () => ({ isScrubbingTime, hudHidden }),
+    setHelpOpen,
+    getDebugState: () => ({ isScrubbingTime, hudHidden, helpOpen, atmosphere: lastAtmosphere }),
     dispose: () => {
       window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('click', handleDocumentClick);
       window.removeEventListener('pointerup', releaseTimeScrub);
       window.removeEventListener('pointercancel', releaseTimeScrub);
     },

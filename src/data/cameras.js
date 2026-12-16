@@ -1,6 +1,7 @@
 /**
- * Pure cinematic camera presets and transition interpolation helpers for TideIsle.
- * Contains 6 distinct viewpoints covering the entire island experience.
+ * Pure cinematic camera presets, portrait aspect compensation, and transition helpers for TideIsle.
+ * Contains 6 distinct viewpoints showcasing the miniature diorama island, sculpted lighthouse,
+ * coastal fishing village, sea arch & waterfall, high ridge overlook, and starlit campfire cove.
  */
 
 import { clamp } from './islandMath.js';
@@ -10,73 +11,73 @@ export const CAMERA_PRESETS = Object.freeze([
     id: 'bay-panorama',
     index: 1,
     name: '海湾全景',
-    en: 'Bay Aerial Panorama',
-    description: '高空俯瞰整座潮屿：翡翠海湾、栈桥、渔舟、椰林、主峰与悬崖灯塔尽收眼底',
-    position: [-50, 29, 65],
-    target: [1.5, 4.2, 5.5],
-    fov: 45,
-    driftAmp: [1.1, 0.45, 0.8],
-    driftSpeed: 0.18,
+    en: 'Bay Diorama',
+    description: '俯瞰微缩潮屿全貌：双峰飞瀑、溪桥渔村、栈桥渔舟、海蚀拱门与悬崖灯塔',
+    position: [-44.0, 30.0, 66.0],
+    target: [2.5, 5.6, 6.5],
+    fov: 43,
+    driftAmp: [0.9, 0.35, 0.7],
+    driftSpeed: 0.17,
   },
   {
-    id: 'palm-beach',
+    id: 'fishing-village',
     index: 2,
-    name: '椰林沙滩',
-    en: 'Palm Beach Low Angle',
-    description: '漫步东侧金色白沙咀，沿浪花泡沫、翡翠浅湾与摇曳椰林望向栈桥与远峰',
-    position: [21.5, 4.6, 37.5],
-    target: [-8.5, 4.8, 14.5],
-    fov: 48,
-    driftAmp: [0.45, 0.2, 0.35],
-    driftSpeed: 0.24,
+    name: '渔村栈桥',
+    en: 'Village & Pier',
+    description: '掠过泊岸渔舟与灯串栈桥，细赏船屋、木拱溪桥、渔村炊烟与远崖灯塔',
+    position: [-40.5, 13.8, 52.5],
+    target: [-4.8, 6.2, 16.5],
+    fov: 47,
+    driftAmp: [0.42, 0.18, 0.34],
+    driftSpeed: 0.22,
   },
   {
     id: 'cliff-lighthouse',
     index: 3,
     name: '悬崖灯塔',
-    en: 'Cliffside Lighthouse',
-    description: '近距离仰望东岸礁岩岬角上的红白灯塔、守塔木屋、旋转光束与拍岸涌浪',
-    position: [51, 20.5, 27],
-    target: [23.5, 17.5, 3.0],
+    en: 'Cliff Lighthouse',
+    description: '仰望东崖红白砖石灯塔、旋转透镜光束、守塔木屋炊烟与海蚀拱门',
+    position: [57.5, 22.8, 37.5],
+    target: [21.5, 16.5, 5.5],
     fov: 45,
-    driftAmp: [0.7, 0.35, 0.6],
-    driftSpeed: 0.2,
+    driftAmp: [0.62, 0.3, 0.52],
+    driftSpeed: 0.19,
   },
   {
-    id: 'jetty-waves',
+    id: 'arch-waterfall',
     index: 4,
-    name: '栈桥掠浪',
-    en: 'Jetty & Surfing Cove',
-    description: '掠过碧绿海面与随波轻晃的渔舟，沿木栈桥回望岛屿山影与灯笼暖光',
-    position: [-25.5, 3.6, 44.5],
-    target: [-5.5, 6.0, 9.0],
-    fov: 46,
-    driftAmp: [0.5, 0.24, 0.4],
-    driftSpeed: 0.26,
+    name: '拱门飞瀑',
+    en: 'Arch & Cascade',
+    description: '越过金沙嘴与垂藤海蚀拱门，清晰远眺山腰飞瀑、渔村木屋与悬崖灯塔',
+    position: [19.8, 15.2, 58.0],
+    target: [8.8, 11.4, 10.0],
+    fov: 48,
+    driftAmp: [0.46, 0.2, 0.36],
+    driftSpeed: 0.23,
   },
   {
     id: 'summit-overlook',
     index: 5,
-    name: '山顶俯瞰',
-    en: 'Summit Overlook',
-    description: '立于主峰高处广角俯瞰，将热带椰谷、红白灯塔、月牙海湾、栈桥与海天一线尽收眼底',
-    position: [-15.5, 40.5, -18.5],
-    target: [5.5, 9.0, 28.0],
-    fov: 54,
-    driftAmp: [0.85, 0.3, 0.65],
+    name: '高崖俯瞰',
+    en: 'Ridge Overlook',
+    description: '高空鸟瞰深潭飞瀑、溪桥渔村、海蚀拱门、红白灯塔与无垠翡翠海天',
+    position: [-24.5, 51.5, 33.5],
+    target: [7.5, 13.0, 4.0],
+    fov: 52,
+    driftAmp: [0.78, 0.28, 0.6],
     driftSpeed: 0.16,
   },
   {
     id: 'moonlit-camp',
     index: 6,
     name: '星月营火',
-    en: 'Starlit Camp & Cove',
-    description: '越过暖光跃动的沙滩营火与椰林剪影，远眺灯塔光束、月光海面与漫天繁星',
-    position: [-14.2, 5.2, 30.8],
-    target: [12.0, 6.8, 19.5],
-    fov: 50,
-    driftAmp: [0.35, 0.16, 0.3],
-    driftSpeed: 0.22,
+    en: 'Starlit Camp',
+    description: '越过吊锅营火与暖窗渔村灯串，共赏灯塔光束与月光流金海湾',
+    position: [-3.2, 5.6, 36.2],
+    target: [12.8, 9.6, 9.6],
+    fov: 48,
+    driftAmp: [0.34, 0.15, 0.28],
+    driftSpeed: 0.21,
   },
 ]);
 
@@ -91,6 +92,42 @@ export function isValidVec3(v) {
     v.length === 3 &&
     v.every((n) => typeof n === 'number' && Number.isFinite(n))
   );
+}
+
+/**
+ * Dynamically compensates vertical FOV and viewing distance on narrow portrait viewports (aspect < 1)
+ * so core island landmarks (peaks, lighthouse, sea arch, village & boats) stay framed without clipping.
+ */
+export function computeResponsiveCameraParams(preset, aspect = 1.6) {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.1 ? aspect : 1.6;
+  if (safeAspect >= 1.0) {
+    return {
+      fov: preset.fov,
+      distanceScale: 1.0,
+      position: [...preset.position],
+    };
+  }
+
+  const narrow = clamp(1.0 - safeAspect, 0, 0.65);
+  const fov = clamp(preset.fov + narrow * 24, preset.fov, 62);
+  const distanceScale = clamp(1.0 + narrow * 0.72, 1.0, 1.44);
+
+  const tx = preset.target[0];
+  const ty = preset.target[1];
+  const tz = preset.target[2];
+  const dx = preset.position[0] - tx;
+  const dy = preset.position[1] - ty;
+  const dz = preset.position[2] - tz;
+
+  return {
+    fov,
+    distanceScale,
+    position: [
+      tx + dx * distanceScale,
+      ty + dy * distanceScale,
+      tz + dz * distanceScale,
+    ],
+  };
 }
 
 /**

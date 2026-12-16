@@ -262,7 +262,6 @@ export function createCelestialStateBuffer() {
       hemiGround: [0, 0, 0],
       cloudTop,
       cloudBottom: [0, 0, 0],
-      cloudTint: cloudTop,
     },
   };
 }

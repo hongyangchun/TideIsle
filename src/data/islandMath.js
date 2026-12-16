@@ -1,6 +1,7 @@
 /**
- * Pure deterministic math, noise, heightfield, biome, and wave utilities for TideIsle.
- * Shared by terrain generation, prop placement, ocean depth baking, and camera clearance.
+ * Pure deterministic math, noise, sculpted multi-landform heightfield, biome/surface zones,
+ * creek/footpath/tide-pool/sea-arch geometry queries, and ocean wave utilities for TideIsle.
+ * Shared by terrain generation, landforms, prop placement, ocean depth baking, and camera clearance.
  */
 
 export const ISLAND_WORLD_SPAN = 180;
@@ -79,7 +80,25 @@ export function fbm2D(x, z, octaves = 5, lacunarity = 2.05, gain = 0.5) {
   return norm > 0 ? sum / norm : 0;
 }
 
-function gaussian2D(x, z, cx, cz, rx, rz, angle = 0) {
+/**
+ * Ridged multifractal noise in [0, 1] for crisp volcanic ridges and cliff ribs.
+ */
+export function ridgedFbm2D(x, z, octaves = 4) {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i += 1) {
+    const n = 1 - Math.abs(noise2D(x * freq, z * freq));
+    sum += amp * n * n;
+    norm += amp;
+    freq *= 2.1;
+    amp *= 0.48;
+  }
+  return norm > 0 ? sum / norm : 0;
+}
+
+function peakedGaussian2D(x, z, cx, cz, rx, rz, angle = 0, sharpness = 0.72) {
   const dx = x - cx;
   const dz = z - cz;
   const cosA = Math.cos(angle);
@@ -87,125 +106,455 @@ function gaussian2D(x, z, cx, cz, rx, rz, angle = 0) {
   const lx = dx * cosA - dz * sinA;
   const lz = dx * sinA + dz * cosA;
   const d2 = (lx * lx) / (rx * rx) + (lz * lz) / (rz * rz);
-  return Math.exp(-d2);
+  return Math.exp(-Math.pow(d2, sharpness));
+}
+
+/**
+ * Smooth geological terracing helper: introduces subtle horizontal strata steps
+ * on cliffs and volcanic slopes while staying C1-continuous.
+ */
+function geologicalTerrace(h, stepHeight = 3.1, strength = 0.34) {
+  const scaled = h / stepHeight;
+  const base = Math.floor(scaled);
+  const frac = scaled - base;
+  // Sharpen riser slightly while flattening bench
+  const stepped = base + smoothstep(0.16, 0.88, frac);
+  return lerp(h, stepped * stepHeight, strength);
+}
+
+/**
+ * Minimum distance & interpolation parameter from (x, z) to a 2D polyline.
+ */
+function distanceToPolyline(x, z, points) {
+  let bestDist = Infinity;
+  let bestT = 0;
+  let bestWidth = points[0].width || 1.5;
+  let bestWaterY = points[0].waterY || 0;
+  const segCount = points.length - 1;
+
+  for (let i = 0; i < segCount; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + abz * abz || 1;
+    const u = clamp(((x - a.x) * abx + (z - a.z) * abz) / abLenSq, 0, 1);
+    const px = a.x + abx * u;
+    const pz = a.z + abz * u;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < bestDist) {
+      bestDist = d;
+      bestT = (i + u) / segCount;
+      bestWidth = lerp(a.width || 1.5, b.width || 1.5, u);
+      bestWaterY = lerp(a.waterY ?? 0, b.waterY ?? 0, u);
+    }
+  }
+  return { dist: bestDist, t: bestT, width: bestWidth, waterY: bestWaterY };
 }
 
 /**
  * Landmarks & key anchor coordinates on TideIsle.
- * Height at each anchor is guaranteed by getIslandHeight.
+ * Height at each anchor is guaranteed by getIslandHeight / getTerrainHeight.
  */
 export const LANDMARKS = Object.freeze({
-  lighthouse: { x: 25, z: 3 },
-  cottage: { x: 18.2, z: 5.5 },
-  campfire: { x: -3.0, z: 20.5 },
-  jettyStart: { x: -11.0, z: 20.4 },
-  jettyEnd: { x: -16.5, z: 30.5 },
-  boat: { x: -20.2, z: 29.0 },
-  summit: { x: -4.5, z: -10.5 },
+  lighthouse: Object.freeze({ x: 26.5, z: 2.0 }),
+  cottage: Object.freeze({ x: 19.2, z: 5.2 }),
+  campfire: Object.freeze({ x: 4.0, z: 19.8 }),
+  jettyStart: Object.freeze({ x: -12.2, z: 19.6 }),
+  jettyEnd: Object.freeze({ x: -17.4, z: 30.2 }),
+  boat: Object.freeze({ x: -21.2, z: 28.6 }),
+  summit: Object.freeze({ x: -11.5, z: -12.5 }),
+  // Sprint 1 sculpted landforms
+  eastSpur: Object.freeze({ x: 8.5, z: -13.5 }),
+  westRidge: Object.freeze({ x: -23.5, z: -2.5 }),
+  waterfallTop: Object.freeze({ x: -1.2, z: -2.2 }),
+  plungePool: Object.freeze({ x: -1.4, z: 4.0 }),
+  streamMouth: Object.freeze({ x: -7.5, z: 20.6 }),
+  sandSpit: Object.freeze({ x: 17.8, z: 24.5 }),
+  seaArch: Object.freeze({ x: 28.5, z: 17.8 }),
+  tidePool: Object.freeze({ x: -25.0, z: 19.2 }),
+  tidePoolUpper: Object.freeze({ x: -28.4, z: 16.0 }),
+  eastStack: Object.freeze({ x: 40.5, z: -8.5 }),
+  northIslet: Object.freeze({ x: -24.5, z: -27.5 }),
+  westStack: Object.freeze({ x: -35.5, z: 18.0 }),
+  // Sprint 2 living fishing village, bridge & coastal narrative anchors
+  boathouse: Object.freeze({ x: -14.2, z: 17.8 }),
+  netRack: Object.freeze({ x: -9.2, z: 19.3 }),
+  creekBridge: Object.freeze({ x: -5.4, z: 16.5 }),
+  fisherHouse: Object.freeze({ x: 8.6, z: 11.8 }),
+  coveHouse: Object.freeze({ x: 13.8, z: 15.0 }),
+  westLookout: Object.freeze({ x: -17.6, z: 12.6 }),
 });
 
 /**
- * Procedural island heightfield (y = 0 is sea level).
+ * Architectural & key landmark footprints shared by vegetation scattering and unit tests
+ * so trees, bushes, and boulders never clip into buildings, paths, or hero sightlines.
+ */
+export const ARCHITECTURAL_FOOTPRINTS = Object.freeze([
+  Object.freeze({ id: 'lighthouse', x: LANDMARKS.lighthouse.x, z: LANDMARKS.lighthouse.z, radius: 5.6 }),
+  Object.freeze({ id: 'cottage', x: LANDMARKS.cottage.x, z: LANDMARKS.cottage.z, radius: 4.8 }),
+  Object.freeze({ id: 'boathouse', x: LANDMARKS.boathouse.x, z: LANDMARKS.boathouse.z, radius: 4.0 }),
+  Object.freeze({ id: 'netRack', x: LANDMARKS.netRack.x, z: LANDMARKS.netRack.z, radius: 2.8 }),
+  Object.freeze({ id: 'creekBridge', x: LANDMARKS.creekBridge.x, z: LANDMARKS.creekBridge.z, radius: 3.1 }),
+  Object.freeze({ id: 'fisherHouse', x: LANDMARKS.fisherHouse.x, z: LANDMARKS.fisherHouse.z, radius: 4.6 }),
+  Object.freeze({ id: 'coveHouse', x: LANDMARKS.coveHouse.x, z: LANDMARKS.coveHouse.z, radius: 4.5 }),
+  Object.freeze({ id: 'westLookout', x: LANDMARKS.westLookout.x, z: LANDMARKS.westLookout.z, radius: 3.4 }),
+  Object.freeze({ id: 'campfire', x: LANDMARKS.campfire.x, z: LANDMARKS.campfire.z, radius: 4.6 }),
+  Object.freeze({ id: 'jettyStart', x: LANDMARKS.jettyStart.x, z: LANDMARKS.jettyStart.z, radius: 3.8 }),
+]);
+
+/**
+ * Returns true if (x, z) falls inside any building footprint, waterway, footpath, or key sightline.
+ */
+export function isInsideClearZone(x, z, extraMargin = 0) {
+  for (let i = 0; i < ARCHITECTURAL_FOOTPRINTS.length; i += 1) {
+    const fp = ARCHITECTURAL_FOOTPRINTS[i];
+    if (Math.hypot(x - fp.x, z - fp.z) < fp.radius + extraMargin) return true;
+  }
+  const arch = getSeaArchInfo();
+  const landformZones = [
+    { x: LANDMARKS.waterfallTop.x, z: LANDMARKS.waterfallTop.z, r: 4.6 },
+    { x: LANDMARKS.plungePool.x, z: LANDMARKS.plungePool.z, r: 4.8 },
+    { x: LANDMARKS.streamMouth.x, z: LANDMARKS.streamMouth.z, r: 3.8 },
+    { x: LANDMARKS.sandSpit.x, z: LANDMARKS.sandSpit.z, r: 5.2 },
+    { x: arch.center.x, z: arch.center.z, r: 8.6 },
+    { x: LANDMARKS.tidePool.x, z: LANDMARKS.tidePool.z, r: 4.0 },
+    { x: LANDMARKS.tidePoolUpper.x, z: LANDMARKS.tidePoolUpper.z, r: 3.4 },
+    // Preserve foreground sightlines along cove beach and village promenade
+    { x: 16.5, z: 24.0, r: 5.5 },
+    { x: 8.5, z: 22.0, r: 4.2 },
+  ];
+  for (let i = 0; i < landformZones.length; i += 1) {
+    const zc = landformZones[i];
+    if (Math.hypot(x - zc.x, z - zc.z) < zc.r + extraMargin * 0.5) return true;
+  }
+  // Keep waterfall cascade corridor unobstructed from bay & village viewpoints
+  if (x > -5.8 && x < 2.2 && z > -3.0 && z < 11.2) return true;
+  const creek = getCreekProximity(x, z);
+  if (creek.dist < creek.width + 1.55 + extraMargin * 0.4) return true;
+  if (getFootpathMask(x, z) > 0.34) return true;
+  if (getTidePoolInfo(x, z).inPool) return true;
+  return false;
+}
+
+/**
+ * Ordered centerline polyline for the mountain creek flowing from the plunge pool into the bay.
+ */
+export const CREEK_POINTS = Object.freeze([
+  Object.freeze({ x: -1.4, z: 4.0, width: 2.45, waterY: 3.15 }),
+  Object.freeze({ x: -2.2, z: 7.4, width: 1.55, waterY: 2.38 }),
+  Object.freeze({ x: -4.1, z: 11.2, width: 1.48, waterY: 1.65 }),
+  Object.freeze({ x: -5.8, z: 15.2, width: 1.65, waterY: 0.92 }),
+  Object.freeze({ x: -6.9, z: 18.4, width: 2.05, waterY: 0.30 }),
+  Object.freeze({ x: -7.6, z: 21.4, width: 2.75, waterY: -0.05 }),
+]);
+
+/**
+ * Ordered coastal footpath connecting jetty beach -> creek crossing -> campfire -> cottage -> lighthouse.
+ */
+export const FOOTPATH_POINTS = Object.freeze([
+  Object.freeze({ x: -11.4, z: 20.0, width: 1.25 }),
+  Object.freeze({ x: -8.6, z: 17.6, width: 1.15 }),
+  Object.freeze({ x: -5.4, z: 16.5, width: 1.15 }),
+  Object.freeze({ x: -0.8, z: 17.6, width: 1.2 }),
+  Object.freeze({ x: 3.8, z: 18.0, width: 1.35 }),
+  Object.freeze({ x: 9.8, z: 14.2, width: 1.2 }),
+  Object.freeze({ x: 14.8, z: 9.6, width: 1.15 }),
+  Object.freeze({ x: 18.8, z: 5.8, width: 1.3 }),
+  Object.freeze({ x: 23.2, z: 3.4, width: 1.2 }),
+  Object.freeze({ x: 25.4, z: 2.4, width: 1.25 }),
+]);
+
+/**
+ * Tide pool basin definitions on the low southwestern rocky coastal reef shelf.
+ */
+export const TIDE_POOLS = Object.freeze([
+  Object.freeze({ x: -25.0, z: 19.2, rx: 2.35, rz: 1.85, waterY: 0.42, bedDepth: 0.52 }),
+  Object.freeze({ x: -28.4, z: 16.0, rx: 1.85, rz: 1.55, waterY: 0.62, bedDepth: 0.48 }),
+]);
+
+/**
+ * Natural Sea Arch geometry specification (shared by landforms mesh + ocean depth/foam baking).
+ */
+export function getSeaArchInfo() {
+  const cx = LANDMARKS.seaArch.x;
+  const cz = LANDMARKS.seaArch.z;
+  const yaw = 0.54; // Radians: spans roughly WNW <-> ESE off the SE cliff flank
+  const halfSpan = 5.4;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+
+  return {
+    center: { x: cx, z: cz },
+    yaw,
+    halfSpan,
+    crownHeight: 8.1,
+    tunnelClearance: 5.3,
+    pierRadius: 2.45,
+    pierA: { x: cx - cosY * halfSpan, z: cz - sinY * halfSpan },
+    pierB: { x: cx + cosY * halfSpan, z: cz + sinY * halfSpan },
+  };
+}
+
+/**
+ * Evaluates proximity to the island waterfall plunge pool & winding creek.
+ */
+export function getCreekProximity(x, z) {
+  const poly = distanceToPolyline(x, z, CREEK_POINTS);
+  const poolDist = Math.hypot(x - LANDMARKS.plungePool.x, z - LANDMARKS.plungePool.z);
+  const bankFactor = 1 - smoothstep(poly.width * 0.52, poly.width * 1.95, poly.dist);
+  const poolFactor = 1 - smoothstep(1.7, 3.15, poolDist);
+  const wetness = Math.max(bankFactor, poolFactor);
+  return {
+    dist: poly.dist,
+    t: poly.t,
+    width: poly.width,
+    waterY: lerp(poly.waterY, 3.15, poolFactor),
+    wetness,
+    poolFactor,
+    bankFactor,
+  };
+}
+
+/**
+ * Returns [0, 1] mask indicating how strongly (x, z) lies on the packed-earth coastal footpath.
+ */
+export function getFootpathMask(x, z) {
+  const poly = distanceToPolyline(x, z, FOOTPATH_POINTS);
+  const wobble = noise2D(x * 0.38 + 2.1, z * 0.38 - 1.7) * 0.28;
+  const effectiveDist = Math.max(0, poly.dist + wobble);
+  return 1 - smoothstep(poly.width * 0.42, poly.width * 1.08, effectiveDist);
+}
+
+/**
+ * Evaluates whether (x, z) sits inside one of the western rocky tide pools.
+ */
+export function getTidePoolInfo(x, z) {
+  let maxMask = 0;
+  let waterY = 0;
+  let bedDepth = 0;
+  let rimMask = 0;
+
+  for (let i = 0; i < TIDE_POOLS.length; i += 1) {
+    const p = TIDE_POOLS[i];
+    const normD = Math.hypot((x - p.x) / p.rx, (z - p.z) / p.rz);
+    const inner = 1 - smoothstep(0.52, 1.0, normD);
+    const rim = smoothstep(0.75, 1.05, normD) * (1 - smoothstep(1.05, 1.48, normD));
+    if (inner > maxMask) {
+      maxMask = inner;
+      waterY = p.waterY;
+      bedDepth = p.bedDepth;
+    }
+    rimMask = Math.max(rimMask, rim);
+  }
+
+  return { inPool: maxMask > 0.25, mask: maxMask, rimMask, waterY, bedDepth };
+}
+
+/**
+ * Procedural sculpted miniature-diorama island heightfield (y = 0 is sea level).
  * Features:
- * - Main organic island massif with terraced palm midlands
- * - Central volcanic twin-ridge peak (NW-central)
- * - Eastern steep basalt cliff headland with flat plateau for the lighthouse
- * - South-west sheltered crescent lagoon & gently sloping coral-sand beach
- * - Northern & eastern satellite sea-stack islets and smooth submerged shelf
+ * - Asymmetric volcanic twin-peak massif (Main Crag Peak ~26.8 + Eastern Twin Spur ~18.2)
+ * - Stepped geological strata cliffs & western bluff with tide-pool rock shelf
+ * - Waterfall cliff amphitheater, recessed plunge pool, and winding creek into the bay
+ * - Sheltered Crescent Lagoon, wide golden beach & sweeping southeastern Sand Spit
+ * - Eastern cliff headland plateau for lighthouse & keeper's cottage
+ * - Satellite sea stacks & submerged reef shelves
  */
 export function getIslandHeight(x, z) {
   const dist = Math.hypot(x, z);
   const angle = Math.atan2(z, x);
 
-  // Organic coastline warp
+  // Organic asymmetric coastline silhouette warp
   const coastWarp =
-    fbm2D(x * 0.032 + 4.1, z * 0.032 - 2.7, 3) * 8.5 +
-    Math.sin(angle * 3 + 0.6) * 3.8 +
-    Math.cos(angle * 2 - 0.9) * 3.2;
+    fbm2D(x * 0.032 + 4.1, z * 0.032 - 2.7, 3) * 7.8 +
+    Math.sin(angle * 3 + 0.55) * 3.6 +
+    Math.cos(angle * 2 - 1.05) * 3.4;
 
   const effectiveRadius = Math.max(0, dist + coastWarp);
 
-  // Broad seabed shelf tapering down to deep ocean (-10.5)
-  const shelf = lerp(1.0, -10.5, smoothstep(26, 78, effectiveRadius));
+  // Broad seabed shelf tapering smoothly to deep abyss (-11.5)
+  const shelf = lerp(0.8, -11.5, smoothstep(26, 79, effectiveRadius));
 
-  // Main island base dome
-  const mainMass = 8.2 * gaussian2D(x, z, -2, -1, 32, 28, 0.25);
+  // Asymmetric main island body
+  const mainMass = 6.2 * peakedGaussian2D(x, z, -2.5, -2.0, 31, 25, 0.22, 1.0);
 
-  // Central dramatic twin-ridge peak (summit ~25 units)
-  const peakMain = 14.2 * gaussian2D(x, z, -4.5, -10.5, 14.5, 13.5, -0.35);
-  const peakRidgeE = 8.4 * gaussian2D(x, z, 7.5, -11.5, 11.5, 8.5, 0.2);
-  const peakRidgeW = 7.2 * gaussian2D(x, z, -17.5, -6.5, 11.5, 9.5, -0.5);
+  // 1. Asymmetric Main Crag Peak (NW, sculpted chiseled volcanic spire ~26.2)
+  const peakCore = 15.8 * peakedGaussian2D(x, z, -11.5, -12.5, 11.4, 9.6, -0.42, 0.68);
+  const peakShoulderNW = 6.8 * peakedGaussian2D(x, z, -20.0, -13.2, 9.2, 6.8, -0.24, 0.78);
+  const peakButtressS = 4.6 * peakedGaussian2D(x, z, -10.8, -3.5, 7.6, 6.4, 0.16, 0.85);
 
-  // Ridged rock detail on higher elevations
-  const ridgeRaw = 1 - Math.abs(fbm2D(x * 0.075 + 1.3, z * 0.075 - 5.2, 4));
-  const ridgeDetail = ridgeRaw * ridgeRaw * 3.6 * smoothstep(3.5, 13, peakMain + peakRidgeE + peakRidgeW);
+  // 2. Eastern Twin Spur (NE, sharp secondary rocky pinnacle ~18.5 with deep saddle at x ~ -1)
+  const eastSpur = 11.4 * peakedGaussian2D(x, z, 8.5, -13.5, 8.8, 7.2, 0.34, 0.68);
+  const eastSpurNeck = 4.0 * peakedGaussian2D(x, z, 11.8, -6.5, 8.0, 6.6, 0.12, 1.0);
 
-  // Eastern lighthouse headland cliff
-  const headlandBase = 11.2 * gaussian2D(x, z, 25, 3, 10.5, 9.2, 0.15);
-  const headlandNeck = 4.6 * gaussian2D(x, z, 15.5, 3.5, 9.5, 6.2, 0.05);
+  // 3. Waterfall Saddle Shelf (perched spring at (-1.2, -2.2), dropping sharply at z = 0..2.5)
+  const waterfallHead = 6.6 * peakedGaussian2D(x, z, -1.2, -4.6, 6.6, 4.5, 0.05, 1.0);
+  const saddleCut = 4.5 * peakedGaussian2D(x, z, -1.0, -9.8, 5.2, 6.2, 0.08, 1.0);
 
-  // Western palm grove terrace
-  const palmTerrace = 4.0 * gaussian2D(x, z, -17, 6, 12.5, 11, 0.1);
+  // 4. Western Coastal Bluff & Terraced Palm Ridge
+  const westRidge = 6.4 * peakedGaussian2D(x, z, -23.5, -2.5, 9.5, 8.8, -0.28, 0.82);
+  const westMeadow = 3.2 * peakedGaussian2D(x, z, -16.8, 7.6, 10.2, 8.4, 0.18, 1.0);
 
-  // Soft beach spit curving on the south-east of the cove
-  const eastBeachSpit = 2.6 * gaussian2D(x, z, 6.5, 17.5, 11.5, 8.5, -0.3);
+  // Low Western Tide Pool Rocky Reef Shelf (flat dark basalt coastal shelf around y ~ 0.9)
+  const tideShelf = 2.6 * peakedGaussian2D(x, z, -26.4, 17.5, 6.4, 5.2, -0.32, 1.0);
 
-  // South-west crescent cove carving (creates calm shallow turquoise bay + sandy shore)
-  const coveCarve = 8.2 * gaussian2D(x, z, -16.5, 29.5, 13.5, 11.5, 0.25);
-  const innerBayScoop = 2.8 * gaussian2D(x, z, -11.5, 24.5, 8.5, 7.2, 0.15);
+  // 5. Eastern Lighthouse Headland & Cliff Neck
+  const headlandBase = 11.4 * peakedGaussian2D(x, z, 26.5, 2.0, 9.4, 8.0, 0.18, 0.95);
+  const headlandNeck = 4.8 * peakedGaussian2D(x, z, 17.5, 3.8, 9.0, 5.8, 0.08, 1.0);
+  const northCliffFlank = 4.2 * peakedGaussian2D(x, z, 23.0, -7.5, 7.8, 6.0, 0.45, 1.0);
 
-  // Satellite rock islets & coastal stacks for visual interest & surf foam
-  const northIslet = 7.4 * gaussian2D(x, z, -24, -27, 6.8, 5.4, 0.4);
-  const eastStack = 6.2 * gaussian2D(x, z, 37, -11, 4.6, 4.2, -0.3);
-  const westReef = 3.6 * gaussian2D(x, z, -36, 15, 5.2, 4.6, 0.2);
+  // 6. Central-East Warm Beach Cove & Sweeping Golden Sand Spit (low delicate sandbar y ~ 0.8..1.6)
+  const eastBeach = 2.4 * peakedGaussian2D(x, z, 6.0, 17.8, 10.8, 7.6, -0.25, 1.0);
+  const sandSpitMid = 2.1 * peakedGaussian2D(x, z, 14.5, 22.2, 6.8, 3.6, 0.56, 1.0);
+  const sandSpitTip = 1.9 * peakedGaussian2D(x, z, 19.2, 25.5, 5.0, 2.6, 0.72, 1.0);
 
-  // Micro terrain undulation
-  const microNoise = fbm2D(x * 0.055 - 8.4, z * 0.055 + 3.1, 4) * 2.1;
-  const fineGrain = fbm2D(x * 0.16 + 2.2, z * 0.16 + 7.7, 3) * 0.45;
+  // 7. Deep Sheltered Crescent Lagoon Carving (crystal turquoise bay) + Sea Arch Channel
+  const coveCarve = 8.4 * peakedGaussian2D(x, z, -15.4, 30.8, 14.8, 11.6, 0.22, 1.0);
+  const innerBayScoop = 2.8 * peakedGaussian2D(x, z, -11.4, 25.8, 8.8, 6.8, 0.14, 1.0);
+  const seArchChannel = 5.8 * peakedGaussian2D(x, z, 28.5, 17.8, 7.6, 6.8, 0.54, 1.0);
+
+  // 8. Satellite Sea Stacks & Islets (for outer surf foam & silhouette)
+  const northIslet = 8.4 * peakedGaussian2D(x, z, -24.5, -27.5, 6.0, 4.8, 0.42, 0.76);
+  const eastStack = 8.2 * peakedGaussian2D(x, z, 40.5, -8.5, 4.2, 3.8, -0.28, 0.74);
+  const westStack = 6.0 * peakedGaussian2D(x, z, -35.5, 18.0, 4.4, 3.9, 0.22, 0.78);
+
+  // Crisp ridged rock detail on mountains and coastal cliffs
+  const mountainMass = peakCore + peakShoulderNW + eastSpur + headlandBase * 0.55;
+  const ridgeDetail = ridgedFbm2D(x * 0.072 + 1.3, z * 0.072 - 5.2, 4) * 3.8 * smoothstep(3.2, 13.5, mountainMass);
+
+  // Micro natural undulation
+  const microNoise = fbm2D(x * 0.055 - 8.4, z * 0.055 + 3.1, 4) * 1.45;
+  const fineGrain = fbm2D(x * 0.16 + 2.2, z * 0.16 + 7.7, 3) * 0.32;
 
   let h =
     shelf +
     mainMass +
-    peakMain +
-    peakRidgeE +
-    peakRidgeW +
-    ridgeDetail +
+    peakCore +
+    peakShoulderNW +
+    peakButtressS +
+    eastSpur +
+    eastSpurNeck +
+    waterfallHead -
+    saddleCut +
+    westRidge +
+    westMeadow +
+    tideShelf +
     headlandBase +
     headlandNeck +
-    palmTerrace +
-    eastBeachSpit +
+    northCliffFlank +
+    eastBeach +
+    sandSpitMid +
+    sandSpitTip +
     northIslet +
     eastStack +
-    westReef -
+    westStack +
+    ridgeDetail -
     coveCarve -
-    innerBayScoop;
+    innerBayScoop -
+    seArchChannel;
 
-  // Attenuate terrain noise smoothly far underwater so abyss floor is clean
-  const landMask = smoothstep(-6.0, 2.5, h);
-  h += (microNoise + fineGrain) * (0.25 + 0.75 * landMask);
+  // Attenuate terrain noise smoothly underwater so deep seabed is clean
+  const landMask = smoothstep(-6.0, 2.2, h);
+  h += (microNoise + fineGrain) * (0.22 + 0.78 * landMask);
 
-  // Flatten lighthouse plateau gently at (25, 3) so the lighthouse & cottage sit firmly
+  // Apply subtle geological strata terracing above coastal elevation for sculpted cliff benches
+  if (h > 4.2) {
+    const terraceBlend = smoothstep(4.2, 11.5, h) * 0.38;
+    h = lerp(h, geologicalTerrace(h, 3.2, 0.62), terraceBlend);
+  }
+
+  // ---- Carve Waterfall Cliff Notch, Plunge Pool & Winding Creek Channel ----
+  const wfDist = Math.hypot(x - LANDMARKS.waterfallTop.x, z - LANDMARKS.waterfallTop.z);
+  const wfNotch = 1 - smoothstep(1.2, 4.2, wfDist);
+  h = lerp(h, 13.6, wfNotch * 0.78);
+
+  // Steep amphitheater cliff drop directly between waterfallTop (z=-2.2) and plungePool (z=4.0)
+  const gorgeX = Math.abs(x - (-1.3));
+  if (gorgeX < 5.5 && z > -2.5 && z < 5.2) {
+    const xMask = 1 - smoothstep(1.8, 5.4, gorgeX);
+    const dropT = smoothstep(-1.8, 2.2, z);
+    const targetGorgeY = lerp(13.4, 2.2, dropT);
+    const zFade = smoothstep(-2.5, -1.2, z) * (1 - smoothstep(3.6, 5.2, z));
+    h = lerp(h, targetGorgeY, xMask * zFade * 0.82);
+  }
+
+  // Plunge pool depression & gentle sun-catching creek ravine into the bay
+  const creek = getCreekProximity(x, z);
+  if (creek.poolFactor > 0.001) {
+    const poolBedTarget = 2.15;
+    h = lerp(h, Math.min(h, poolBedTarget), Math.min(1, creek.poolFactor * 1.04));
+  }
+  if (creek.bankFactor > 0.001) {
+    // Wider, softer grassy/sandy banks avoiding sharp dark gray vertical trench walls
+    const channelTarget = creek.waterY - 0.54;
+    h = lerp(h, Math.min(h, channelTarget), Math.min(1, creek.bankFactor * 1.02));
+  }
+
+  // ---- Sculpt Low Coastal Tide Pools (flat basalt shelf + shallow seawater basins) ----
+  const tp = getTidePoolInfo(x, z);
+  if (tp.rimMask > 0.001) {
+    h = lerp(h, 0.92, tp.rimMask * 0.72);
+  }
+  if (tp.mask > 0.001) {
+    h = lerp(h, tp.waterY - tp.bedDepth, tp.mask * 0.96);
+  }
+
+  // ---- Flatten Key Architectural & Coastal Plateaus Firmly ----
+  // 1. Lighthouse headland plateau at (26.5, 2.0) -> y = 12.2
   const lhDist = Math.hypot(x - LANDMARKS.lighthouse.x, z - LANDMARKS.lighthouse.z);
-  const lhFlat = 1 - smoothstep(3.2, 7.8, lhDist);
-  h = lerp(h, 11.2, lhFlat * 0.92);
+  const lhFlat = 1 - smoothstep(3.4, 7.6, lhDist);
+  h = lerp(h, 12.2, lhFlat * 0.96);
 
-  // Gently level the cottage shelf nearby
+  // 2. Keeper's cottage shelf at (19.2, 5.2) -> y = 8.6
   const cotDist = Math.hypot(x - LANDMARKS.cottage.x, z - LANDMARKS.cottage.z);
-  const cotFlat = 1 - smoothstep(2.4, 5.8, cotDist);
-  h = lerp(h, 8.6, cotFlat * 0.75);
+  const cotFlat = 1 - smoothstep(2.6, 5.8, cotDist);
+  h = lerp(h, 8.6, cotFlat * 0.88);
 
-  // Gently level the beach campfire clearing with a wide smooth blend (avoids creating a steep rear cliff step)
+  // 3. Campfire golden sand clearing at (3.2, 19.8) -> y = 1.85 (dry warm beach sand)
   const campDist = Math.hypot(x - LANDMARKS.campfire.x, z - LANDMARKS.campfire.z);
-  const campFlat = 1 - smoothstep(2.8, 9.2, campDist);
-  h = lerp(h, 2.2, campFlat * 0.48);
+  const campFlat = 1 - smoothstep(3.2, 9.0, campDist);
+  h = lerp(h, 1.85, campFlat * 0.84);
+
+  // 4. Sweeping golden sand spit crest at (17.8, 24.5) -> low sandy peninsula (~1.15)
+  const spitDist = Math.hypot(x - LANDMARKS.sandSpit.x, z - LANDMARKS.sandSpit.z);
+  const spitFlat = 1 - smoothstep(3.5, 9.5, spitDist);
+  h = lerp(h, 1.18, spitFlat * 0.78);
+
+  // 5. Jetty beach approach at (-12.2, 19.6) -> firmly above waterline (~0.95)
+  const jettyStartDist = Math.hypot(x - LANDMARKS.jettyStart.x, z - LANDMARKS.jettyStart.z);
+  const jettyFlat = 1 - smoothstep(1.8, 5.0, jettyStartDist);
+  h = lerp(h, 0.95, jettyFlat * 0.86);
+
+  // 6. Sprint 2 fishing village architectural terraces (gentle local benches for zero floating foundations)
+  const bhDist = Math.hypot(x - LANDMARKS.boathouse.x, z - LANDMARKS.boathouse.z);
+  const bhFlat = 1 - smoothstep(2.1, 4.6, bhDist);
+  h = lerp(h, 1.35, bhFlat * 0.85);
+
+  const fhDist = Math.hypot(x - LANDMARKS.fisherHouse.x, z - LANDMARKS.fisherHouse.z);
+  const fhFlat = 1 - smoothstep(2.4, 5.2, fhDist);
+  h = lerp(h, 5.85, fhFlat * 0.86);
+
+  const chDist = Math.hypot(x - LANDMARKS.coveHouse.x, z - LANDMARKS.coveHouse.z);
+  const chFlat = 1 - smoothstep(2.4, 5.0, chDist);
+  h = lerp(h, 4.62, chFlat * 0.86);
+
+  const wlDist = Math.hypot(x - LANDMARKS.westLookout.x, z - LANDMARKS.westLookout.z);
+  const wlFlat = 1 - smoothstep(1.8, 4.2, wlDist);
+  h = lerp(h, 6.85, wlFlat * 0.82);
 
   return h;
 }
 
 /**
+ * Alias for Sprint 1 & Sprint 2 consumers expecting getTerrainHeight.
+ */
+export const getTerrainHeight = getIslandHeight;
+
+/**
  * Numerical surface normal of the terrain at (x, z)
  */
-export function getIslandNormal(x, z, eps = 0.6) {
+export function getIslandNormal(x, z, eps = 0.55) {
   const hL = getIslandHeight(x - eps, z);
   const hR = getIslandHeight(x + eps, z);
   const hD = getIslandHeight(x, z - eps);
@@ -219,37 +568,80 @@ export function getIslandNormal(x, z, eps = 0.6) {
 }
 
 /**
- * Returns biome info for vertex coloring and procedural prop placement.
+ * Estimates local concavity / ambient occlusion in [0, 1] (0 = deep crevice, 1 = exposed ridge).
  */
-export function getBiome(x, z) {
-  const height = getIslandHeight(x, z);
-  const normal = getIslandNormal(x, z, 0.75);
-  const slope = 1 - normal[1]; // 0 = flat, 1 = vertical
+export function getTerrainCavity(x, z, radius = 1.6) {
+  const hC = getIslandHeight(x, z);
+  const avg =
+    0.25 *
+    (getIslandHeight(x + radius, z) +
+      getIslandHeight(x - radius, z) +
+      getIslandHeight(x, z + radius) +
+      getIslandHeight(x, z - radius));
+  const diff = hC - avg;
+  return clamp(0.65 + diff * 0.24, 0.18, 1.0);
+}
 
-  let name = 'deepWater';
-  if (height < -2.6) {
-    name = 'deepWater';
-  } else if (height < 0.0) {
-    name = 'shallowWater';
-  } else if (height < 2.65 && slope < 0.24) {
-    name = 'sand';
-  } else if (height > 17.5 || slope > 0.34) {
-    name = height > 19.0 ? 'peak' : 'rock';
+/**
+ * Detailed surface zone classification for Sprint 1/2 props, shaders, and tests.
+ */
+export function getSurfaceZone(x, z) {
+  const height = getIslandHeight(x, z);
+  const normal = getIslandNormal(x, z, 0.65);
+  const slope = 1 - normal[1];
+  const creek = getCreekProximity(x, z);
+  const tp = getTidePoolInfo(x, z);
+  const pathMask = getFootpathMask(x, z);
+
+  let zone = 'deepWater';
+  if (tp.inPool) {
+    zone = 'tidePool';
+  } else if (creek.wetness > 0.55 && height > -0.25) {
+    zone = 'creek';
+  } else if (height < -2.6) {
+    zone = 'deepWater';
+  } else if (height < -0.15) {
+    zone = 'shallowWater';
+  } else if (height < 0.72 && slope < 0.26) {
+    zone = 'wetSand';
+  } else if (pathMask > 0.45 && height > 0.7 && slope < 0.28) {
+    zone = 'footpath';
+  } else if (height < 2.55 && slope < 0.24) {
+    zone = 'drySand';
+  } else if (height > 19.5) {
+    zone = 'peak';
+  } else if (slope > 0.30 || height > 16.8) {
+    zone = 'cliff';
+  } else if (height > 10.5 || creek.wetness > 0.22) {
+    zone = 'moss';
   } else {
-    name = 'grass';
+    zone = 'grass';
   }
 
-  return { name, height, slope, normal };
+  return { zone, height, slope, normal, creekWetness: creek.wetness, pathMask, inTidePool: tp.inPool };
+}
+
+/**
+ * Returns classic biome info for backwards-compatible vertex/prop queries and unit tests.
+ */
+export function getBiome(x, z) {
+  const info = getSurfaceZone(x, z);
+  let name = info.zone;
+  if (name === 'wetSand' || name === 'drySand') name = 'sand';
+  else if (name === 'moss' || name === 'footpath' || name === 'creek') name = 'grass';
+  else if (name === 'cliff' || name === 'tidePool') name = 'rock';
+
+  return { name, zone: info.zone, height: info.height, slope: info.slope, normal: info.normal };
 }
 
 /**
  * Gerstner-like wave parameters shared between GLSL ocean shader and CPU buoyancy.
  */
 export const WAVE_COMPONENTS = Object.freeze([
-  { dirX: 0.86, dirZ: 0.51, amp: 0.26, freq: 0.085, speed: 1.05 },
-  { dirX: -0.45, dirZ: 0.89, amp: 0.17, freq: 0.135, speed: 1.38 },
-  { dirX: 0.28, dirZ: -0.96, amp: 0.11, freq: 0.21, speed: 1.75 },
-  { dirX: -0.91, dirZ: -0.41, amp: 0.07, freq: 0.31, speed: 2.2 },
+  { dirX: 0.86, dirZ: 0.51, amp: 0.24, freq: 0.088, speed: 1.05 },
+  { dirX: -0.45, dirZ: 0.89, amp: 0.16, freq: 0.14, speed: 1.38 },
+  { dirX: 0.28, dirZ: -0.96, amp: 0.1, freq: 0.215, speed: 1.75 },
+  { dirX: -0.91, dirZ: -0.41, amp: 0.065, freq: 0.32, speed: 2.2 },
 ]);
 
 /**
@@ -270,28 +662,51 @@ export function getWaveHeight(x, z, time, terrainHeight = null) {
 }
 
 /**
- * Bakes normalized terrain height data into a Uint8Array (size x size x 4)
- * for sampling exact water depth and shoreline foam in the GLSL ocean shader.
- * Height range [-12, 28] maps to [0, 255] in the R channel.
+ * Bakes high-resolution island bathymetry & coastal metadata into an RGBA Uint8Array:
+ * - R: normalized terrain + sea-arch-pier height in [minH, maxH] -> [0, 255]
+ * - G: creek outflow foam plume mask -> [0, 255]
+ * - B: coastal rockiness / cliff surf factor (high near sea arch piers, cliffs & stacks) -> [0, 255]
+ * - A: 255
  */
 export function bakeIslandHeightField(size = 256, worldSpan = ISLAND_WORLD_SPAN) {
   const data = new Uint8Array(size * size * 4);
   const half = worldSpan * 0.5;
   const minH = -12;
-  const maxH = 28;
+  const maxH = 30;
   const invRange = 1 / (maxH - minH);
+  const arch = getSeaArchInfo();
 
   for (let iz = 0; iz < size; iz += 1) {
     const z = ((iz + 0.5) / size) * worldSpan - half;
     for (let ix = 0; ix < size; ix += 1) {
       const x = ((ix + 0.5) / size) * worldSpan - half;
-      const h = getIslandHeight(x, z);
-      const norm = clamp((h - minH) * invRange, 0, 1);
-      const byte = Math.round(norm * 255);
+      let h = getIslandHeight(x, z);
+
+      // Stamp Sea Arch rock piers into bathymetry so ocean waves & foam hug both piers cleanly
+      // while keeping the central sea arch tunnel open for flowing water!
+      const dPierA = Math.hypot(x - arch.pierA.x, z - arch.pierA.z);
+      const dPierB = Math.hypot(x - arch.pierB.x, z - arch.pierB.z);
+      const pierA = 1 - smoothstep(arch.pierRadius * 0.55, arch.pierRadius * 1.45, dPierA);
+      const pierB = 1 - smoothstep(arch.pierRadius * 0.55, arch.pierRadius * 1.45, dPierB);
+      const pierMask = Math.max(pierA, pierB);
+      if (pierMask > 0.01) {
+        h = Math.max(h, lerp(-2.5, 2.6, pierMask));
+      }
+
+      // Creek outflow plume extending gently into the crescent lagoon
+      const dMouth = Math.hypot((x - LANDMARKS.streamMouth.x) * 0.9, (z - (LANDMARKS.streamMouth.z + 1.4)) * 0.65);
+      const creekPlume = 1 - smoothstep(0.9, 5.2, dMouth);
+
+      // Rocky shore mask (higher around cliffs, stacks, tide pools, and sea arch piers)
+      const normal = getIslandNormal(x, z, 0.75);
+      const slope = 1 - normal[1];
+      const rockiness = clamp(smoothstep(0.16, 0.34, slope) + pierMask * 0.95, 0, 1);
+
+      const normH = clamp((h - minH) * invRange, 0, 1);
       const idx = (iz * size + ix) * 4;
-      data[idx] = byte;
-      data[idx + 1] = byte;
-      data[idx + 2] = byte;
+      data[idx] = Math.round(normH * 255);
+      data[idx + 1] = Math.round(clamp(creekPlume, 0, 1) * 255);
+      data[idx + 2] = Math.round(rockiness * 255);
       data[idx + 3] = 255;
     }
   }
