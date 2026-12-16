@@ -10,6 +10,7 @@ import {
 import { CAMERA_PRESETS } from './data/cameras.js';
 import {
   computeEffectiveDpr,
+  computeRenderPixelRatio,
   createAdaptiveQualityController,
   detectQualityTier,
   getQualityConfig,
@@ -45,7 +46,8 @@ function initApp() {
   const quality = getQualityConfig(initialTier);
   const adaptiveQuality = createAdaptiveQualityController(quality);
   const baseResScale = quality.defaultResolutionScale ?? 1.0;
-  let activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, baseResScale);
+  const cappedDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, 1.0);
+  let activeDpr = computeRenderPixelRatio(window.devicePixelRatio || 1, quality, baseResScale, 1.0);
 
   // ---- Renderer Setup (ACESFilmic + PCFSoftShadowMap + Quality-Capped DPR) ----
   const renderer = new THREE.WebGLRenderer({
@@ -254,7 +256,7 @@ function initApp() {
     camera.aspect = aspect;
     cameraRig.setAspect(aspect);
     camera.updateProjectionMatrix();
-    activeDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, baseResScale * dprScale);
+    activeDpr = computeRenderPixelRatio(window.devicePixelRatio || 1, quality, baseResScale, dprScale);
     renderer.setPixelRatio(activeDpr);
     renderer.setSize(w, h, false);
     postProcessing.setSize(w, h, activeDpr);
@@ -377,17 +379,35 @@ function initApp() {
     getAudioState: () => soundEngine.getState(),
     toggleAudio: () => soundEngine.toggleMute(),
     getHudDebugState: () => hud.getDebugState(),
+    setInspectView: ({ position, target, fov = 45 } = {}) => {
+      if (!position || !target) return false;
+      cameraRig.setFreeView(position, target, fov);
+      return true;
+    },
     getQualityInfo: () => ({
       tier: quality.tier,
-      dpr: activeDpr,
+      dpr: Number(activeDpr.toFixed(3)),
+      deviceDpr: window.devicePixelRatio || 1,
+      cappedDpr: Number(cappedDpr.toFixed(3)),
+      resolutionScale: Number((baseResScale * adaptiveQuality.getState().dprScale).toFixed(3)),
       defaultResolutionScale: baseResScale,
+      adaptiveDprScale: adaptiveQuality.getState().dprScale,
+      drawingBuffer: `${canvas.width}x${canvas.height}`,
       terrainSegments: quality.terrainSegments,
       shadowMapSize: quality.shadowMapSize,
       textureSize: quality.textureSize,
       postProcessing: postProcessing.enabled,
       bloom: postProcessing.bloomEnabled,
       initDurationMs,
+      forge: textures.getForgeStatus ? textures.getForgeStatus() : null,
     }),
+    resetPerfMetrics: () => {
+      frameHistoryIdx = 0;
+      frameHistoryCount = 0;
+      fpsFrameCount = 0;
+      fpsWindowStart = performance.now();
+      measuredFps = 0;
+    },
     getPerfMetrics: () => {
       if (frameHistoryCount === 0) {
         return { samples: 0, avgFps: measuredFps, p95Ms: 0, onePercentLowFps: measuredFps, initDurationMs };
@@ -417,6 +437,10 @@ function initApp() {
         textures: renderer.info.memory.textures,
         pointLights,
         fov: Number(camera.fov.toFixed(1)),
+        drawingBufferWidth: canvas.width,
+        drawingBufferHeight: canvas.height,
+        cssWidth: window.innerWidth,
+        cssHeight: window.innerHeight,
       };
     },
   };

@@ -11,6 +11,7 @@ export const ARCH_METRICS = Object.freeze({
   RISER_MIN: 0.14,       // Minimum ergonomic riser height (m)
   RISER_MAX: 0.19,       // Maximum ergonomic riser height (m)
   TREAD: 0.28,           // Target step tread depth (m)
+  TREAD_MIN: 0.28,       // Minimum valid stair tread depth (m)
   MIN_STAIR_WIDTH: 1.15, // Minimum comfortable single/passable stair width (m)
   MIN_LANDING_DEPTH: 1.0,// Minimum stair landing depth (m)
   RAIL_HEIGHT: 1.05,     // Guardrail / handrail top height above deck or tread nose (m)
@@ -56,6 +57,76 @@ export function computeStairFlight(
   const totalRun = stepCount * tread;
   const slopeDeg = (Math.atan2(absRise, Math.max(totalRun, 1e-4)) * 180) / Math.PI;
   return { stepCount, riser, tread, totalRun, slopeDeg };
+}
+
+/**
+ * Plans a straight stair flight from real geometry (vertical rise + horizontal run).
+ * Step count is derived automatically so that every riser stays within
+ * [RISER_MIN, RISER_MAX] and every tread is >= TREAD_MIN.
+ * Returns { feasible: false, reason } when the run is too short for the rise
+ * (i.e. the segment is too steep and must be re-routed or split with a landing).
+ */
+export function planStairFlight(
+  startY,
+  endY,
+  runDist,
+  {
+    targetRiser = ARCH_METRICS.RISER,
+    treadMin = ARCH_METRICS.TREAD_MIN,
+    riserMin = ARCH_METRICS.RISER_MIN,
+    riserMax = ARCH_METRICS.RISER_MAX,
+    maxSteps = 40,
+  } = {},
+) {
+  const rise = Math.abs((Number.isFinite(endY) ? endY : 0) - (Number.isFinite(startY) ? startY : 0));
+  const run = Math.hypot(Number.isFinite(runDist) ? runDist : 0, 0);
+  if (rise < 0.05) {
+    return { feasible: true, stepCount: 0, stepRise: 0, stepRun: run, totalRun: 0, slopeDeg: 0, rise };
+  }
+  if (!(run > 0)) {
+    return { feasible: false, reason: 'zero-run', rise, run, stepCount: 0, stepRise: 0, stepRun: 0, slopeDeg: 90 };
+  }
+  const minStepsByRiser = Math.max(1, Math.ceil(rise / (riserMax + 1e-9)));
+  const maxStepsByRiser = Math.floor(rise / (riserMin - 1e-9));
+  const maxStepsByRun = Math.floor((run + 1e-6) / treadMin);
+  const maxAllowed = Math.min(maxSteps, maxStepsByRiser, maxStepsByRun);
+  if (minStepsByRiser > maxAllowed) {
+    const reason = maxStepsByRun < minStepsByRiser ? 'run-too-short-for-riser' : 'rise-out-of-ergonomic-range';
+    const requiredRun = minStepsByRiser * treadMin;
+    return {
+      feasible: false,
+      reason,
+      rise,
+      run,
+      requiredRun,
+      minSteps: minStepsByRiser,
+      maxStepsByRun,
+      slopeDeg: (Math.atan2(rise, run) * 180) / Math.PI,
+    };
+  }
+
+  // Choose the step count in the valid window whose riser is closest to targetRiser.
+  let stepCount = minStepsByRiser;
+  let bestErr = Infinity;
+  for (let n = minStepsByRiser; n <= maxAllowed; n += 1) {
+    const err = Math.abs(rise / n - targetRiser);
+    if (err < bestErr - 1e-9) {
+      bestErr = err;
+      stepCount = n;
+    }
+  }
+  const stepRise = rise / stepCount;
+  const stepRun = run / stepCount;
+  return {
+    feasible: true,
+    stepCount,
+    stepRise,
+    stepRun,
+    totalRun: run,
+    slopeDeg: (Math.atan2(rise, run) * 180) / Math.PI,
+    rise,
+    run,
+  };
 }
 
 /**

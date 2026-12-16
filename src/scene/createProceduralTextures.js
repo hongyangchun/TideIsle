@@ -509,6 +509,15 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
     awning,
     fishingNet,
     mistSprite,
+    getForgeStatus: () => ({
+      ...forge.getStatus(),
+      // Include the remaining Canvas/procedural textures in total GPU estimate where known
+      bootstrapExtraBytes:
+        (palmBark.map.image?.width || 0) * (palmBark.map.image?.height || 0) * 4 +
+        (palmBark.normalMap.image?.width || 0) * (palmBark.normalMap.image?.height || 0) * 4 +
+        256 * 256 * 4 * 2 +
+        96 * 96 * 4,
+    }),
     dispose,
   };
 }

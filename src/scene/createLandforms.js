@@ -146,7 +146,7 @@ function createSeaArch(textures, disposables) {
       }
 
       positions.push(px, py, pz);
-      uvs.push(t * 5.0, (j / radialSegs) * 2.5);
+      uvs.push(t * 3.2, (j / radialSegs) * 1.8);
 
       // Per-vertex geological tint: wet dark tidal collar -> sunlit coastal slate & ochre -> mossy crown
       const strataCol = Math.sin(py * 2.1 + n1 * 2.4) * 0.5 + 0.5;
@@ -194,7 +194,7 @@ function createSeaArch(textures, disposables) {
     vertexColors: true,
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(0.72, 0.72),
     roughnessMap: textures.rock.roughnessMap,
     aoMap: textures.rock.aoMap || null,
     aoMapIntensity: 0.72,
@@ -230,7 +230,7 @@ function createSeaArch(textures, disposables) {
     color: '#9c9487',
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(0.66, 0.66),
     roughnessMap: textures.rock.roughnessMap,
     aoMap: textures.rock.aoMap || null,
     aoMapIntensity: 0.72,
@@ -274,7 +274,7 @@ function createHeroRockFormations(textures, disposables) {
     color: '#9e978b',
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(0.68, 0.68),
     roughnessMap: textures.rock.roughnessMap,
     aoMap: textures.rock.aoMap || null,
     aoMapIntensity: 0.74,
@@ -296,7 +296,7 @@ function createHeroRockFormations(textures, disposables) {
     color: '#5b6166',
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.62, 0.62),
     roughnessMap: textures.rock.roughnessMap,
     aoMap: textures.rock.aoMap || null,
     aoMapIntensity: 0.65,
@@ -376,6 +376,7 @@ function createHeroRockFormations(textures, disposables) {
   const rimCountPerPool = 13;
   const totalRimRocks = TIDE_POOLS.length * rimCountPerPool;
   const rimInst = new THREE.InstancedMesh(rimRockGeo, wetRimMat, totalRimRocks);
+  disposables.push(rimInst);
   rimInst.castShadow = true;
   rimInst.receiveShadow = true;
   const rimDummy = new THREE.Object3D();

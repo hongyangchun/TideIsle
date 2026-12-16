@@ -117,7 +117,8 @@ function createAdaptiveTerrainGeometry(segments) {
       const duneBand = smoothstep(1.05, 1.55, baseY) * (1 - smoothstep(2.15, 2.65, baseY));
       const dWave = Math.sin(x * 0.42 + z * 0.31 + fbm2D(x * 0.14, z * 0.14, 2) * 2.2);
       const asym = Math.max(0, dWave + 0.3 * Math.sin(dWave * 2.0));
-      visualY += asym * 0.13 * duneBand;
+      // Keep micro-dune subtle (≤0.07m) so surface props sampled via getIslandHeight never visibly hover/bury
+      visualY += asym * 0.07 * duneBand;
     }
 
     xs[i] = x;

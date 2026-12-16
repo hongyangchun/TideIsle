@@ -385,7 +385,7 @@ function createClouds() {
     uniforms.uSunDir.value.set(lightDir[0], lightDir[1], lightDir[2]);
   }
 
-  return { mesh: instanced, update, dispose: () => { geo.dispose(); mat.dispose(); } };
+  return { mesh: instanced, update, dispose: () => { instanced.dispose(); geo.dispose(); mat.dispose(); } };
 }
 
 export function createSky() {

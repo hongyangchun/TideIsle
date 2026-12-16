@@ -4,8 +4,26 @@ import {
   ARCH_METRICS,
   computePilingMetrics,
   computeRailingPostCount,
-  computeStairFlight,
+  planStairFlight,
 } from '../data/architectureMetrics.js';
+
+// Development / QA geometry registry: records every generated stair flight and landing pad so
+// scene-level tests can assert real riser/tread/landing geometry (not just pure helpers).
+const sceneGeometryLog = {
+  stairs: [],
+  pads: [],
+  railings: [],
+};
+
+export function resetSceneGeometryLog() {
+  sceneGeometryLog.stairs.length = 0;
+  sceneGeometryLog.pads.length = 0;
+  sceneGeometryLog.railings.length = 0;
+}
+
+export function getSceneGeometryLog() {
+  return sceneGeometryLog;
+}
 
 /**
  * Grounds a vertical post/column at world (wx, wz) from `getIslandHeight(wx, wz) - embed`
@@ -52,12 +70,34 @@ export function createGroundedPost(
 }
 
 /**
+ * Computes a landing/platform top elevation safely above every terrain corner of its footprint
+ * (default clearance 0.12m) so platforms are never buried into the hillside.
+ */
+export function getPadTopY(x, z, width = 1.4, depth = 1.3, yaw = 0, clearance = 0.12) {
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  let maxGround = getIslandHeight(x, z);
+  for (const sx of [-hw, 0, hw]) {
+    for (const sz of [-hd, 0, hd]) {
+      const wx = x + sx * cosY + sz * sinY;
+      const wz = z - sx * sinY + sz * cosY;
+      const gh = getIslandHeight(wx, wz);
+      if (gh > maxGround) maxGround = gh;
+    }
+  }
+  return maxGround + clearance;
+}
+
+/**
  * Builds a solidly grounded rectangular stone or timber landing platform centered at world (x, z)
  * with top surface at `topY` and foundation skirt extending below surrounding terrain (zero float).
  */
 export function createLandingPad(
   parent,
   {
+    name = 'landing-pad',
     x,
     z,
     topY,
@@ -77,13 +117,16 @@ export function createLandingPad(
   const hd = depth * 0.5;
 
   // Sample all 4 corners + center so foundation reaches below the lowest downhill corner
-  let minGround = getIslandHeight(x, z);
+  const centerGround = getIslandHeight(x, z);
+  let minGround = centerGround;
+  let maxGround = centerGround;
   for (const sx of [-hw, hw]) {
     for (const sz of [-hd, hd]) {
       const wx = x + sx * cosY + sz * sinY;
       const wz = z - sx * sinY + sz * cosY;
       const gh = getIslandHeight(wx, wz);
       if (gh < minGround) minGround = gh;
+      if (gh > maxGround) maxGround = gh;
     }
   }
 
@@ -109,6 +152,21 @@ export function createLandingPad(
   landingGroup.add(cap);
 
   parent.add(landingGroup);
+  sceneGeometryLog.pads.push({
+    name,
+    x,
+    z,
+    topY,
+    width,
+    depth,
+    yaw,
+    bottomY,
+    centerGround,
+    minGround,
+    maxGround,
+    aboveCenter: topY - centerGround,
+    aboveMaxCorner: topY - maxGround,
+  });
   return landingGroup;
 }
 
@@ -184,6 +242,11 @@ export function createRailingRun(
   }
 
   parent.add(rGroup);
+  sceneGeometryLog.railings.push({
+    start: { x: pStart.x, y: pStart.y, z: pStart.z },
+    end: { x: pEnd.x, y: pEnd.y, z: pEnd.z },
+    height,
+  });
   return rGroup;
 }
 
@@ -199,6 +262,7 @@ export function createRailingRun(
 export function createStoneStairFlight(
   parent,
   {
+    name = 'unnamed-stair',
     startX,
     startZ,
     startY,
@@ -206,7 +270,6 @@ export function createStoneStairFlight(
     endZ,
     endY,
     width = 1.35,
-    stepCount = null,
     mats,
     geos,
     stepMat = null,
@@ -222,13 +285,28 @@ export function createStoneStairFlight(
   const dz = endZ - startZ;
   const runDist = Math.hypot(dx, dz);
   const rise = endY - startY;
-  if (runDist < 0.25) return null;
 
-  const flight = computeStairFlight(rise);
-  const count = stepCount || Math.max(2, flight.stepCount || Math.round(runDist / ARCH_METRICS.TREAD));
+  // Always derive step count from real rise + horizontal run; reject infeasible geometry loudly
+  // instead of silently building 45–80° micro-steps or overlapping treads.
+  const flight = planStairFlight(startY, endY, runDist);
+  if (!flight.feasible) {
+    throw new Error(
+      `[createStoneStairFlight] Invalid stair flight "${name}": rise=${rise.toFixed(3)}m run=${runDist.toFixed(3)}m ` +
+        `(${flight.reason}, need >=${(flight.requiredRun || 0).toFixed(2)}m run for ${flight.minSteps || '?'} steps)`,
+    );
+  }
+  const count = flight.stepCount;
+  if (count < 1) return null;
   const yaw = Math.atan2(dx, dz);
-  const stepRun = runDist / count;
-  const stepRise = rise / count;
+  const stepRun = flight.stepRun;
+  const absStepRise = flight.stepRise;
+  const signedStepRise = rise >= 0 ? absStepRise : -absStepRise;
+  const stepSlope = stepRun > 0 ? absStepRise / stepRun : 99;
+  if (Math.abs(stepSlope - 0) > 0 && (absStepRise < ARCH_METRICS.RISER_MIN - 1e-6 || absStepRise > ARCH_METRICS.RISER_MAX + 1e-6 || stepRun < ARCH_METRICS.TREAD_MIN - 1e-6)) {
+    throw new Error(
+      `[createStoneStairFlight] "${name}" violates stair module: riser=${absStepRise.toFixed(3)} tread=${stepRun.toFixed(3)}`,
+    );
+  }
 
   const stairGroup = new THREE.Group();
   const treadMat = stepMat || mats.stoneTrim;
@@ -243,20 +321,21 @@ export function createStoneStairFlight(
 
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
+  const recordedSteps = [];
 
   for (let i = 0; i < count; i += 1) {
     const tMid = (i + 0.5) / count;
     const cx = startX + dx * tMid;
     const cz = startZ + dz * tMid;
-    // Step top sits cleanly at the higher edge of each step slice
-    const topY = rise >= 0 ? startY + (i + 1) * stepRise : startY + i * stepRise;
+    // Unified tread formula for ascending & descending flights: upper/lower deck flush at end.
+    const topY = startY + (i + 1) * signedStepRise;
 
     // Sample left, center, right terrain so step foundation always buries deeply into downhill side
     const gC = getIslandHeight(cx, cz);
     const gL = getIslandHeight(cx - rx * (width * 0.55), cz - rz * (width * 0.55));
     const gR = getIslandHeight(cx + rx * (width * 0.55), cz + rz * (width * 0.55));
     const minG = Math.min(gC, gL, gR);
-    const bottomY = Math.min(minG - embed, topY - Math.abs(stepRise) - 0.28);
+    const bottomY = Math.min(minG - embed, topY - absStepRise - 0.28);
     const blockH = Math.max(0.24, topY - bottomY);
 
     // Solid grounded riser/skirt block
@@ -276,6 +355,18 @@ export function createStoneStairFlight(
     tread.castShadow = true;
     tread.receiveShadow = true;
     stairGroup.add(tread);
+
+    recordedSteps.push({
+      centerX: cx,
+      centerZ: cz,
+      topY,
+      groundY: gC,
+      buriedBy: Math.max(0, gC - topY),
+      bottomY,
+      width,
+      stepRun,
+      yaw,
+    });
   }
 
   // Optional flanking stone cheek walls (stepped coping along both sides of staircase)
@@ -329,7 +420,26 @@ export function createStoneStairFlight(
   }
 
   parent.add(stairGroup);
-  return { group: stairGroup, stepCount: count, yaw, cosY, sinY };
+  sceneGeometryLog.stairs.push({
+    name,
+    startX,
+    startZ,
+    startY,
+    endX,
+    endZ,
+    endY,
+    width,
+    horizontalRun: runDist,
+    rise,
+    stepCount: count,
+    stepRise: absStepRise,
+    stepRun,
+    slopeDeg: flight.slopeDeg,
+    yaw,
+    steps: recordedSteps,
+    maxBuriedBy: recordedSteps.reduce((m, s) => Math.max(m, s.buriedBy), 0),
+  });
+  return { group: stairGroup, stepCount: count, stepRise: absStepRise, stepRun, slopeDeg: flight.slopeDeg, yaw, cosY, sinY };
 }
 
 /**
@@ -385,7 +495,41 @@ export function createTrailLampPost(parent, { x, z, yaw = 0, mats, geos }) {
 /**
  * Builds a grounded wooden coastal directional signpost at a trail junction.
  */
-export function createWoodenSignpost(parent, { x, z, boards = [], mats, geos }) {
+function createSignboardTexture(label, arrow) {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#b08a5d';
+  ctx.fillRect(0, 0, 256, 64);
+  // Wood grain streaks
+  ctx.strokeStyle = 'rgba(58,40,24,0.22)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 5; i += 1) {
+    ctx.beginPath();
+    ctx.moveTo(0, 8 + i * 12);
+    ctx.bezierCurveTo(70, 5 + i * 12, 170, 11 + i * 12, 256, 7 + i * 12);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(34,24,16,0.55)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, 252, 60);
+  ctx.fillStyle = '#241a12';
+  ctx.font = 'bold 25px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const text = `${arrow ? `${arrow} ` : ''}${label || ''}`.trim();
+  ctx.fillText(text, 128, 34);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createWoodenSignpost(parent, { x, z, boards = [], mats, geos, disposables = null }) {
   const groundY = getIslandHeight(x, z);
   const sg = new THREE.Group();
   sg.position.set(x, groundY, z);
@@ -402,8 +546,15 @@ export function createWoodenSignpost(parent, { x, z, boards = [], mats, geos }) 
   sg.add(pad, post);
 
   boards.forEach((b, idx) => {
-    const board = new THREE.Mesh(geos.unitBox, mats.plankLight);
-    board.scale.set(0.78, 0.18, 0.045);
+    const tex = createSignboardTexture(b.label || 'Trail', b.arrow || '');
+    const boardMat = tex
+      ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.0 })
+      : mats.plankLight;
+    if (tex) {
+      if (disposables) disposables.push(tex, boardMat);
+    }
+    const board = new THREE.Mesh(geos.unitBox, boardMat);
+    board.scale.set(0.86, 0.21, 0.055);
     const y = 1.96 - idx * 0.26;
     const yaw = b.yaw || 0;
     board.position.set(Math.cos(yaw) * 0.22, y, -Math.sin(yaw) * 0.22);

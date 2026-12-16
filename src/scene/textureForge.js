@@ -608,11 +608,16 @@ function generateRockArrays(size, seed = 1101, variant = 0) {
     for (let x = 0; x < size; x += 1) {
       const u = x / size;
       const warp = tileWarpedFbm(u, v, 4, 4, 7, 0.075, seed + 17);
-      // Voronoi rock fracture blocks
-      const wMacro = tileWorley(u, v, 5, 5, seed + 59, 0.88);
-      const wMid = tileWorley(u, v, 11, 9, seed + 137, 0.85);
-      const jointCrack = 1.0 - smoothstepVal(0.015, 0.085, wMacro.edge);
-      const microCrack = 1.0 - smoothstepVal(0.01, 0.055, wMid.edge);
+      const warpX = (tileFbm(u, v, 3, 3, 3, seed + 401) - 0.5) * 0.12;
+      const warpY = (tileFbm(u, v, 3, 3, 3, seed + 809) - 0.5) * 0.12;
+      const wu = u + warpX - Math.floor(u + warpX);
+      const wv = v + warpY - Math.floor(v + warpY);
+      // Soft domain-warped rock fracture blocks (no hard black Voronoi wireframe)
+      const wMacro = tileWorley(wu, wv, 4, 4, seed + 59, 0.88);
+      const wMid = tileWorley(wu, wv, 8, 7, seed + 137, 0.85);
+      const jointMask = 0.62 + 0.38 * warp;
+      const jointCrack = (1.0 - smoothstepVal(0.0, 0.16, wMacro.edge)) * jointMask;
+      const microCrack = (1.0 - smoothstepVal(0.0, 0.13, wMid.edge)) * 0.55;
 
       // Tilted, non-repeating geological strata (breaks regular horizontal rings)
       const tiltedCoord = v + u * dip + warp * 0.24 + (wMacro.cellHash - 0.5) * 0.09;
@@ -622,7 +627,7 @@ function generateRockArrays(size, seed = 1101, variant = 0) {
 
       const blockFacet = clamp(0.45 + wMacro.cellHash * 0.25 + (1 - wMacro.f1) * 0.30, 0, 1);
       const h = clamp(
-        blockFacet * 0.40 + strataA * 0.24 + strataB * 0.10 + micro * 0.26 - jointCrack * 0.42 - microCrack * 0.18,
+        blockFacet * 0.42 + strataA * 0.24 + strataB * 0.10 + micro * 0.26 - jointCrack * 0.20 - microCrack * 0.08,
         0,
         1,
       );
@@ -630,7 +635,7 @@ function generateRockArrays(size, seed = 1101, variant = 0) {
       heights[i] = h;
 
       // Natural coastal basalt-slate with muted warm mineral veins & subtle lichen/salt flecks
-      const shade = lerp(0.42, 0.78, h * 0.65 + blockFacet * 0.35);
+      const shade = lerp(0.46, 0.80, h * 0.65 + blockFacet * 0.35);
       const warmVein = smoothstepVal(0.72, 0.94, strataA * 0.65 + strataB * 0.35);
       let r = shade * lerp(0.92, 1.09, warmVein);
       let g = shade * lerp(0.94, 1.02, warmVein);
@@ -642,8 +647,8 @@ function generateRockArrays(size, seed = 1101, variant = 0) {
       g = lerp(g, 0.69, lichen * 0.25);
       b = lerp(b, 0.56, lichen * 0.18);
 
-      // Deep shadowed rock crevices
-      const crackDark = 1.0 - jointCrack * 0.52 - microCrack * 0.24;
+      // Soft shadowed rock crevices (kept subtle: 0.24 joint + 0.10 micro darkening max)
+      const crackDark = 1.0 - jointCrack * 0.24 - microCrack * 0.10;
       r *= crackDark;
       g *= crackDark;
       b *= crackDark;
@@ -738,6 +743,7 @@ export function createContactShadowDecals(placements, contactShadowTex, disposab
   disposables.push(geo, mat);
 
   const inst = new THREE.InstancedMesh(geo, mat, placements.length);
+  disposables.push(inst);
   inst.name = name;
   inst.renderOrder = 0;
 
@@ -752,7 +758,8 @@ export function createContactShadowDecals(placements, contactShadowTex, disposab
   for (let i = 0; i < placements.length; i += 1) {
     const p = placements[i];
     const groundY = p.y !== undefined && p.y !== null ? p.y : getIslandHeight(p.x, p.z);
-    const n = getIslandNormal(p.x, p.z, 0.65);
+    // Larger decals sample a wider terrain footprint so they tilt to the average slope instead of hovering.
+    const n = getIslandNormal(p.x, p.z, Math.max(0.65, Math.max(p.rx, p.rz || p.rx) * 0.35));
     normalVec.set(n[0], n[1], n[2]).normalize();
     quatAlign.setFromUnitVectors(up, normalVec);
     quatYaw.setFromAxisAngle(up, p.yaw || 0);
@@ -926,14 +933,20 @@ export function enhanceMaterial(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         {
-          vec3 wn = abs(normalize(vForgeWorldNormal));
-          vec2 dUv = wn.y > 0.65
+          vec3 wn = normalize(vForgeWorldNormal);
+          vec3 an = abs(wn);
+          vec2 dUv = an.y > 0.6
             ? vForgeWorldPos.xz
-            : (wn.x > wn.z ? vForgeWorldPos.zy : vForgeWorldPos.xy);
+            : (an.x > an.z ? vForgeWorldPos.zy : vForgeWorldPos.xy);
           vec3 dN1 = texture2D(uForgeDetailMap, dUv * uForgeDetailScale).xyz * 2.0 - 1.0;
           vec3 dN2 = texture2D(uForgeDetailMap, dUv * (uForgeDetailScale * 2.31) + vec2(0.37, 0.61)).xyz * 2.0 - 1.0;
           float wetDamp = 1.0 - forgeWetMask * 0.6;
-          vec3 detailWorld = vec3((dN1.x + dN2.x * 0.5) * uForgeDetailStrength * wetDamp, 0.0, (dN1.y + dN2.y * 0.5) * uForgeDetailStrength * wetDamp);
+          // Build a proper world tangent basis from the world normal so detail normals
+          // tilt correctly on vertical walls as well as flat ground.
+          vec3 tW = normalize(cross(an.y > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), wn));
+          vec3 bW = cross(wn, tW);
+          vec2 dXY = (dN1.xy + dN2.xy * 0.5) * uForgeDetailStrength * wetDamp;
+          vec3 detailWorld = tW * dXY.x + bW * dXY.y;
           normal = normalize(normal + mat3(viewMatrix) * detailWorld);
         }`,
       );
@@ -944,7 +957,36 @@ export function enhanceMaterial(
 }
 
 // ============================================================================
-// TextureForge Lite Factory (512^2 Default + Up to 2 Hero 1024^2 Async Upgrade)
+// Worker Job Descriptors (pure, structured-clone friendly raw pixel arrays)
+// ============================================================================
+
+const FORGE_JOB_DEFS = Object.freeze({
+  plaster: { generate: (size) => generatePlasterArrays(size, 601, 0), normalStrength: 1.9, aoGain: 1.8 },
+  wood: { generate: (size) => generateWoodArrays(size, 701, 0), normalStrength: 2.5, aoGain: 2.2 },
+  roofTiles: { generate: (size) => generateRoofTileArrays(size, 801), normalStrength: 3.6, aoGain: 2.6 },
+  masonry: { generate: (size) => generateMasonryArrays(size, 901), normalStrength: 3.9, aoGain: 2.8 },
+  sand: { generate: (size) => generateSandArrays(size, 1001), normalStrength: 2.4, aoGain: 1.6 },
+  rock: { generate: (size) => generateRockArrays(size, 1101, 0), normalStrength: 2.7, aoGain: 2.8 },
+});
+
+/**
+ * Executes one texture-forge upgrade job and returns transferable raw arrays.
+ * Shared by the Web Worker (so generation never blocks the main thread) and tests.
+ */
+export function computeForgeJobData(name, size, { albedoOnly = false } = {}) {
+  const def = FORGE_JOB_DEFS[name];
+  if (!def) throw new Error(`Unknown textureForge job: ${name}`);
+  const arr = def.generate(size);
+  if (albedoOnly) {
+    return { mode: 'albedo', albedo: arr.albedo };
+  }
+  const normal = deriveNormalData(arr.heights, size, def.normalStrength);
+  const orm = deriveOrmData(arr.heights, arr.roughArr, size, { aoGain: def.aoGain, metalness: 0.02 });
+  return { mode: 'bundle', albedo: arr.albedo, normal, orm };
+}
+
+// ============================================================================
+// TextureForge Lite Factory (256^2 Boot -> Web Worker 512^2 Upgrades + 1 Hero 1024^2 Rock Albedo)
 // ============================================================================
 
 /**
@@ -957,9 +999,11 @@ export function enhanceMaterial(
  * - low: 256^2, anisotropy 2
  */
 export function createTextureForge({ quality = null, renderer = null, synchronous = false } = {}) {
+  const bootT0 = typeof performance !== 'undefined' && performance.now ? performance.now() : 0;
   const tier = quality?.tier || 'high';
   const targetSize = quality?.textureSize || (tier === 'low' ? 256 : 512);
-  const heroSize = quality?.heroTextureSize || (tier === 'high' ? 1024 : targetSize);
+  // Only ONE hero 1024^2 albedo (rock) is upgraded on High tier to stay inside the +32MB GPU budget.
+  const heroSize = tier === 'high' ? (quality?.heroTextureSize || 1024) : targetSize;
   const maxGpuAniso = renderer?.capabilities?.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 8;
   const anisotropy = Math.min(quality?.anisotropy || (tier === 'low' ? 2 : 4), maxGpuAniso);
 
@@ -1018,7 +1062,7 @@ export function createTextureForge({ quality = null, renderer = null, synchronou
 
   const rockArr = generateRockArrays(bootSize, 1101, 0);
   const rock = buildPbrBundle(rockArr.albedo, rockArr.heights, rockArr.roughArr, bootSize, {
-    normalStrength: 3.8,
+    normalStrength: 2.7,
     aoGain: 2.8,
     anisotropy,
   });
@@ -1026,68 +1070,119 @@ export function createTextureForge({ quality = null, renderer = null, synchronou
   const detailNormal = createDetailNormalMap(tier === 'low' ? 128 : 256, anisotropy);
   const contactShadow = createContactShadowTexture(128);
 
-  // Idle-sliced progressive upgrade: 6 hero bundles to 512^2 + up to 2 hero albedo maps (rock, masonry) to 1024^2
-  let disposed = false;
-  const pendingTimers = [];
-  let pendingUpgrades = 0;
+  const perfNow = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+  const bootMs = perfNow() - bootT0;
+  const bundles = { plaster, wood, roofTiles, masonry, sand, rock };
 
-  function applyBundleUpgrade(bundle, arr, size, { normalStrength, aoGain }) {
-    const normalData = deriveNormalData(arr.heights, size, normalStrength);
-    const ormData = deriveOrmData(arr.heights, arr.roughArr, size, { aoGain, metalness: 0.02 });
-    bundle.map.image = { data: arr.albedo, width: size, height: size };
-    bundle.map.needsUpdate = true;
-    bundle.normalMap.image = { data: normalData, width: size, height: size };
-    bundle.normalMap.needsUpdate = true;
-    bundle.ormMap.image = { data: ormData, width: size, height: size };
-    bundle.ormMap.needsUpdate = true;
-    bundle.size = size;
+  // Progressive upgrade queue: 6 hero bundles 256^2 -> 512^2 plus ONE hero 1024^2 rock albedo.
+  // Generation runs inside a Vite module Web Worker; the main thread only swaps texture image
+  // references + flags needsUpdate (one tiny GPU upload per message), eliminating 67–289ms jank.
+  const upgradeQueue = [];
+  if (targetSize > bootSize) {
+    for (const name of ['rock', 'sand', 'masonry', 'plaster', 'wood', 'roofTiles']) {
+      upgradeQueue.push({ name, size: targetSize, albedoOnly: false });
+    }
+  }
+  if (heroSize > targetSize) {
+    upgradeQueue.push({ name: 'rock', size: heroSize, albedoOnly: true });
+  }
+  const totalUpgrades = upgradeQueue.length;
+
+  let disposed = false;
+  let pendingUpgrades = 0;
+  let completedUpgrades = 0;
+  let workerGenMs = 0;
+  let upgradeStartMs = 0;
+  let upgradeWallMs = 0;
+  let activeJobId = 0;
+  let jobSeq = 0;
+  let worker = null;
+  let forgeMode = 'none';
+
+  function applyJobResult(name, size, albedoOnly, data) {
+    if (disposed) return;
+    const bundle = bundles[name];
+    if (!bundle) return;
+    if (albedoOnly) {
+      bundle.map.image = { data: data.albedo, width: size, height: size };
+      bundle.map.needsUpdate = true;
+      bundle.albedoSize = size;
+    } else {
+      bundle.map.image = { data: data.albedo, width: size, height: size };
+      bundle.map.needsUpdate = true;
+      bundle.normalMap.image = { data: data.normal, width: size, height: size };
+      bundle.normalMap.needsUpdate = true;
+      bundle.ormMap.image = { data: data.orm, width: size, height: size };
+      bundle.ormMap.needsUpdate = true;
+      bundle.size = size;
+    }
   }
 
-  if (typeof setTimeout === 'function') {
-    const queue = [];
-    if (targetSize > bootSize) {
-      queue.push(
-        () => applyBundleUpgrade(rock, generateRockArrays(targetSize, 1101, 0), targetSize, { normalStrength: 3.8, aoGain: 2.8 }),
-        () => applyBundleUpgrade(sand, generateSandArrays(targetSize, 1001), targetSize, { normalStrength: 2.4, aoGain: 1.6 }),
-        () => applyBundleUpgrade(masonry, generateMasonryArrays(targetSize, 901), targetSize, { normalStrength: 3.9, aoGain: 2.8 }),
-        () => applyBundleUpgrade(plaster, generatePlasterArrays(targetSize, 601, 0), targetSize, { normalStrength: 1.9, aoGain: 1.8 }),
-        () => applyBundleUpgrade(wood, generateWoodArrays(targetSize, 701, 0), targetSize, { normalStrength: 2.5, aoGain: 2.2 }),
-        () => applyBundleUpgrade(roofTiles, generateRoofTileArrays(targetSize, 801), targetSize, { normalStrength: 3.6, aoGain: 2.6 }),
-      );
+  if (synchronous) {
+    forgeMode = 'sync';
+    while (upgradeQueue.length > 0) {
+      const job = upgradeQueue.shift();
+      const data = computeForgeJobData(job.name, job.size, { albedoOnly: job.albedoOnly });
+      applyJobResult(job.name, job.size, job.albedoOnly, data);
+      completedUpgrades += 1;
     }
-    if (heroSize > targetSize) {
-      // Strictly at most 2 individual 1024^2 textures (rock albedo + masonry albedo) on High tier
-      queue.push(
-        () => {
-          const hi = generateRockArrays(heroSize, 1101, 0);
-          rock.map.image = { data: hi.albedo, width: heroSize, height: heroSize };
-          rock.map.needsUpdate = true;
-          rock.size = heroSize;
-        },
-        () => {
-          const hi = generateMasonryArrays(heroSize, 901);
-          masonry.map.image = { data: hi.albedo, width: heroSize, height: heroSize };
-          masonry.map.needsUpdate = true;
-          masonry.size = heroSize;
-        },
-      );
+    pendingUpgrades = 0;
+  } else if (upgradeQueue.length > 0 && typeof Worker === 'function' && typeof URL === 'function') {
+    try {
+      worker = new Worker(new URL('./textureForgeWorker.js', import.meta.url), { type: 'module' });
+      forgeMode = 'worker';
+      pendingUpgrades = upgradeQueue.length;
+      upgradeStartMs = perfNow();
+      const postNextJob = () => {
+        if (disposed || !worker || upgradeQueue.length === 0) {
+          if (upgradeQueue.length === 0 && upgradeWallMs === 0) upgradeWallMs = perfNow() - upgradeStartMs;
+          return;
+        }
+        const job = upgradeQueue.shift();
+        jobSeq += 1;
+        activeJobId = jobSeq;
+        worker.postMessage({ id: jobSeq, name: job.name, size: job.size, albedoOnly: job.albedoOnly });
+      };
+      worker.onmessage = (event) => {
+        if (disposed) return;
+        const msg = event.data || {};
+        if (msg.id !== activeJobId) return;
+        if (msg.error) {
+          // Degrade gracefully: keep the current texture resolution and continue next job
+          completedUpgrades += 1;
+          pendingUpgrades = upgradeQueue.length;
+          postNextJob();
+          return;
+        }
+        applyJobResult(msg.name, msg.size, Boolean(msg.albedoOnly), msg.data);
+        workerGenMs += Number(msg.ms) || 0;
+        completedUpgrades += 1;
+        pendingUpgrades = upgradeQueue.length;
+        if (pendingUpgrades === 0) upgradeWallMs = perfNow() - upgradeStartMs;
+        postNextJob();
+      };
+      worker.onerror = () => {
+        // Worker failed to initialise: stop upgrades cleanly instead of blocking the main thread
+        if (worker) {
+          worker.terminate();
+          worker = null;
+        }
+        upgradeQueue.length = 0;
+        pendingUpgrades = 0;
+        forgeMode = 'fallback-boot';
+      };
+      postNextJob();
+    } catch {
+      worker = null;
+      forgeMode = 'fallback-boot';
+      pendingUpgrades = 0;
+      upgradeQueue.length = 0;
     }
-
-    pendingUpgrades = queue.length;
-    const runNext = () => {
-      if (disposed || queue.length === 0) return;
-      const task = queue.shift();
-      task();
-      pendingUpgrades = queue.length;
-      if (queue.length > 0 && !disposed) {
-        const id = setTimeout(runNext, 45);
-        pendingTimers.push(id);
-      }
-    };
-    if (queue.length > 0) {
-      const id = setTimeout(runNext, 60);
-      pendingTimers.push(id);
-    }
+  } else if (upgradeQueue.length > 0) {
+    // No Worker available: intentionally keep boot-size textures rather than blocking main thread
+    forgeMode = 'fallback-boot';
+    pendingUpgrades = 0;
+    upgradeQueue.length = 0;
   }
 
   function disposeBundle(b) {
@@ -1097,12 +1192,55 @@ export function createTextureForge({ quality = null, renderer = null, synchronou
     if (b.ormMap) b.ormMap.dispose();
   }
 
+  function estimateMemoryBytes() {
+    const bytesFor = (tex) => {
+      const w = tex?.image?.width || 0;
+      const h = tex?.image?.height || 0;
+      // RGBA8 + full mip chain (~1/3 extra)
+      return Math.round(w * h * 4 * (4 / 3));
+    };
+    let total = 0;
+    for (const b of Object.values(bundles)) {
+      total += bytesFor(b.map) + bytesFor(b.normalMap) + bytesFor(b.ormMap);
+    }
+    total += bytesFor(plasterWarm.map) + bytesFor(plasterWarm.normalMap) + bytesFor(plasterWarm.ormMap);
+    total += bytesFor(woodWeathered.map) + bytesFor(woodWeathered.normalMap) + bytesFor(woodWeathered.ormMap);
+    total += bytesFor(detailNormal) + bytesFor(contactShadow);
+    return total;
+  }
+
+  function getStatus() {
+    const textureSizes = {};
+    for (const [k, b] of Object.entries(bundles)) {
+      textureSizes[k] = {
+        albedo: b.map?.image?.width || 0,
+        normal: b.normalMap?.image?.width || 0,
+        orm: b.ormMap?.image?.width || 0,
+      };
+    }
+    return {
+      mode: forgeMode,
+      pending: pendingUpgrades,
+      completed: completedUpgrades,
+      total: totalUpgrades,
+      bootMs: Number(bootMs.toFixed(1)),
+      workerGenMs: Number(workerGenMs.toFixed(1)),
+      upgradeWallMs: Number(upgradeWallMs.toFixed(1)),
+      memoryBytes: estimateMemoryBytes(),
+      memoryMB: Number((estimateMemoryBytes() / (1024 * 1024)).toFixed(2)),
+      textureSizes,
+    };
+  }
+
   function dispose() {
     disposed = true;
-    for (const id of pendingTimers) {
-      clearTimeout(id);
+    if (worker) {
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.terminate();
+      worker = null;
     }
-    pendingTimers.length = 0;
+    upgradeQueue.length = 0;
     pendingUpgrades = 0;
     disposeBundle(plaster);
     disposeBundle(plasterWarm);
@@ -1133,6 +1271,8 @@ export function createTextureForge({ quality = null, renderer = null, synchronou
     get pendingUpgrades() {
       return pendingUpgrades;
     },
+    getStatus,
+    estimateMemoryBytes,
     dispose,
   };
 }
