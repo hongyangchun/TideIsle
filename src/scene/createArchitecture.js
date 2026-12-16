@@ -10,6 +10,7 @@ import {
   getWaveHeight,
   lerp,
 } from '../data/islandMath.js';
+import { createContactShadowDecals, enhanceMaterial, ensureUv1 } from './textureForge.js';
 
 /**
  * Generates a high-craft maritime red-and-white masonry plaster CanvasTexture for the lighthouse.
@@ -586,6 +587,9 @@ function batchStaticArchitectureMeshes(root) {
   function walk(obj) {
     if (obj.userData && obj.userData.dynamic) return;
     if (obj.isMesh && !obj.isInstancedMesh && obj.geometry && obj.material && !Array.isArray(obj.material)) {
+      if (obj.material.aoMap) {
+        ensureUv1(obj.geometry);
+      }
       const key = `${obj.geometry.uuid}|${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder}`;
       let list = buckets.get(key);
       if (!list) {
@@ -634,129 +638,215 @@ export function createArchitecture(textures, disposables) {
   const group = new THREE.Group();
   group.name = 'TideIsleArchitecture';
 
-  // ---- Shared Reusable Geometries ----
+  // ---- Shared Reusable Geometries (all equipped with uv1 for ORM aoMap) ----
   const geos = {
-    unitBox: new THREE.BoxGeometry(1, 1, 1),
-    unitCyl: new THREE.CylinderGeometry(1, 1, 1, 10),
-    smallCone: new THREE.ConeGeometry(1, 1, 8),
-    smallSphere: new THREE.SphereGeometry(1, 8, 6),
-    barrelBody: new THREE.CylinderGeometry(0.24, 0.22, 0.66, 10),
-    barrelHoop: new THREE.TorusGeometry(0.245, 0.018, 5, 12),
+    unitBox: ensureUv1(new THREE.BoxGeometry(1, 1, 1)),
+    unitCyl: ensureUv1(new THREE.CylinderGeometry(1, 1, 1, 10)),
+    smallCone: ensureUv1(new THREE.ConeGeometry(1, 1, 8)),
+    smallSphere: ensureUv1(new THREE.SphereGeometry(1, 8, 6)),
+    barrelBody: ensureUv1(new THREE.CylinderGeometry(0.24, 0.22, 0.66, 10)),
+    barrelHoop: ensureUv1(new THREE.TorusGeometry(0.245, 0.018, 5, 12)),
   };
   geos.barrelHoop.rotateX(Math.PI / 2);
   disposables.push(...Object.values(geos));
 
-  // ---- Shared Handcrafted PBR Materials ----
+  // ---- Shared Handcrafted PBR Materials (powered by textureForge Lite ORM + detail normal + weathering) ----
   const masonryMap = textures?.masonry?.map || null;
   const masonryNorm = textures?.masonry?.normalMap || null;
   const masonryRough = textures?.masonry?.roughnessMap || null;
+  const masonryAo = textures?.masonry?.aoMap || null;
   const roofMap = textures?.roofTiles?.map || null;
   const roofNorm = textures?.roofTiles?.normalMap || null;
   const roofRough = textures?.roofTiles?.roughnessMap || null;
+  const roofAo = textures?.roofTiles?.aoMap || null;
   const woodMap = textures?.wood?.map || null;
   const woodNorm = textures?.wood?.normalMap || null;
   const woodRough = textures?.wood?.roughnessMap || null;
+  const woodAo = textures?.wood?.aoMap || null;
+  const woodWeathMap = textures?.woodWeathered?.map || woodMap;
+  const woodWeathNorm = textures?.woodWeathered?.normalMap || woodNorm;
+  const woodWeathRough = textures?.woodWeathered?.roughnessMap || woodRough;
+  const woodWeathAo = textures?.woodWeathered?.aoMap || woodAo;
+  const plasterMap = textures?.plaster?.map || null;
   const plasterNorm = textures?.plaster?.normalMap || null;
   const plasterRough = textures?.plaster?.roughnessMap || null;
+  const plasterAo = textures?.plaster?.aoMap || null;
+  const plasterWarmMap = textures?.plasterWarm?.map || plasterMap;
+  const plasterWarmNorm = textures?.plasterWarm?.normalMap || plasterNorm;
+  const plasterWarmRough = textures?.plasterWarm?.roughnessMap || plasterRough;
+  const plasterWarmAo = textures?.plasterWarm?.aoMap || plasterAo;
+  const detailNorm = textures?.detailNormal || null;
 
   const mats = {
-    masonry: new THREE.MeshStandardMaterial({
-      color: '#a89f92',
-      map: masonryMap,
-      normalMap: masonryNorm,
-      normalScale: new THREE.Vector2(0.9, 0.9),
-      roughnessMap: masonryRough,
-      roughness: 0.88,
-    }),
-    stoneTrim: new THREE.MeshStandardMaterial({
-      color: '#c2b9aa',
-      map: masonryMap,
-      normalMap: masonryNorm,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.84,
-    }),
-    darkStone: new THREE.MeshStandardMaterial({
-      color: '#736f69',
-      map: textures?.rock?.map || null,
-      normalMap: textures?.rock?.normalMap || null,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.9,
-    }),
-    stuccoCream: new THREE.MeshStandardMaterial({
-      color: '#f0e7d6',
-      normalMap: plasterNorm,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: plasterRough,
-      roughness: 0.85,
-    }),
-    stuccoOchre: new THREE.MeshStandardMaterial({
-      color: '#e6cfa8',
-      normalMap: plasterNorm,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: plasterRough,
-      roughness: 0.85,
-    }),
-    stuccoWhite: new THREE.MeshStandardMaterial({
-      color: '#ebe8e0',
-      normalMap: plasterNorm,
-      normalScale: new THREE.Vector2(0.5, 0.5),
-      roughnessMap: plasterRough,
-      roughness: 0.86,
-    }),
-    roofTerracotta: new THREE.MeshStandardMaterial({
-      color: '#b45138',
-      map: roofMap,
-      normalMap: roofNorm,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughnessMap: roofRough,
-      roughness: 0.78,
-    }),
-    roofSlate: new THREE.MeshStandardMaterial({
-      color: '#4f6374',
-      map: roofMap,
-      normalMap: roofNorm,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughnessMap: roofRough,
-      roughness: 0.76,
-    }),
-    roofCedar: new THREE.MeshStandardMaterial({
-      color: '#795238',
-      map: roofMap,
-      normalMap: roofNorm,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: roofRough,
-      roughness: 0.82,
-    }),
-    wood: new THREE.MeshStandardMaterial({
-      color: '#6b472b',
-      map: woodMap,
-      normalMap: woodNorm,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughnessMap: woodRough,
-      roughness: 0.84,
-    }),
-    plankLight: new THREE.MeshStandardMaterial({
-      color: '#916e4d',
-      map: woodMap,
-      normalMap: woodNorm,
-      normalScale: new THREE.Vector2(0.7, 0.7),
-      roughnessMap: woodRough,
-      roughness: 0.84,
-    }),
-    darkWood: new THREE.MeshStandardMaterial({
-      color: '#463120',
-      map: woodMap,
-      normalMap: woodNorm,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.88,
-    }),
-    boathouseSiding: new THREE.MeshStandardMaterial({
-      color: '#5d6e78',
-      map: woodMap,
-      normalMap: woodNorm,
-      normalScale: new THREE.Vector2(0.8, 0.8),
-      roughness: 0.82,
-    }),
+    masonry: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#a89f92',
+        map: masonryMap,
+        normalMap: masonryNorm,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughnessMap: masonryRough,
+        aoMap: masonryAo,
+        aoMapIntensity: 0.78,
+        roughness: 0.90,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 2.8, detailStrength: 0.22, dirtStrength: 0.24, dirtHeight: 2.2 },
+    ),
+    stoneTrim: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#beb5a6',
+        map: masonryMap,
+        normalMap: masonryNorm,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: masonryRough,
+        aoMap: masonryAo,
+        aoMapIntensity: 0.65,
+        roughness: 0.86,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.0, detailStrength: 0.18, dirtStrength: 0.18, dirtHeight: 1.8 },
+    ),
+    darkStone: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#736f69',
+        map: textures?.rock?.map || null,
+        normalMap: textures?.rock?.normalMap || null,
+        normalScale: new THREE.Vector2(0.88, 0.88),
+        roughnessMap: textures?.rock?.roughnessMap || null,
+        aoMap: textures?.rock?.aoMap || null,
+        aoMapIntensity: 0.75,
+        roughness: 0.92,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 2.5, detailStrength: 0.22, dirtStrength: 0.22, wetStrength: 0.55, wetLevel: 0.9 },
+    ),
+    stuccoCream: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#ebe2d1',
+        map: plasterMap,
+        normalMap: plasterNorm,
+        normalScale: new THREE.Vector2(0.72, 0.72),
+        roughnessMap: plasterRough,
+        aoMap: plasterAo,
+        aoMapIntensity: 0.62,
+        roughness: 0.88,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.4, detailStrength: 0.20, dirtStrength: 0.22, dirtHeight: 1.9 },
+    ),
+    stuccoOchre: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#d9c39e',
+        map: plasterWarmMap,
+        normalMap: plasterWarmNorm,
+        normalScale: new THREE.Vector2(0.72, 0.72),
+        roughnessMap: plasterWarmRough,
+        aoMap: plasterWarmAo,
+        aoMapIntensity: 0.62,
+        roughness: 0.88,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.4, detailStrength: 0.20, dirtStrength: 0.22, dirtHeight: 1.9 },
+    ),
+    stuccoWhite: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#e5e2da',
+        map: plasterMap,
+        normalMap: plasterNorm,
+        normalScale: new THREE.Vector2(0.76, 0.76),
+        roughnessMap: plasterRough,
+        aoMap: plasterAo,
+        aoMapIntensity: 0.65,
+        roughness: 0.89,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.4, detailStrength: 0.20, dirtStrength: 0.24, dirtHeight: 2.0 },
+    ),
+    roofTerracotta: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#a84f39',
+        map: roofMap,
+        normalMap: roofNorm,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughnessMap: roofRough,
+        aoMap: roofAo,
+        aoMapIntensity: 0.78,
+        roughness: 0.80,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.0, detailStrength: 0.16, dirtStrength: 0.16, dirtHeight: 1.0 },
+    ),
+    roofSlate: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#4e606f',
+        map: roofMap,
+        normalMap: roofNorm,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughnessMap: roofRough,
+        aoMap: roofAo,
+        aoMapIntensity: 0.78,
+        roughness: 0.78,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.0, detailStrength: 0.16, dirtStrength: 0.16, dirtHeight: 1.0 },
+    ),
+    roofCedar: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#75533a',
+        map: roofMap,
+        normalMap: roofNorm,
+        normalScale: new THREE.Vector2(0.95, 0.95),
+        roughnessMap: roofRough,
+        aoMap: roofAo,
+        aoMapIntensity: 0.74,
+        roughness: 0.84,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.0, detailStrength: 0.16, dirtStrength: 0.16, dirtHeight: 1.0 },
+    ),
+    wood: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#6b4b32',
+        map: woodMap,
+        normalMap: woodNorm,
+        normalScale: new THREE.Vector2(0.90, 0.90),
+        roughnessMap: woodRough,
+        aoMap: woodAo,
+        aoMapIntensity: 0.72,
+        roughness: 0.86,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.5, detailStrength: 0.18, dirtStrength: 0.18, wetStrength: 0.45, wetLevel: 0.65 },
+    ),
+    plankLight: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#8f7154',
+        map: woodWeathMap,
+        normalMap: woodWeathNorm,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: woodWeathRough,
+        aoMap: woodWeathAo,
+        aoMapIntensity: 0.72,
+        roughness: 0.86,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.5, detailStrength: 0.18, dirtStrength: 0.18, wetStrength: 0.55, wetLevel: 0.6 },
+    ),
+    darkWood: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#463324',
+        map: woodMap,
+        normalMap: woodNorm,
+        normalScale: new THREE.Vector2(0.88, 0.88),
+        roughnessMap: woodRough,
+        aoMap: woodAo,
+        aoMapIntensity: 0.74,
+        roughness: 0.88,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.5, detailStrength: 0.18, dirtStrength: 0.18, wetStrength: 0.65, wetLevel: 0.65 },
+    ),
+    boathouseSiding: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#5a6b75',
+        map: woodWeathMap,
+        normalMap: woodWeathNorm,
+        normalScale: new THREE.Vector2(0.92, 0.92),
+        roughnessMap: woodWeathRough,
+        aoMap: woodWeathAo,
+        aoMapIntensity: 0.72,
+        roughness: 0.84,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.2, detailStrength: 0.18, dirtStrength: 0.22, wetStrength: 0.45, wetLevel: 0.8 },
+    ),
     shutterBlue: new THREE.MeshStandardMaterial({ color: '#45687a', roughness: 0.72 }),
     shutterSage: new THREE.MeshStandardMaterial({ color: '#58755d', roughness: 0.74 }),
     shutterTerracotta: new THREE.MeshStandardMaterial({ color: '#9c4c39', roughness: 0.74 }),
@@ -832,13 +922,18 @@ export function createArchitecture(textures, disposables) {
   group.add(towerGroup);
 
   const towerTex = createLighthouseTexture();
-  const towerMat = new THREE.MeshStandardMaterial({
-    map: towerTex,
-    normalMap: plasterNorm,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: plasterRough,
-    roughness: 0.78,
-  });
+  const towerMat = enhanceMaterial(
+    new THREE.MeshStandardMaterial({
+      map: towerTex,
+      normalMap: plasterNorm,
+      normalScale: new THREE.Vector2(0.68, 0.68),
+      roughnessMap: plasterRough,
+      aoMap: plasterAo,
+      aoMapIntensity: 0.55,
+      roughness: 0.82,
+    }),
+    { detailNormalMap: detailNorm, detailScale: 2.8, detailStrength: 0.18, dirtStrength: 0.20, dirtBaseY: 11.5, dirtHeight: 3.0 },
+  );
   disposables.push(towerTex, towerMat);
 
   // Tiered octagonal carved stone masonry plinth with buttress pilasters

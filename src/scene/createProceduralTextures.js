@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, createRng, fbm2D, lerp } from '../data/islandMath.js';
+import { createTextureForge } from './textureForge.js';
 
 /**
  * Converts a scalar heightfield (Float32Array size*size) into a tileable tangent-space NormalMap DataTexture.
@@ -467,33 +468,25 @@ function createFishingNetTexture(size = 128) {
 
 /**
  * Creates the shared procedural PBR texture library (100% zero external files).
+ * Delegates the 6 hero PBR materials (rock, wood, plaster, masonry, roofTiles, sand)
+ * plus detailNormal and contactShadow to textureForge Lite with quality-tier sizing.
  */
-export function createProceduralTextureLibrary() {
-  const rock = createStratifiedRockTextures(256);
-  const wood = createWoodTextures(256);
-  const plaster = createPlasterTextures(128);
-  const masonry = createStoneMasonryTextures(256);
-  const roofTiles = createRoofTileTextures(256);
-  const palmBark = createPalmBarkTextures(128);
-  const awning = createAwningTexture(128);
-  const fishingNet = createFishingNetTexture(128);
+export function createProceduralTextureLibrary({ renderer = null, quality = null } = {}) {
+  const forge = createTextureForge({ renderer, quality });
+  const palmBarkSize = quality?.tier === 'low' ? 128 : 256;
+  const palmBark = createPalmBarkTextures(palmBarkSize);
+  const awning = createAwningTexture(256);
+  const fishingNet = createFishingNetTexture(256);
   const mistSprite = createSoftMistTexture(96);
 
+  if (forge.anisotropy > 1) {
+    palmBark.map.anisotropy = forge.anisotropy;
+    palmBark.normalMap.anisotropy = forge.anisotropy;
+    awning.anisotropy = forge.anisotropy;
+  }
+
   function dispose() {
-    rock.map.dispose();
-    rock.normalMap.dispose();
-    rock.roughnessMap.dispose();
-    wood.map.dispose();
-    wood.normalMap.dispose();
-    wood.roughnessMap.dispose();
-    plaster.normalMap.dispose();
-    plaster.roughnessMap.dispose();
-    masonry.map.dispose();
-    masonry.normalMap.dispose();
-    masonry.roughnessMap.dispose();
-    roofTiles.map.dispose();
-    roofTiles.normalMap.dispose();
-    roofTiles.roughnessMap.dispose();
+    forge.dispose();
     palmBark.map.dispose();
     palmBark.normalMap.dispose();
     awning.dispose();
@@ -501,7 +494,23 @@ export function createProceduralTextureLibrary() {
     mistSprite.dispose();
   }
 
-  return { rock, wood, plaster, masonry, roofTiles, palmBark, awning, fishingNet, mistSprite, dispose };
+  return {
+    rock: forge.rock,
+    wood: forge.wood,
+    woodWeathered: forge.woodWeathered,
+    plaster: forge.plaster,
+    plasterWarm: forge.plasterWarm,
+    masonry: forge.masonry,
+    roofTiles: forge.roofTiles,
+    sand: forge.sand,
+    detailNormal: forge.detailNormal,
+    contactShadow: forge.contactShadow,
+    palmBark,
+    awning,
+    fishingNet,
+    mistSprite,
+    dispose,
+  };
 }
 
 /**
