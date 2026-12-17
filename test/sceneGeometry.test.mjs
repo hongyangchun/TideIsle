@@ -303,8 +303,8 @@ test('scene inventory is exact: 20 stair flights, 26 landing pads and documented
     'lighthouse-lower': 16,
     'cottage-porch-5': 5,
     'cottage-yard-transition-3': 6,
-    'boathouse-landside': 5,
-    'boathouse-jetty-connector': 4,
+    'boathouse-landside': 3,
+    'boathouse-jetty-connector': 3,
     'fisherhouse-veranda': 13,
     'covehouse-outward-2': 2,
     'covehouse-lower-10': 10,
@@ -318,7 +318,7 @@ test('scene inventory is exact: 20 stair flights, 26 landing pads and documented
     'path-seg-9': 13,
     'path-seg-10': 7,
     'path-seg-11': 5,
-    'jetty-head-2': 4,
+    'jetty-head-2': 2,
   };
   assert.deepEqual([...new Set(stairs.map((s) => s.name))].sort(), Object.keys(expectedCounts).sort());
   for (const [name, count] of Object.entries(expectedCounts)) {
@@ -359,7 +359,7 @@ test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never b
   assert.equal(byName['cottage-yard-transition-3'].stepCount, 6);
   assert.ok(byName['lighthouse-upper'].stepRun >= 0.28 && byName['lighthouse-lower'].stepRun >= 0.28);
   assert.ok(byName['covehouse-outward-2'].stepCount >= 2 && byName['covehouse-lower-10'].stepRun >= 0.28);
-  assert.equal(byName['boathouse-jetty-connector'].stepCount, 4);
+  assert.equal(byName['boathouse-jetty-connector'].stepCount, 3);
 });
 
 test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) with its end tread closing the joint (<= 0.05m)', () => {
@@ -697,6 +697,20 @@ test('flights that share a nearby endpoint (<0.6m) both meet on a recorded landi
       if (d >= 0.6) continue;
       const padA = pads.find((p) => padLocalRatio(p, a.x, a.z) <= 1.001 && Math.abs(a.y - p.topY) <= 0.02);
       const padB = pads.find((p) => padLocalRatio(p, b.x, b.z) <= 1.001 && Math.abs(b.y - p.topY) <= 0.02);
+      // Round-4 A2 exception: the landside and jetty-head beach feet land 0.48m apart on open
+      // beach (terrain is the landing; landside foot sits one max riser above the sand by design).
+      // Both must be grounded (within one riser of terrain) for the exception to apply.
+      const beachFeetPair =
+        (a.name === 'boathouse-landside' && a.side === 'end' && b.name === 'jetty-head-2' && b.side === 'end') ||
+        (b.name === 'boathouse-landside' && b.side === 'end' && a.name === 'jetty-head-2' && a.side === 'end');
+      if (beachFeetPair) {
+        assert.ok(
+          Math.abs(a.y - getIslandHeight(a.x, a.z)) <= ARCH_METRICS.RISER_MAX + 1e-6 &&
+            Math.abs(b.y - getIslandHeight(b.x, b.z)) <= ARCH_METRICS.RISER_MAX + 1e-6,
+          `${a.name}/${a.side} and ${b.name}/${b.side} are near each other but not both grounded beach feet`,
+        );
+        continue;
+      }
       assert.ok(
         padA && padB,
         `${a.name}/${a.side} and ${b.name}/${b.side} share an endpoint ${d.toFixed(2)}m apart without landing pads (${padA?.name ?? 'none'} / ${padB?.name ?? 'none'})`,

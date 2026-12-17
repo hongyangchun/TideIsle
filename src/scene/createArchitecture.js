@@ -2100,42 +2100,46 @@ export function createArchitecture(textures, disposables) {
   // pad-anchored endpoints (on-face, closed joints) like every other flight.
   recordScenePad({ ...bhApronPad, bottomY: boathouse.position.y + bhDeckY - 0.12 });
   // Jetty-head landing: stone pad in the plankless bay at the deck root, yawed with the boathouse
-  // (local centre (0.5, 4.0)) so the connector arrives dead-normal on its north face and
-  // jetty-head-2 leaves dead-normal on its east face. Top sits 0.02 below deck top.
-  const jhPadW = new THREE.Vector3(0.5, 0, 4.0).applyMatrix4(boathouse.matrixWorld);
+  // (local centre (0.5, 3.015)) so the connector arrives dead-normal on its north face and
+  // jetty-head-2 leaves dead-normal on its east face to the beach west of the bridge abutment.
+  const jhPadW = new THREE.Vector3(0.5, 0, 3.015).applyMatrix4(boathouse.matrixWorld);
   const jettyHeadPad = {
     name: 'jetty-head-landing',
     x: jhPadW.x,
     z: jhPadW.z,
-    topY: jDeckTopY - 0.02,
-    width: 1.2,
-    depth: 1.0,
+    // Top 0.06 above deck top: with the apron top fixed at 1.984 and the beach node at 1.15,
+    // this is the level where both flights land in the ergonomic riser window (measured A2).
+    topY: jDeckTopY + 0.06,
+    width: 1.1,
+    depth: 1.8,
     yaw: boathouse.rotation.y,
   };
 
-  // 3) Landside stone staircase from the apron SOUTH face (east lane at local x=1.8, clear of the
+  // 3) Landside stone staircase from the apron SOUTH face (east lane at local x=1.75, clear of the
   //    slipway at x=-1.35 and the tender at x=-2.33) dead-normal down to the beach flat south-east
   //    of the apron. The east face is unusable (retaining wall + rising hillside) and the west
   //    face buries treads >0.30m against the north-west slope (measured, round-4 A2), so the
-  //    south-east lane is the only compliant route; it stays south of the retaining
-  //    wall's south end (local z=1.1 < apron south face z=1.275).
-  const bhLandFootW = new THREE.Vector3(1.8, 0, 2.75).applyMatrix4(boathouse.matrixWorld);
+  //    south-east lane is the only compliant route; it stays south of the retaining wall's south
+  //    end (local z=1.1 < apron south face z=1.275) and west of the creek-bridge abutment.
+  //    The foot sits one max riser (0.19m) above beach level: the lane's terrain falls ~0.75m/m,
+  //    steeper than any ergonomic flight (max 0.19/0.28), so a flush foot cannot be planned.
+  const bhLandFootW = new THREE.Vector3(1.75, 0, 2.12).applyMatrix4(boathouse.matrixWorld);
   const bhLandAnchors = resolvePadAnchoredEndpoints(
-    { pad: bhApronPad, side: 'south', along: 1.8 },
-    { x: bhLandFootW.x, z: bhLandFootW.z, y: getIslandHeight(bhLandFootW.x, bhLandFootW.z) },
-    1.15,
+    { pad: bhApronPad, side: 'south', along: 1.75 },
+    { x: bhLandFootW.x, z: bhLandFootW.z, y: getIslandHeight(bhLandFootW.x, bhLandFootW.z) + 0.19 },
+    1.05,
     { name: 'boathouse-landside' },
   );
   createStoneStairFlight(group, {
     name: 'boathouse-landside',
     ...bhLandAnchors,
-    width: 1.15,
+    width: 1.05,
     mats,
     geos,
     sideWalls: false,
   });
 
-  // 4) Timber connector from apron south face (west lane at local x=0.5, 1.30m centre-to-centre
+  // 4) Timber connector from apron south face (west lane at local x=0.5, 1.25m centre-to-centre
   //    from the landside lane) onto the jetty-head landing north face, dead-normal both ends.
   //    It descends across the plankless bay at the deck root (Section 4), never under deck planks.
   const bhJettyAnchors = resolvePadAnchoredEndpoints(
@@ -3527,7 +3531,7 @@ export function createArchitecture(textures, disposables) {
   // jetty-head landing and both descending flights (connector from the apron, jetty-head-2 east
   // side-exit to the beach) sit grounded in this bay on the beach, so no tread is ever under a
   // plank, stringer, curb or piling. Planked deck begins at bayEndZ; tests read it from here.
-  const bayEndZ = 2.3;
+  const bayEndZ = 1.6;
   recordSceneStructure('jetty-deck', {
     shape: 'rect',
     category: 'deck',
@@ -3539,26 +3543,28 @@ export function createArchitecture(textures, disposables) {
     bayEndZ,
   });
 
-  // Jetty-head transition landing in the bay + stone steps east face down to the beach path node
-  // (FOOTPATH_POINTS[0] = -10.14, 20.19, H≈0.72; east of the deck, clear of its projection).
+  // Jetty-head transition landing in the bay + stone steps east face (along -0.425, the south end
+  // of the usable face) down to the beach flat west of the creek-bridge abutment (boathouse-local
+  // (1.66, 2.59), H≈1.15; ~0.55m from the FOOTPATH_POINTS[0] slab line, never under planks).
+  // FOOTPATH_POINTS[0] itself stays put: moving it east/north enough to meet this foot would
+  // reclassify path-seg-0 as a stair flight overlapping these treads (measured round-4 A2).
   createLandingPad(group, {
     ...jettyHeadPad,
     mat: mats.masonry,
     topMat: mats.stoneTrim,
     geos,
   });
-  const jettyStepTargetX = FOOTPATH_POINTS[0].x;
-  const jettyStepTargetZ = FOOTPATH_POINTS[0].z;
+  const jettyFootW = new THREE.Vector3(1.66, 0, 2.59).applyMatrix4(boathouse.matrixWorld);
   const jettyStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: jettyHeadPad, side: 'east', along: 0 },
-    { x: jettyStepTargetX, z: jettyStepTargetZ, y: getIslandHeight(jettyStepTargetX, jettyStepTargetZ) },
-    1.0,
+    { pad: jettyHeadPad, side: 'east', along: -0.425 },
+    { x: jettyFootW.x, z: jettyFootW.z, y: getIslandHeight(jettyFootW.x, jettyFootW.z) },
+    0.85,
     { name: 'jetty-head-2' },
   );
   createStoneStairFlight(group, {
     name: 'jetty-head-2',
     ...jettyStepAnchors,
-    width: 1.0,
+    width: 0.85,
     mats,
     geos,
     sideWalls: false,
