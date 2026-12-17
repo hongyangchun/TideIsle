@@ -2233,20 +2233,30 @@ export function createArchitecture(textures, disposables) {
     { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
   );
 
-  // 13-step auto-planned stone staircase from threshold pad east edge down to the branch
-  // landing (11.8, 18.2) — outside the compact village square pad footprint.
+  // 13-step auto-planned stone staircase from the veranda threshold down to the branch landing
+  // (11.8, 18.2) — outside the compact village square pad footprint.
+  // The foot is pinned by the Cove House foundation, so the flight line is fixed; the threshold is a
+  // timber deck extension rotated so its east face is exactly perpendicular to that line (anchor at
+  // along -0.5). Its west half runs under the veranda boards (top 0.02 below the deck, cap underside
+  // flush with the deck slab) so the whole veranda end opening stays walkable and the first tread
+  // meets the face dead-normal — no corner clip, no off-face slot.
   const fhStairFootX = BRANCH_FOOTPATHS.fisherHouse[1].x;
   const fhStairFootZ = BRANCH_FOOTPATHS.fisherHouse[1].z;
   const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ);
-  const fhThresholdW = new THREE.Vector3(1.9, 0, 2.25).applyMatrix4(fisherHouse.matrixWorld);
+  const fhThresholdRun = 4.2;
+  const fhThresholdW = new THREE.Vector3(1.5, 0, 2.38).applyMatrix4(fisherHouse.matrixWorld);
+  const fhThresholdHalfAlong = -0.5;
+  const fhThresholdPhi =
+    Math.atan2(fhStairFootZ - fhThresholdW.z, fhStairFootX - fhThresholdW.x) -
+    Math.atan2(fhThresholdHalfAlong, fhThresholdRun + 0.5);
   const fhThresholdPad = {
     name: 'fisherhouse-stair-threshold',
     x: fhThresholdW.x,
     z: fhThresholdW.z,
-    topY: fhDeckTopWorldY,
+    topY: fhDeckTopWorldY - 0.02,
     width: 1.0,
-    depth: 1.26,
-    yaw: fisherHouse.rotation.y,
+    depth: 2.3,
+    yaw: -fhThresholdPhi,
   };
   createLandingPad(group, {
     ...fhThresholdPad,
@@ -2256,7 +2266,7 @@ export function createArchitecture(textures, disposables) {
     embed: 0.9,
   });
   const fhStairAnchors = resolvePadAnchoredEndpoints(
-    { pad: fhThresholdPad, side: 'east' },
+    { pad: fhThresholdPad, side: 'east', along: fhThresholdHalfAlong },
     { x: fhStairFootX, z: fhStairFootZ, y: fhStairFootY },
     1.18,
   );
