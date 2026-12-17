@@ -1055,18 +1055,31 @@ test('T1: every structure record reconciles with a real mesh footprint (round-4 
       );
       continue;
     }
-    const hit = worldMeshes.find(
+    const centreCandidates = worldMeshes.filter(
       (m) =>
         Math.abs(m.x - rec.x) <= 0.02 &&
         Math.abs(m.z - rec.z) <= 0.02 &&
-        Math.abs(m.width - rec.width) <= 0.02 &&
-        Math.abs(m.depth - rec.depth) <= 0.02 &&
         yawDiffModPi(m.yaw, rec.yaw || 0) <= 0.01,
+    );
+    const hit = centreCandidates.find(
+      (m) => Math.abs(m.width - rec.width) <= 0.02 && Math.abs(m.depth - rec.depth) <= 0.02,
     );
     assert.ok(
       hit,
       `${rec.name}: no real mesh footprint within ±0.02m of record (${rec.x.toFixed(2)},${rec.z.toFixed(2)}) ${rec.width?.toFixed(2)}x${rec.depth?.toFixed(2)} yaw=${(rec.yaw || 0).toFixed(3)}${rec.meshDerived ? ' (mesh-derived)' : ' (hand record)'}`,
     );
+    if (!rec.meshDerived) {
+      // Hand records must describe the LARGEST mesh at their centre/yaw — otherwise a shrunk
+      // record silently re-attaches to a smaller concentric mesh (mutant (i): foundation record
+      // resized to the wall-box footprint at the same centre, which the plain existence check
+      // above would happily match). Mesh-derived records are exempt: their mesh is specific
+      // (e.g. porch posts sit concentrically inside their stone pad meshes).
+      const largest = centreCandidates.reduce((best, m) => (!best || m.width * m.depth > best.width * best.depth ? m : best), null);
+      assert.ok(
+        largest && Math.abs(largest.width - rec.width) <= 0.02 && Math.abs(largest.depth - rec.depth) <= 0.02,
+        `${rec.name}: hand record ${rec.width.toFixed(2)}x${rec.depth.toFixed(2)} is not the largest concentric mesh (${largest ? `${largest.width.toFixed(2)}x${largest.depth.toFixed(2)}` : 'none'})`,
+      );
+    }
   }
 });
 
@@ -1117,8 +1130,11 @@ test('jetty-connected flights fit deck width per step, never under planks, and c
   for (const flight of [conn, head]) {
     for (const step of flight.steps) {
       const jc = toJet(step.centerX, step.centerZ);
-      // (i) Width rule for centres inside the deck rectangle.
-      if (jc.jz >= 0 && jc.jz <= jLen && Math.abs(jc.lx) <= halfW) {
+      // (i) Width rule for centres over the deck span (jz in [0, jLen]). Round-4 B: the old
+      // |lx| <= halfW precondition let a west-slid tread exit the checked region entirely
+      // (mutant (k) form); steps over the span must fit the width wherever their centre sits.
+      // Steps landward of the root (jz < 0, grounded in the bay/on the beach) stay exempt.
+      if (jc.jz >= 0 && jc.jz <= jLen) {
         const heading = [Math.sin(step.yaw), Math.cos(step.yaw)];
         const right = [Math.cos(step.yaw), -Math.sin(step.yaw)];
         const across =
