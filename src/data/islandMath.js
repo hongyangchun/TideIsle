@@ -265,8 +265,8 @@ export const FOOTPATH_POINTS = Object.freeze([
   Object.freeze({ x: 6.1, z: 17.2, width: 1.3 }),
   Object.freeze({ x: 9.4, z: 17.8, width: 1.4 }),  // Village square pad centre
   Object.freeze({ x: 11.8, z: 13.4, width: 1.25 }),
-  Object.freeze({ x: 14.75, z: 11.8, width: 1.25, landing: true }), // Mid-slope path switchback landing pad
-  Object.freeze({ x: 20.6, z: 11.3, width: 1.35, landing: true }), // Keeper's Cottage yard landing pad (porch stair foot)
+  Object.freeze({ x: 15.961, z: 11.113, width: 1.25, landing: true }), // Mid-slope path switchback landing pad (round-4 A1: moved NE off the Cove House corner so seg-9/seg-10 meet it dead-normal; A3 village re-route ends here)
+  Object.freeze({ x: 19.515, z: 12.002, width: 1.35, landing: true }), // Keeper's Cottage yard landing pad centre (round-4 A1: 1.6x3.3m foldback pad, centre shifted SW so seg-11 leaves its north face dead-normal)
   Object.freeze({ x: 20.9, z: 8.9, width: 1.25 }),
   Object.freeze({ x: 22.2, z: 9.0, width: 1.25 }), // Lighthouse ridge stair foot (Cottage East Yard)
   Object.freeze({ x: 27.4, z: 8.94, width: 1.25, landing: true }), // Lighthouse lower mid terrace (lower flight start)

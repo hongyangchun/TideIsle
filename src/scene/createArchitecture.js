@@ -1657,9 +1657,13 @@ export function createArchitecture(textures, disposables) {
     yaw: cottage.rotation.y,
   };
   const cotPathNode = FOOTPATH_POINTS[11];
-  const cotYardLandingW = 1.55;
-  const cotYardLandingD = 1.55;
-  const cotYardLandingYaw = -0.25;
+  // Round-4 A1 foldback (switchback) yard landing: 1.6 x 3.3m at the cottage yaw. The long west face
+  // carries cottage-yard-transition-3 and path-seg-10 side by side (dead-normal, 1.320m centre distance),
+  // the north face carries path-seg-11 dead-normal. Top stays at 8.0m; the along-slope corner terrain
+  // drop across the 3.3m depth is ~3.54m (max corner 7.29m, min corner 3.75m at the final centre).
+  const cotYardLandingW = 1.6;
+  const cotYardLandingD = 3.3;
+  const cotYardLandingYaw = -0.42;
   const cotYardPad = {
     name: 'cottage-yard-landing',
     x: cotPathNode.x,
@@ -1702,22 +1706,25 @@ export function createArchitecture(textures, disposables) {
     railLeft: true,
     railRight: true,
   });
-  // Both ends relaxed (owner stage A3, village re-route): the porch landing yaw is locked to the cottage by
-  // cottage-porch-5 and the yard landing also has to take path-seg-10 from the node-10 gap, so neither joint
-  // can be made dead-normal until node 9 / node 10 are re-planned. Whitelisted per endpoint in the tests.
+  // Round-4 A1: dead-normal at both ends. The flight runs along the shared -0.42 pad axis from the porch
+  // landing east face (along -0.32, the widest position its 1.9m face hosts at this width) to the yard
+  // landing west face (along -0.6824). Width is 1.16m (the pair is narrowed so the two yard-west flights
+  // keep a 0.160m core gap on the 3.3m face); the cheek wall on the path-seg-10 side is omitted so the
+  // two flights' walls cannot interpenetrate across that gap (the handrail stays).
   const cotYardAnchors = resolvePadAnchoredEndpoints(
-    { pad: cotLandingPad, side: 'east', along: -0.4, relaxed: true },
-    { pad: cotYardPad, side: 'west', along: -0.7, relaxed: true },
-    1.34,
+    { pad: cotLandingPad, side: 'east', along: -0.32 },
+    { pad: cotYardPad, side: 'west', along: -0.6824 },
+    1.16,
     { name: 'cottage-yard-transition-3' },
   );
   createStoneStairFlight(group, {
     name: 'cottage-yard-transition-3',
     ...cotYardAnchors,
-    width: 1.34,
+    width: 1.16,
     mats,
     geos,
     sideWalls: true,
+    wallRight: false,
     railLeft: false,
     railRight: true,
   });
@@ -3289,16 +3296,20 @@ export function createArchitecture(textures, disposables) {
   });
   pathNodePads.set(4, pathLandingPad);
 
-  // Mid-slope turn landing at path node 10 (14.75, 11.80) separating path-seg-9 and path-seg-10
+  // Mid-slope turn landing at path node 10 separating path-seg-9 and path-seg-10. Round-4 A1 moved the
+  // node to (15.961, 11.113) at yaw -0.42 (shared with the yard landing): its footprint clears the Cove
+  // House foundation by ~0.48m and the Fisherman's House by ~2.2m, and path-seg-10 now leaves its east
+  // face dead-normal toward the yard landing. Depth is narrowed to 1.15m so the pad's south edge stays
+  // clear of cottage-yard-transition-3's first treads, which pass just north of it.
   const p10Center = FOOTPATH_POINTS[10];
   const p10Pad = {
     name: 'path-node-10',
     x: p10Center.x,
     z: p10Center.z,
-    topY: getPadTopY(p10Center.x, p10Center.z, 1.45, 1.45, -0.35, 0.05),
+    topY: getPadTopY(p10Center.x, p10Center.z, 1.45, 1.15, -0.42, 0.05),
     width: 1.45,
-    depth: 1.45,
-    yaw: -0.35,
+    depth: 1.15,
+    yaw: -0.42,
   };
   createLandingPad(group, {
     ...p10Pad,
@@ -3308,15 +3319,18 @@ export function createArchitecture(textures, disposables) {
   });
   pathNodePads.set(10, p10Pad);
 
-  // path-node-10 / cottage-yard-landing endpoints are relaxed (owner stage A3, village re-route): node 9 is
-  // wedged between the Fisherman's House and Cove House foundations, so path-seg-9 cannot meet node 10 on a
-  // normal, and the yard landing cannot take path-seg-10 beside cottage-yard-transition-3 without running over
-  // the Cove House corner. Whitelisted per endpoint in the tests until A3 re-plans the nodes.
+  // Round-4 A1: path-seg-10 leaves path-node-10's east face at its centre (the narrowed 1.15m-deep pad
+  // hosts the 1.16m flight at along 0) and meets the yard landing's west face at along +0.6376
+  // dead-normal (centre distance to cottage-yard-transition-3 is 1.320m); its facing cheek wall is
+  // omitted (see the transition flight above). Path-seg-11 leaves the yard landing's north face at its
+  // centre dead-normal toward node 12. Only path-seg-9's end stays relaxed (owner stage A3, village
+  // re-route: node 9 is wedged between the house foundations and cannot meet node 10 on a normal).
+  // Whitelisted per endpoint in the tests until A3 re-plans node 9.
   const pathAnchorOverrides = new Map([
     [3, { end: { side: 'west' } }],
-    [9, { end: { side: 'west', relaxed: true } }],
-    [10, { start: { side: 'east', relaxed: true }, end: { side: 'west', along: 0.7, relaxed: true } }],
-    [11, { start: { side: 'north', along: 0.35, relaxed: true } }],
+    [9, { end: { side: 'west', along: 0.35, relaxed: true } }],
+    [10, { start: { side: 'east' }, end: { side: 'west', along: 0.6376 } }],
+    [11, { start: { side: 'north', along: -0.0003 } }],
   ]);
 
   function isOnBridgeDeckZone(x, z) {
@@ -3345,16 +3359,19 @@ export function createArchitecture(textures, disposables) {
       padA ? { pad: padA, ...override.start } : { x: a.x, z: a.z, y: hA },
       padB ? { pad: padB, ...override.end } : { x: b.x, z: b.z, y: hB },
     ];
+    // Path-seg-10 is narrowed to 1.16m so the two yard-landing west-face flights (it and
+    // cottage-yard-transition-3) keep their core gap; every other path flight stays 1.28m.
+    const segWidth = i === 10 ? 1.16 : 1.28;
     // Slab segments only need the face point; flights are re-resolved strictly so a clipping pad anchor
     // fails the build instead of leaving an open slot.
-    let anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], 1.28, { name: `path-seg-${i}`, strict: false });
+    let anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], segWidth, { name: `path-seg-${i}`, strict: false });
     let horizDist = Math.hypot(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
     let dh = anchors.endY - anchors.startY;
     let segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
     // Short steep segments cannot host an ergonomic flight (rise below 2x minimum riser) — render slabs instead.
     let stairFeasible = planStairFlight(anchors.startY, anchors.endY, horizDist).feasible;
     if (segClass.mode === 'stairs' && Math.abs(dh) >= 0.2 && stairFeasible) {
-      anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], 1.28, { name: `path-seg-${i}` });
+      anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], segWidth, { name: `path-seg-${i}` });
       horizDist = Math.hypot(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
       dh = anchors.endY - anchors.startY;
       segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
@@ -3365,10 +3382,12 @@ export function createArchitecture(textures, disposables) {
       createStoneStairFlight(group, {
         name: `path-seg-${i}`,
         ...anchors,
-        width: 1.28,
+        width: segWidth,
         mats,
         geos,
         sideWalls: true,
+        // Path-seg-10 omits the cheek wall facing cottage-yard-transition-3 (same 0.160m core gap).
+        wallLeft: i !== 10,
         railRight: Math.abs(dh) > 1.2,
       });
     } else {
@@ -3424,7 +3443,7 @@ export function createArchitecture(textures, disposables) {
     { x: 2.5, z: 17.5, yaw: 0.2 },   // Campfire trail junction
     { x: 8.4, z: 19.2, yaw: 0.8 },   // Fisher House / village branch
     { x: 16.6, z: 13.4, yaw: 0.6 },  // Mid-slope footpath approach
-    { x: 18.8, z: 13.4, yaw: 2.9 },  // Keeper's cottage yard overlook
+    { x: 18.44, z: 14.22, yaw: 2.9 },  // Keeper's cottage yard overlook (round-4 A1: nudged south so post and lamp head clear the enlarged yard landing pad)
     { x: 23.0, z: 11.5, yaw: -2.4 }, // Cottage yard east, outside lighthouse plinth skirt
   ];
   for (const spec of trailLampSpecs) {

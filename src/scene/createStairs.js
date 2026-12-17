@@ -637,6 +637,8 @@ export function createStoneStairFlight(
     baseMat = null,
     railMat = null,
     sideWalls = true,
+    wallLeft = true,
+    wallRight = true,
     railLeft = false,
     railRight = false,
     embed = 0.65,
@@ -740,6 +742,8 @@ export function createStoneStairFlight(
     const cheekW = 0.22;
     const cheekSegs = Math.max(2, Math.ceil(count / 3));
     for (const side of [-1, 1]) {
+      if (side < 0 && !wallLeft) continue;
+      if (side > 0 && !wallRight) continue;
       const sideOff = side * (width * 0.5 + cheekW * 0.45);
       for (let s = 0; s < cheekSegs; s += 1) {
         const t0 = s / cheekSegs;
