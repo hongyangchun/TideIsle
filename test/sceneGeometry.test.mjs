@@ -53,6 +53,120 @@ const props = geometryLog.props;
 const railings = geometryLog.railings;
 const structures = geometryLog.structures;
 
+// Flight endpoints that are still allowed to be pushed off their pad face (resolver `relaxed`), keyed by
+// `<flight>/<end>` and tagged with the repair stage that owns the fix. This is the single whitelist in the repo:
+// the endpoint test asserts that the set of off-face pad anchors equals it exactly, so an endpoint can neither
+// be relaxed without being listed here, nor stay listed once it has been fixed. It has to be empty before the
+// round-4 re-review: stage A2 removes its 4 entries (boathouse apron P0-1, jetty-head landing P1-5), stage A3
+// removes its 6 entries (village re-route of node 9 / node 10 / cottage yard).
+const OFF_FACE_EXEMPTIONS = Object.freeze({
+  // Stage A2 — boathouse apron (not a registered landing pad) and jetty-head landing
+  'boathouse-landside/start': 'A2',
+  'boathouse-jetty-connector/start': 'A2',
+  'boathouse-jetty-connector/end': 'A2',
+  'jetty-head-2/start': 'A2',
+  // Stage A3 — village: path-node-10 (path-seg-9 arrives through the 1.4m house gap) and cottage-yard-landing
+  'path-seg-9/end': 'A3',
+  'path-seg-10/start': 'A3',
+  'path-seg-10/end': 'A3',
+  'path-seg-11/start': 'A3',
+  'cottage-yard-transition-3/start': 'A3',
+  'cottage-yard-transition-3/end': 'A3',
+});
+
+const PAD_FACE_TOLERANCE = 0.05; // max off-face distance of a pad anchor and max face -> end-tread opening (m)
+
+// Local coordinates of a world point in a pad's frame.
+function padLocal(pad, x, z) {
+  const dx = x - pad.x;
+  const dz = z - pad.z;
+  const c = Math.cos(pad.yaw || 0);
+  const s = Math.sin(pad.yaw || 0);
+  return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+}
+
+// Signed distance by which a point lies outside the pad rectangle (negative = inside), measured on the axis
+// the point is furthest out on — the same quantity the reviewer's q2 tool reports as "off".
+function padOffFace(pad, x, z) {
+  const { lx, lz } = padLocal(pad, x, z);
+  return Math.max(Math.abs(lx) - pad.width * 0.5, Math.abs(lz) - pad.depth * 0.5);
+}
+
+// Which face of the pad a point on/just outside its boundary belongs to, plus that face's outward normal and
+// the point's coordinate along the face.
+function padFaceAt(pad, x, z) {
+  const { lx, lz } = padLocal(pad, x, z);
+  const useX = Math.abs(lx) / (pad.width * 0.5) >= Math.abs(lz) / (pad.depth * 0.5);
+  const c = Math.cos(pad.yaw || 0);
+  const s = Math.sin(pad.yaw || 0);
+  // Pad +X axis in world = (cos yaw, -sin yaw); pad +Z axis = (sin yaw, cos yaw).
+  if (useX) {
+    return { face: lx >= 0 ? 'east' : 'west', nx: lx >= 0 ? c : -c, nz: lx >= 0 ? -s : s, along: lz, len: pad.depth };
+  }
+  return { face: lz >= 0 ? 'south' : 'north', nx: lz >= 0 ? s : -s, nz: lz >= 0 ? c : -c, along: lx, len: pad.width };
+}
+
+function flightEndpoint(flight, side) {
+  return side === 'start'
+    ? { x: flight.startX, y: flight.startY, z: flight.startZ }
+    : { x: flight.endX, y: flight.endY, z: flight.endZ };
+}
+
+// Every flight end that is anchored on a landing pad (registered pad, or the boathouse apron which is a
+// recorded structure deck): nearest pad within 1.6x its half extents at pad-top height.
+function padAnchoredEndpoints() {
+  const apron = structures.find((s) => s.name === 'boathouse-apron');
+  const apronPad = apron
+    ? { name: apron.name, x: apron.x, z: apron.z, width: apron.width, depth: apron.depth, yaw: apron.yaw, topY: null }
+    : null;
+  const out = [];
+  for (const flight of stairs) {
+    for (const side of ['start', 'end']) {
+      const e = flightEndpoint(flight, side);
+      let best = null;
+      for (const pad of apronPad ? [...pads, apronPad] : pads) {
+        const { lx, lz } = padLocal(pad, e.x, e.z);
+        const ratio = Math.max(Math.abs(lx) / (pad.width * 0.5), Math.abs(lz) / (pad.depth * 0.5));
+        if (!best || ratio < best.ratio) best = { pad, ratio };
+      }
+      if (!best || best.ratio > 1.6) continue;
+      // The apron's walking height is the deck top both apron flights start from.
+      const topY = best.pad.topY ?? stairs.find((f) => f.name === 'boathouse-jetty-connector')?.startY;
+      if (topY === null || topY === undefined || Math.abs(topY - e.y) > 0.02) continue;
+      const off = padOffFace(best.pad, e.x, e.z);
+      const gap = flight.steps.length ? faceToTreadGap(flight, side, best.pad, e) : 0;
+      // A joint is "open" when the anchor is off its face OR the end tread leaves a slot to the face.
+      out.push({ flight, side, ...e, pad: best.pad, padTopY: topY, off, gap, open: Math.max(off, gap) > PAD_FACE_TOLERANCE, key: `${flight.name}/${side}` });
+    }
+  }
+  return out;
+}
+
+// Largest opening between the pad face and the near edge of the end tread (both near-edge corners measured
+// against the face plane; 0 when the tread nose sits on or under the face).
+function faceToTreadGap(flight, side, pad, endpoint) {
+  const step = side === 'start' ? flight.steps[0] : flight.steps[flight.steps.length - 1];
+  const yaw = step.yaw;
+  const ux = Math.sin(yaw);
+  const uz = Math.cos(yaw); // travel direction
+  const rx = Math.cos(yaw);
+  const rz = -Math.sin(yaw); // lateral direction
+  const dir = side === 'start' ? -1 : 1; // from the tread centre toward the pad
+  const mx = step.centerX + dir * (step.stepRun * 0.5) * ux;
+  const mz = step.centerZ + dir * (step.stepRun * 0.5) * uz;
+  const f = padFaceAt(pad, endpoint.x, endpoint.z);
+  let gap = 0;
+  for (const sign of [-1, 1]) {
+    const cx = mx + sign * (step.width * 0.5) * rx;
+    const cz = mz + sign * (step.width * 0.5) * rz;
+    // Signed distance in front of the face plane (face centre = pad centre + half extent along the normal).
+    const half = f.face === 'east' || f.face === 'west' ? pad.width * 0.5 : pad.depth * 0.5;
+    const d = (cx - pad.x) * f.nx + (cz - pad.z) * f.nz - half;
+    gap = Math.max(gap, d);
+  }
+  return gap;
+}
+
 function rectCorners(cx, cz, halfW, halfD, yaw) {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
@@ -234,6 +348,7 @@ test('scene inventory is exact: 20 stair flights, 25 landing pads and documented
   assert.equal(new Set(padNames).size, 25, 'pad names must be unique');
   for (let i = 0; i < 7; i += 1) assert.ok(padNames.includes(`lighthouse-terrace-${i}`), `missing lighthouse-terrace-${i}`);
   for (let i = 1; i <= 4; i += 1) assert.ok(padNames.includes(`westlookout-landing-${i}`), `missing westlookout-landing-${i}`);
+  assert.ok(padNames.includes('lighthouse-mid-lower'), 'missing lighthouse-mid-lower');
 });
 
 test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never bury into terrain', () => {
@@ -259,7 +374,7 @@ test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never b
   assert.equal(byName['boathouse-jetty-connector'].stepCount, 4);
 });
 
-test('every flight endpoint sits on its recorded landing pad face at pad-top height', () => {
+test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) with its end tread closing the joint (<= 0.05m)', () => {
   const padByName = Object.fromEntries(pads.map((p) => [p.name, p]));
   const requiredEdgeAnchors = [
     ['cottage-porch-5', 'end', 'cottage-porch-landing'],
@@ -285,6 +400,7 @@ test('every flight endpoint sits on its recorded landing pad face at pad-top hei
     ['covehouse-outward-2', 'end', 'covehouse-turn-landing'],
     ['covehouse-lower-10', 'start', 'covehouse-turn-landing'],
     ['netrack-transition-2', 'start', 'netrack-platform'],
+    ['boathouse-jetty-connector', 'end', 'jetty-head-landing'],
     ['jetty-head-2', 'start', 'jetty-head-landing'],
   ];
 
@@ -292,23 +408,57 @@ test('every flight endpoint sits on its recorded landing pad face at pad-top hei
     const flight = stairs.find((s) => s.name === stairName);
     const pad = padByName[padName];
     assert.ok(flight && pad, `missing ${stairName} or ${padName}`);
-    const ex = side === 'start' ? flight.startX : flight.endX;
-    const ey = side === 'start' ? flight.startY : flight.endY;
-    const ez = side === 'start' ? flight.startZ : flight.endZ;
-    // Endpoint must sit on (or just outside, after corner-clip nudging) the pad boundary...
-    // getPadEdgePoint uses the OBB support distance, so diagonal anchors legitimately land
-    // up to ~sqrt(2) half-extents outside the footprint; never inside, never far away.
-    const ratio = padLocalRatio(pad, ex, ez);
-    assert.ok(
-      ratio >= 0.995 && ratio <= 1.6,
-      `${stairName} ${side} (${ex.toFixed(2)},${ez.toFixed(2)}) is not anchored on ${padName}'s boundary (ratio ${ratio.toFixed(3)})`,
-    );
+    const e = flightEndpoint(flight, side);
+    // Pad anchors are never pushed off the face: the resolver slides them along it instead. Only endpoints on
+    // the stage-tagged whitelist may still be off-face.
+    const off = padOffFace(pad, e.x, e.z);
+    const exempt = OFF_FACE_EXEMPTIONS[`${stairName}/${side}`];
+    if (!exempt) {
+      assert.ok(
+        off <= PAD_FACE_TOLERANCE,
+        `${stairName} ${side} (${e.x.toFixed(2)},${e.z.toFixed(2)}) is ${off.toFixed(3)}m off ${padName}'s face (max ${PAD_FACE_TOLERANCE}m)`,
+      );
+      // ...and the end tread's near edge closes the joint: no open slot between face and first/last step.
+      const gap = faceToTreadGap(flight, side, pad, e);
+      assert.ok(
+        gap <= PAD_FACE_TOLERANCE,
+        `${stairName} ${side}: opening between ${padName}'s face and the end tread is ${gap.toFixed(3)}m (max ${PAD_FACE_TOLERANCE}m)`,
+      );
+    }
+    // ...never inside any pad footprint (whitelisted or not)...
+    assert.ok(padLocalRatio(pad, e.x, e.z) >= 0.995, `${stairName} ${side} endpoint lies inside pad ${padName}`);
     // ...exactly at pad-top height...
-    assert.ok(Math.abs(ey - pad.topY) <= 0.01, `${stairName} ${side} height ${ey.toFixed(3)} != ${padName} top ${pad.topY.toFixed(3)}`);
+    assert.ok(Math.abs(e.y - pad.topY) <= 0.01, `${stairName} ${side} height ${e.y.toFixed(3)} != ${padName} top ${pad.topY.toFixed(3)}`);
     // ...and the adjacent end step within one ergonomic riser of the pad top.
     const endStep = side === 'start' ? flight.steps[0] : flight.steps[flight.steps.length - 1];
     const endDiff = Math.abs(endStep.topY - pad.topY);
     assert.ok(endDiff <= ARCH_METRICS.RISER_MAX + 1e-6, `${stairName} ${side} end step ${endStep.topY.toFixed(3)} vs ${padName} ${pad.topY.toFixed(3)} diff ${endDiff.toFixed(3)} > 0.19m`);
+  }
+
+  // The whitelist is exact: the off-face (> 0.05m) pad anchors are precisely the whitelisted endpoints, each
+  // tagged with the stage that owns it. Fixing one without deleting its entry fails here, as does relaxing a
+  // new endpoint without listing it.
+  const anchored = padAnchoredEndpoints();
+  const openJoints = anchored.filter((a) => a.open).map((a) => a.key).sort();
+  assert.deepEqual(
+    openJoints,
+    Object.keys(OFF_FACE_EXEMPTIONS).sort(),
+    `open pad joints (${openJoints.map((k) => `${k} (${anchored.find((a) => a.key === k).off.toFixed(3)}m off, ${anchored.find((a) => a.key === k).gap.toFixed(3)}m slot)`).join('; ')}) must match the stage-tagged whitelist exactly`,
+  );
+  for (const a of anchored) {
+    const owner = OFF_FACE_EXEMPTIONS[a.key];
+    if (!owner) continue;
+    assert.ok(a.open, `${a.key} is whitelisted for stage ${owner} but its joint is already closed (off ${a.off.toFixed(3)}m, slot ${a.gap.toFixed(3)}m) — remove the whitelist entry`);
+  }
+  // Every required edge anchor is covered by the scan (no anchor silently missed).
+  for (const [stairName, side] of requiredEdgeAnchors) {
+    assert.ok(anchored.some((a) => a.flight.name === stairName && a.side === side), `${stairName}/${side} is not detected as a pad anchor`);
+  }
+  // The two boathouse-apron anchors (not a registered landing pad) are covered by the whitelist too.
+  for (const key of ['boathouse-landside/start', 'boathouse-jetty-connector/start']) {
+    const a = anchored.find((c) => c.key === key);
+    assert.ok(a && a.pad.name === 'boathouse-apron', `${key} must resolve to the boathouse apron`);
+    assert.ok(a.open, `${key} is whitelisted for stage A2 but its apron joint is closed (off ${a.off.toFixed(3)}m, slot ${a.gap.toFixed(3)}m)`);
   }
 
   for (const flight of stairs) {
@@ -329,7 +479,7 @@ test('every flight endpoint sits on its recorded landing pad face at pad-top hei
       for (const pad of pads) {
         const depth = quadOverlapDepth(sRect, padRect(pad));
         assert.ok(
-          depth <= 0.01,
+          depth <= 0.005,
           `${flight.name}: tread at (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) overlaps pad ${pad.name} by ${depth.toFixed(3)}m`,
         );
       }
@@ -360,6 +510,181 @@ test('no two distinct flights overlap: every step core pair has zero SAT interse
     }
   }
   assert.ok(worst.depth <= 0.02, `worst stair-stair overlap ${worst.depth.toFixed(3)}m (${worst.pair})`);
+});
+
+// Gap between two convex quads: the largest separation over the SAT axes (<= 0 when they overlap or touch).
+function quadGap(a, b) {
+  const axes = [];
+  for (const poly of [a, b]) {
+    for (let i = 0; i < 4; i += 1) {
+      const p0 = poly[i];
+      const p1 = poly[(i + 1) % 4];
+      const ex = p1[0] - p0[0];
+      const ey = p1[1] - p0[1];
+      const len = Math.hypot(ex, ey);
+      if (len > 1e-6) axes.push([-ey / len, ex / len]);
+    }
+  }
+  let gap = -Infinity;
+  for (const [ax, ay] of axes) {
+    let minA = Infinity;
+    let maxA = -Infinity;
+    let minB = Infinity;
+    let maxB = -Infinity;
+    for (const [x, y] of a) {
+      const p = x * ax + y * ay;
+      if (p < minA) minA = p;
+      if (p > maxA) maxA = p;
+    }
+    for (const [x, y] of b) {
+      const p = x * ax + y * ay;
+      if (p < minB) minB = p;
+      if (p > maxB) maxB = p;
+    }
+    gap = Math.max(gap, minB - maxA, minA - maxB);
+  }
+  return gap;
+}
+
+// Flight ends anchored on the same pad face (<= 0.05m off the face, pad-top height).
+function sameFaceAnchors() {
+  const groups = new Map();
+  for (const a of padAnchoredEndpoints()) {
+    if (a.off > PAD_FACE_TOLERANCE || !pads.includes(a.pad)) continue;
+    const f = padFaceAt(a.pad, a.x, a.z);
+    const key = `${a.pad.name}/${f.face}`;
+    if (!groups.has(key)) groups.set(key, { pad: a.pad, face: f.face, faceLen: f.len, anchors: [] });
+    groups.get(key).anchors.push({ ...a, along: f.along, width: a.flight.width });
+  }
+  return [...groups.values()].filter((g) => new Set(g.anchors.map((a) => a.flight.name)).size >= 2);
+}
+
+test('two flights sharing a pad face fit side by side: face length, centre distance and core gap rules', () => {
+  const groups = sameFaceAnchors();
+  // The switchback landings that carry a same-face pair with both anchors on the face today. (A pad whose
+  // pair includes a whitelisted off-face anchor, like today's cottage-yard-landing west face, is not listed;
+  // stage A3 has to add its rebuilt landing here so the three rules apply to it.)
+  const expectedPairs = [
+    'westlookout-landing-1/east',
+    'westlookout-landing-2/west',
+    'westlookout-landing-3/east',
+  ];
+  assert.deepEqual(groups.map((g) => `${g.pad.name}/${g.face}`).sort(), expectedPairs.slice().sort());
+  for (const g of groups) {
+    const [a, b] = g.anchors;
+    const exempt = OFF_FACE_EXEMPTIONS[a.key] || OFF_FACE_EXEMPTIONS[b.key];
+    if (exempt) continue; // owned by a later stage; must be removed from the whitelist there
+    // Face long enough for both stair widths plus end margins.
+    assert.ok(
+      g.faceLen >= a.width + b.width + 0.25 - 1e-6,
+      `${g.pad.name} ${g.face} face ${g.faceLen.toFixed(2)}m < ${a.flight.name} + ${b.flight.name} widths + 0.25m`,
+    );
+    // Centre distance leaves a >= 0.15m gap between the two flight cores.
+    const centre = Math.abs(a.along - b.along);
+    assert.ok(
+      centre >= a.width / 2 + b.width / 2 + 0.15 - 1e-6,
+      `${g.pad.name} ${g.face}: ${a.flight.name} and ${b.flight.name} centres ${centre.toFixed(3)}m apart < ${(a.width / 2 + b.width / 2 + 0.15).toFixed(2)}m`,
+    );
+    // Measured core gap between the two flights' tread rectangles.
+    let coreGap = Infinity;
+    for (const sa of a.flight.steps) {
+      for (const sb of b.flight.steps) coreGap = Math.min(coreGap, quadGap(stepRect(sa), stepRect(sb)));
+    }
+    assert.ok(coreGap >= 0.15 - 1e-6, `${g.pad.name} ${g.face}: core gap ${coreGap.toFixed(3)}m between ${a.flight.name} and ${b.flight.name} < 0.15m`);
+  }
+});
+
+// ---- 3D oriented-box intersection (cheek walls, handrail envelopes, tread cores) ---------------------
+function obbAxes(yaw) {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [
+    [c, 0, -s],
+    [0, 1, 0],
+    [s, 0, c],
+  ];
+}
+function obbCorners(b) {
+  const [ax, ay, az] = obbAxes(b.yaw);
+  const out = [];
+  for (const i of [-1, 1]) {
+    for (const j of [-1, 1]) {
+      for (const k of [-1, 1]) {
+        out.push([b.x + i * b.hx * ax[0] + j * b.hy * ay[0] + k * b.hz * az[0], b.y + i * b.hx * ax[1] + j * b.hy * ay[1] + k * b.hz * az[1], b.z + i * b.hx * ax[2] + j * b.hy * ay[2] + k * b.hz * az[2]]);
+      }
+    }
+  }
+  return out;
+}
+function obbProject(pts, ax) {
+  let mn = Infinity;
+  let mx = -Infinity;
+  for (const p of pts) {
+    const d = p[0] * ax[0] + p[1] * ax[1] + p[2] * ax[2];
+    if (d < mn) mn = d;
+    if (d > mx) mx = d;
+  }
+  return [mn, mx];
+}
+// Penetration depth of two oriented boxes (min overlap over the 15 SAT axes; 0 when separated or touching).
+function obbPenetration(A, B) {
+  const ca = obbCorners(A);
+  const cb = obbCorners(B);
+  const aa = obbAxes(A.yaw);
+  const ab = obbAxes(B.yaw);
+  const axes = [...aa, ...ab];
+  for (const u of aa) {
+    for (const v of ab) axes.push([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]);
+  }
+  let min = Infinity;
+  for (const ax of axes) {
+    const l = Math.hypot(ax[0], ax[1], ax[2]);
+    if (l < 1e-9) continue;
+    const n = [ax[0] / l, ax[1] / l, ax[2] / l];
+    const [a0, a1] = obbProject(ca, n);
+    const [b0, b1] = obbProject(cb, n);
+    const ov = Math.min(a1, b1) - Math.max(a0, b0);
+    if (ov <= 1e-6) return 0;
+    if (ov < min) min = ov;
+  }
+  return min;
+}
+function flightSolids(flight) {
+  const steps = flight.steps.map((s) => ({ x: s.centerX, y: (s.topY + s.bottomY) * 0.5, z: s.centerZ, hx: s.width * 0.5, hy: (s.topY - s.bottomY) * 0.5, hz: s.stepRun * 0.5, yaw: s.yaw, kind: 'tread' }));
+  const walls = (flight.walls || []).map((w) => ({ x: w.x, y: w.y, z: w.z, hx: w.sx * 0.5, hy: w.sy * 0.5, hz: w.sz * 0.5, yaw: w.yaw, kind: 'cheek wall' }));
+  // Handrail envelope: posts + rails of the run, as one thin vertical slab along the run (conservative).
+  const rails = (flight.rails || []).map((r) => {
+    const dx = r.x1 - r.x0;
+    const dz = r.z1 - r.z0;
+    const len = Math.hypot(dx, dz) + 0.06;
+    const yLo = Math.min(r.y0, r.y1) - 0.05;
+    const yHi = Math.max(r.y0, r.y1) + r.height + 0.04;
+    return { x: (r.x0 + r.x1) * 0.5, y: (yLo + yHi) * 0.5, z: (r.z0 + r.z1) * 0.5, hx: 0.05, hy: (yHi - yLo) * 0.5, hz: len * 0.5, yaw: Math.atan2(dx, dz), kind: 'handrail' };
+  });
+  return { steps, guards: [...walls, ...rails] };
+}
+
+test('cheek walls and handrails of every flight never interpenetrate another flight (treads, walls, handrails)', () => {
+  const solids = stairs.map((f) => ({ name: f.name, ...flightSolids(f) }));
+  let checked = 0;
+  for (let i = 0; i < solids.length; i += 1) {
+    for (let j = 0; j < solids.length; j += 1) {
+      if (i === j) continue;
+      const A = solids[i];
+      const B = solids[j];
+      // Pairs touching a whitelisted endpoint belong to the stage that owns that endpoint.
+      const owned = [`${A.name}/start`, `${A.name}/end`, `${B.name}/start`, `${B.name}/end`].some((k) => OFF_FACE_EXEMPTIONS[k]);
+      if (owned) continue;
+      for (const g of A.guards) {
+        for (const other of [...B.steps, ...B.guards]) {
+          checked += 1;
+          const d = obbPenetration(g, other);
+          assert.ok(d <= 0.002, `${A.name} ${g.kind} @(${g.x.toFixed(2)},${g.y.toFixed(2)},${g.z.toFixed(2)}) intersects ${B.name} ${other.kind} by ${d.toFixed(3)}m`);
+        }
+      }
+    }
+  }
+  assert.ok(checked > 2000, `wall/rail interpenetration sweep covered only ${checked} box pairs`);
 });
 
 test('flights that share a nearby endpoint (<0.6m) both meet on a recorded landing pad', () => {
