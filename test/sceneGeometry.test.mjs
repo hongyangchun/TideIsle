@@ -58,20 +58,16 @@ const structures = geometryLog.structures;
 // the endpoint test asserts that the set of off-face pad anchors equals it exactly, so an endpoint can neither
 // be relaxed without being listed here, nor stay listed once it has been fixed. It has to be empty before the
 // round-4 re-review: stage A2 removes its 4 entries (boathouse apron P0-1, jetty-head landing P1-5), stage A3
-// removes its 6 entries (village re-route of node 9 / node 10 / cottage yard).
+// removes its last entry (path-seg-9/end, village re-route of node 9). Round-4 A1 removed the node-10 /
+// cottage-yard entries by moving node 10 + rebuilding the yard landing as a dead-normal foldback pad.
 const OFF_FACE_EXEMPTIONS = Object.freeze({
   // Stage A2 — boathouse apron (not a registered landing pad) and jetty-head landing
   'boathouse-landside/start': 'A2',
   'boathouse-jetty-connector/start': 'A2',
   'boathouse-jetty-connector/end': 'A2',
   'jetty-head-2/start': 'A2',
-  // Stage A3 — village: path-node-10 (path-seg-9 arrives through the 1.4m house gap) and cottage-yard-landing
+  // Stage A3 — village: path-seg-9 arrives at path-node-10 through the house gap, not on a face normal
   'path-seg-9/end': 'A3',
-  'path-seg-10/start': 'A3',
-  'path-seg-10/end': 'A3',
-  'path-seg-11/start': 'A3',
-  'cottage-yard-transition-3/start': 'A3',
-  'cottage-yard-transition-3/end': 'A3',
 });
 
 const PAD_FACE_TOLERANCE = 0.05; // max off-face distance of a pad anchor and max face -> end-tread opening (m)
@@ -328,8 +324,8 @@ test('scene inventory is exact: 20 stair flights, 25 landing pads and documented
     'westlookout-04': 6,
     'path-seg-3': 5,
     'path-seg-7': 9,
-    'path-seg-9': 7,
-    'path-seg-10': 12,
+    'path-seg-9': 13,
+    'path-seg-10': 7,
     'path-seg-11': 5,
     'jetty-head-2': 2,
   };
@@ -568,10 +564,11 @@ function sameFaceAnchors() {
 
 test('two flights sharing a pad face fit side by side: face length, centre distance and core gap rules', () => {
   const groups = sameFaceAnchors();
-  // The switchback landings that carry a same-face pair with both anchors on the face today. (A pad whose
-  // pair includes a whitelisted off-face anchor, like today's cottage-yard-landing west face, is not listed;
-  // stage A3 has to add its rebuilt landing here so the three rules apply to it.)
+  // The switchback landings that carry a same-face pair with both anchors on the face today, including the
+  // round-4 A1 cottage-yard-landing foldback pad: its west face carries cottage-yard-transition-3 and
+  // path-seg-10 side by side, so the face-length / centre-distance / core-gap rules apply to it as well.
   const expectedPairs = [
+    'cottage-yard-landing/west',
     'westlookout-landing-1/east',
     'westlookout-landing-2/west',
     'westlookout-landing-3/east',
