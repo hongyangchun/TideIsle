@@ -831,37 +831,148 @@ test('props, lamps and signposts clear every recorded architectural structure fo
   }
 });
 
-test('boathouse jetty connector stays strictly within jetty deck width and clears rope railings', () => {
+// T6 (round-4 A2): per-step jetty checks for every flight connected to the jetty (the connector
+// arriving at the jetty-head landing and jetty-head-2 leaving it). In jetty-local coordinates
+// (lx across deck, jz along deck from the root, deck half-width from the jetty-deck record):
+//   (i) a tread whose centre lies in the deck rectangle fits the deck width across its full
+//       rotated footprint (|lx| + across/2 <= half-width — catches the P2-2 west-edge overhang
+//       and mutant (k), the connector start slid 0.75m west along the apron south face);
+//   (ii) no tread overlaps the planked deck span (jz >= bayEndZ — the root bay is plankless by
+//       design, so bay steps sit grounded on the beach, never under planks/stringers — P1-5);
+//   (iii) every tread clears every recorded rope-railing span by width/2 + 0.05m (catches
+//       mutant (j), rope railings moved to x=0.6 from z=0.3 through the jetty-head steps).
+test('jetty-connected flights fit deck width per step, never under planks, and clear rope railings (T6)', () => {
   const deck = structures.find((st) => st.name === 'jetty-deck');
   const conn = stairs.find((s) => s.name === 'boathouse-jetty-connector');
-  assert.ok(deck && conn, 'missing jetty deck structure or connector flight');
+  const head = stairs.find((s) => s.name === 'jetty-head-2');
+  assert.ok(deck && conn && head, 'missing jetty deck structure or jetty-connected flights');
+  assert.ok(Number.isFinite(deck.bayEndZ), 'jetty-deck record must carry bayEndZ');
+  const halfW = deck.width / 2;
+  const jLen = deck.depth;
   const c = Math.cos(deck.yaw);
   const s = Math.sin(deck.yaw);
-  const toLocal = (x, z) => {
+  // Jetty-local: lx across deck, jz from deck root (landside edge) seaward.
+  const toJet = (x, z) => {
     const dx = x - deck.x;
     const dz = z - deck.z;
-    return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+    return { lx: dx * c - dz * s, jz: dx * s + dz * c + jLen / 2 };
   };
-  const endLocal = toLocal(conn.endX, conn.endZ);
-  // Landing point on the deck, and the whole stair width strictly inside the deck planks.
-  assert.ok(Math.abs(endLocal.lz) <= deck.depth / 2, 'connector must land within the jetty deck length');
+  const deckX = [c, -s]; // world (x,z) of deck-local +X
+  const deckZ = [s, c]; // world (x,z) of deck-local +Z (seaward)
+  const jetToWorld = (lx, jz) => ({
+    x: deck.x + deckX[0] * lx + deckZ[0] * (jz - jLen / 2),
+    z: deck.z + deckX[1] * lx + deckZ[1] * (jz - jLen / 2),
+  });
+  // Planked deck rectangle (bay excluded) as a world rect for tread SAT.
+  const plankedCenter = jetToWorld(0, (deck.bayEndZ + jLen) / 2);
+  const plankedRect = rectCorners(plankedCenter.x, plankedCenter.z, halfW, (jLen - deck.bayEndZ) / 2, deck.yaw);
+
+  // Connector landing point lies on the deck span, inside the deck width.
+  const endJet = toJet(conn.endX, conn.endZ);
+  assert.ok(endJet.jz >= 0 && endJet.jz <= jLen, 'connector must land within the jetty deck length');
   assert.ok(
-    Math.abs(endLocal.lx) + conn.width / 2 <= deck.width / 2,
-    `connector end (lx ${endLocal.lx.toFixed(2)}) plus stair half width overhangs the deck width`,
+    Math.abs(endJet.lx) + conn.width / 2 <= halfW,
+    `connector end (lx ${endJet.lx.toFixed(2)}) plus stair half width overhangs the deck width`,
   );
 
+  for (const flight of [conn, head]) {
+    for (const step of flight.steps) {
+      const jc = toJet(step.centerX, step.centerZ);
+      // (i) Width rule for centres inside the deck rectangle.
+      if (jc.jz >= 0 && jc.jz <= jLen && Math.abs(jc.lx) <= halfW) {
+        const heading = [Math.sin(step.yaw), Math.cos(step.yaw)];
+        const right = [Math.cos(step.yaw), -Math.sin(step.yaw)];
+        const across =
+          step.width * Math.abs(right[0] * deckX[0] + right[1] * deckX[1]) +
+          step.stepRun * Math.abs(heading[0] * deckX[0] + heading[1] * deckX[1]);
+        assert.ok(
+          Math.abs(jc.lx) + across / 2 <= halfW + 1e-6,
+          `${flight.name} step (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) centre jet-lx ${jc.lx.toFixed(3)} + across/2 ${(across / 2).toFixed(3)} overhangs deck half-width ${halfW.toFixed(2)}`,
+        );
+      }
+      // (ii) No tread under the planked deck.
+      const depth = quadOverlapDepth(stepRect(step), plankedRect);
+      assert.ok(
+        depth <= 0.02,
+        `${flight.name} step (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) overlaps planked deck (jz>=${deck.bayEndZ}) by ${depth.toFixed(3)}m`,
+      );
+    }
+  }
+
+  // (iii) Rope-railing clearance for every step of both jetty-connected flights.
   const segments = railings
     .filter((r) => r.name && r.name.startsWith('jetty-'))
     .map((r) => ({ x1: r.x1, z1: r.z1, x2: r.x2, z2: r.z2 }));
   assert.ok(segments.length >= 4, `expected recorded jetty railing spans, got ${segments.length}`);
-  for (const step of conn.steps) {
-    for (const seg of segments) {
-      const d = distPointToSegment(step.centerX, step.centerZ, { x: seg.x1, z: seg.z1 }, { x: seg.x2, z: seg.z2 });
-      assert.ok(
-        d >= step.width / 2 + 0.05,
-        `connector step (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) passes within ${d.toFixed(2)}m of a jetty rope railing span`,
-      );
+  for (const flight of [conn, head]) {
+    for (const step of flight.steps) {
+      for (const seg of segments) {
+        const d = distPointToSegment(step.centerX, step.centerZ, { x: seg.x1, z: seg.z1 }, { x: seg.x2, z: seg.z2 });
+        assert.ok(
+          d >= step.width / 2 + 0.05,
+          `${flight.name} step (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) passes within ${d.toFixed(2)}m of a jetty rope railing span`,
+        );
+      }
     }
+  }
+});
+
+// T5 (round-4 A2): boathouse/jetty-cluster treads, cheek walls and handrails must not intersect
+// any mesh-derived structure (retaining walls, slipway, tender, jetty planks/stringers/curb/
+// pilings) in 3D. The only tolerated overlap is a stair sitting on a deck/platform component,
+// whitelisted per flight x component below — currently NONE are needed: the plankless bay and
+// the south-face lanes keep every tread clear of every recorded mesh (measured).
+const T5_SITTING_WHITELIST = new Set([]);
+test('boathouse/jetty stairs never intersect real mesh structures (T5)', () => {
+  const meshStructs = structures.filter((st) => st.meshDerived);
+  assert.ok(meshStructs.length >= 40, `expected >=40 mesh-derived structures, got ${meshStructs.length}`);
+  for (const name of ['boathouse-retaining-east', 'boathouse-retaining-rear', 'boathouse-tender']) {
+    assert.ok(meshStructs.some((st) => st.name === name), `missing mesh-derived structure ${name}`);
+  }
+  assert.ok(meshStructs.some((st) => st.name.startsWith('boathouse-slipway-')), 'missing slipway mesh records');
+  assert.ok(meshStructs.some((st) => st.name.startsWith('jetty-plank-')), 'missing jetty plank mesh records');
+  assert.ok(meshStructs.some((st) => st.name.startsWith('jetty-piling-')), 'missing jetty piling mesh records');
+  assert.ok(meshStructs.some((st) => st.name === 'jetty-curb-west-a'), 'missing jetty curb mesh record');
+
+  const cluster = ['boathouse-landside', 'boathouse-jetty-connector', 'jetty-head-2', 'netrack-transition-2'];
+  const boxes = meshStructs.map((st) => ({
+    name: st.name,
+    box: {
+      x: st.x,
+      y: (st.topY + st.bottomY) * 0.5,
+      z: st.z,
+      hx: st.width * 0.5,
+      hy: Math.max(0.01, (st.topY - st.bottomY) * 0.5),
+      hz: st.depth * 0.5,
+      yaw: st.yaw || 0,
+    },
+  }));
+  let checked = 0;
+  const whitelistedHits = new Set();
+  for (const name of cluster) {
+    const flight = stairs.find((f) => f.name === name);
+    assert.ok(flight, `missing cluster flight ${name}`);
+    const { steps, guards } = flightSolids(flight);
+    for (const solid of [...steps, ...guards]) {
+      for (const { name: sName, box } of boxes) {
+        checked += 1;
+        const d = obbPenetration(solid, box);
+        if (d <= 0.002) continue;
+        const key = `${name}:${sName}`;
+        if (T5_SITTING_WHITELIST.has(key)) {
+          whitelistedHits.add(key);
+          continue;
+        }
+        assert.fail(
+          `${name} ${solid.kind} @(${solid.x.toFixed(2)},${solid.y.toFixed(2)},${solid.z.toFixed(2)}) intersects mesh structure ${sName} by ${d.toFixed(3)}m (not whitelisted)`,
+        );
+      }
+    }
+  }
+  assert.ok(checked > 500, `T5 sweep covered only ${checked} box pairs`);
+  // Whitelist hygiene: every listed pair must still actually overlap (no stale entries).
+  for (const key of T5_SITTING_WHITELIST) {
+    assert.ok(whitelistedHits.has(key), `T5 whitelist entry ${key} no longer overlaps anything - remove it`);
   }
 });
 

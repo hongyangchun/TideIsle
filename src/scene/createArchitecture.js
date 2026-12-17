@@ -2153,7 +2153,10 @@ export function createArchitecture(textures, disposables) {
     stepMat: mats.plankLight,
     baseMat: mats.darkWood,
     sideWalls: false,
-    railLeft: true,
+    // Round-4 A2: no handrail — its start post sat on the apron face line against the boathouse
+    // south wall (0.03m mesh penetration, T5). Short bay connector reads fine railless, like
+    // jetty-head-2 / netrack-transition-2.
+    railLeft: false,
     railRight: false,
   });
 
