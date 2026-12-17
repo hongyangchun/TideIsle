@@ -1195,6 +1195,9 @@ export function createArchitecture(textures, disposables) {
     sideWalls: true,
     railLeft: true,
     railRight: false,
+    // The whole flight lies on the lighthouse plinth terrace: a short skirt is enough, and it keeps the
+    // tread blocks from burrowing into the plinth masonry.
+    embed: 0.15,
   });
   const lhLowerAnchors = resolvePadAnchoredEndpoints(
     { pad: lhMidLowerPad, side: 'west' },
@@ -2281,28 +2284,26 @@ export function createArchitecture(textures, disposables) {
 
   // 13-step auto-planned stone staircase from the veranda threshold down to the branch landing
   // (11.8, 18.2) — outside the compact village square pad footprint.
-  // The foot is pinned by the Cove House foundation, so the flight line is fixed; the threshold is a
-  // timber deck extension rotated so its east face is exactly perpendicular to that line (anchor at
-  // along -0.5). Its west half runs under the veranda boards (top 0.02 below the deck, cap underside
-  // flush with the deck slab) so the whole veranda end opening stays walkable and the first tread
-  // meets the face dead-normal — no corner clip, no off-face slot.
+  // The foot is pinned by the Cove House foundation, so the flight line is fixed (about 23 deg off the house
+  // axis). The threshold is the veranda's deck extension beside its east end, rotated about that spot so its
+  // east face is exactly perpendicular to the flight line: the first tread meets the face dead-normal (no
+  // corner clip, no off-face slot). Its west half runs under the veranda boards (top 0.02 below the deck, cap
+  // tucked inside the deck slab) and it still presents ~1.0m of its edge to the veranda end. The stair itself
+  // starts about where it did before, so its first two treads still graze the house foundation exactly as
+  // they always have (pre-existing, owned by the village re-route stage).
   const fhStairFootX = BRANCH_FOOTPATHS.fisherHouse[1].x;
   const fhStairFootZ = BRANCH_FOOTPATHS.fisherHouse[1].z;
   const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ);
-  const fhThresholdRun = 4.2;
-  const fhThresholdW = new THREE.Vector3(1.5, 0, 2.38).applyMatrix4(fisherHouse.matrixWorld);
-  const fhThresholdHalfAlong = -0.5;
-  const fhThresholdPhi =
-    Math.atan2(fhStairFootZ - fhThresholdW.z, fhStairFootX - fhThresholdW.x) -
-    Math.atan2(fhThresholdHalfAlong, fhThresholdRun + 0.5);
+  const fhThresholdW = new THREE.Vector3(1.75, 0, 2.45).applyMatrix4(fisherHouse.matrixWorld);
   const fhThresholdPad = {
     name: 'fisherhouse-stair-threshold',
     x: fhThresholdW.x,
     z: fhThresholdW.z,
     topY: fhDeckTopWorldY - 0.02,
     width: 1.0,
-    depth: 2.3,
-    yaw: -fhThresholdPhi,
+    depth: 1.3,
+    // Pad +X (east face normal) points straight at the stair foot.
+    yaw: -Math.atan2(fhStairFootZ - fhThresholdW.z, fhStairFootX - fhThresholdW.x),
   };
   createLandingPad(group, {
     ...fhThresholdPad,
@@ -2312,7 +2313,7 @@ export function createArchitecture(textures, disposables) {
     embed: 0.9,
   });
   const fhStairAnchors = resolvePadAnchoredEndpoints(
-    { pad: fhThresholdPad, side: 'east', along: fhThresholdHalfAlong },
+    { pad: fhThresholdPad, side: 'east' },
     { x: fhStairFootX, z: fhStairFootZ, y: fhStairFootY },
     1.18,
     { name: 'fisherhouse-veranda' },
@@ -2831,7 +2832,8 @@ export function createArchitecture(textures, disposables) {
   // Wicker fish basket & wooden crate seated cleanly on the level working platform
   const basket = new THREE.Mesh(geos.unitCyl, mats.rope);
   basket.scale.set(0.32, 0.42, 0.32);
-  basket.position.set(0.85, 0.21, 0.35);
+  // 0.20m inboard of the east edge so the basket no longer overhangs the transition stair's first tread.
+  basket.position.set(0.65, 0.21, 0.35);
   netRack.add(basket);
   addCrate(netRack, -0.82, 0.20, 0.35, 0.44, 0.40, 0.42, 0.25, mats, geos);
 
@@ -3442,7 +3444,8 @@ export function createArchitecture(textures, disposables) {
     disposables,
   });
   createWoodenSignpost(group, {
-    x: 8.6,
+    // 0.35m west of the old spot so its boards clear the veranda stair threshold and first tread.
+    x: 8.25,
     z: 16.2,
     boards: [
       { yaw: -0.6, label: 'Lighthouse', arrow: '^' },
