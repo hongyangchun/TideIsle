@@ -45,8 +45,55 @@ globalThis.document = {
 
 const { createArchitecture } = await import('../src/scene/createArchitecture.js');
 resetSceneGeometryLog();
-createArchitecture(undefined, []);
+const archBuild = createArchitecture(undefined, []);
+const archGroup = archBuild.group;
 const geometryLog = getSceneGeometryLog();
+
+// Independent world-space mesh scan (round-4 B, T1/T5/T7): expands regular + instanced meshes
+// from the built scene graph into oriented boxes (centre, width/height/depth from the geometry
+// bounding box x world basis lengths, yaw from the world X basis) — the same quantities the
+// reviewer's dump/sceneIndex tools report, recomputed here from the scene itself so structure
+// RECORDS can be reconciled against the meshes that actually exist (T1), flights swept against
+// them (T5), and the bench seat measured off its real mesh (T7).
+function scanWorldMeshes(group) {
+  group.updateMatrixWorld(true);
+  const out = [];
+  const tmpM = new THREE.Matrix4();
+  group.traverse((o) => {
+    if (!o.geometry) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    // Parent-chain label (first named ancestor) — used by the T1 tender union check.
+    let chain = '';
+    for (let p = o.parent; p; p = p.parent) {
+      if (p.name) { chain = p.name; break; }
+    }
+    const size = new THREE.Vector3();
+    o.geometry.boundingBox.getSize(size);
+    const push = (mat) => {
+      const e = mat.elements;
+      const xLen = Math.hypot(e[0], e[1], e[2]) || 1;
+      const yLen = Math.hypot(e[4], e[5], e[6]) || 1;
+      const zLen = Math.hypot(e[8], e[9], e[10]) || 1;
+      out.push({
+        x: e[12], y: e[13], z: e[14],
+        width: Math.abs(size.x * xLen), height: Math.abs(size.y * yLen), depth: Math.abs(size.z * zLen),
+        yaw: Math.atan2(-e[2] / xLen, e[0] / xLen),
+        geo: o.geometry.type,
+        chain,
+      });
+    };
+    if (o.isInstancedMesh) {
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, tmpM);
+        push(new THREE.Matrix4().multiplyMatrices(o.matrixWorld, tmpM));
+      }
+    } else if (o.isMesh) {
+      push(o.matrixWorld);
+    }
+  });
+  return out;
+}
+const worldMeshes = scanWorldMeshes(archGroup);
 const stairs = geometryLog.stairs;
 const pads = geometryLog.pads;
 const props = geometryLog.props;
@@ -294,8 +341,8 @@ test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs
   assert.ok(tooSteep.requiredRun > 2.5);
 });
 
-test('scene inventory is exact: 19 stair flights, 29 landing pads and documented step counts', () => {
-  assert.equal(stairs.length, 19, `expected exactly 19 stair flights, got ${stairs.length}`);
+test('scene inventory is exact: 18 stair flights, 29 landing pads and documented step counts', () => {
+  assert.equal(stairs.length, 18, `expected exactly 18 stair flights, got ${stairs.length}`);
   assert.equal(pads.length, 29, `expected exactly 29 landing pads, got ${pads.length}`);
 
   const expectedCounts = {
@@ -305,10 +352,10 @@ test('scene inventory is exact: 19 stair flights, 29 landing pads and documented
     'cottage-yard-transition-3': 6,
     'boathouse-landside': 3,
     'boathouse-jetty-connector': 3,
-    'fisherhouse-veranda': 13,
+    'fisherhouse-veranda': 12, // round-4 B: foot nudged 5cm SW (T5 corner clearance) — 13 -> 12 steps
     'covehouse-outward-2': 2,
     'covehouse-lower-10': 10,
-    'netrack-transition-2': 1, // round-4 B: single deep tread on the platform north face (T8 lane search)
+    // 'netrack-transition-2' deleted in round-4 B (coordinator decision A — no feasible exit lane)
     'westlookout-01': 19,
     'westlookout-02': 8,
     'westlookout-03': 3,
@@ -329,7 +376,7 @@ test('scene inventory is exact: 19 stair flights, 29 landing pads and documented
   assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 17);
   assert.equal(stairs.filter((s) => s.name.startsWith('westlookout-')).reduce((sum, s) => sum + s.stepCount, 0), 36);
   // (lighthouse total: 3 + 14 — lh-lower went 13 -> 14 in round-4 B with the lhBot move)
-  assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 13);
+  assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 12);
 
   const padNames = pads.map((p) => p.name).sort();
   assert.equal(new Set(padNames).size, 29, 'pad names must be unique');
@@ -362,6 +409,58 @@ test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never b
   assert.equal(byName['boathouse-jetty-connector'].stepCount, 3);
 });
 
+// T8 (round-4 B): dense 13x7 sampling of every tread's full rectangle against terrain.
+// buried = terrain height - tread top (positive = tread under terrain).
+// HARD thresholds (asserted): any sample buried <= 0.30m, and no tread >50% of samples buried.
+// TARGET thresholds (diagnostic only, listed in the round-4 B report): any sample <= 0.10m and
+// no tread >25% of samples buried >0.05m. Sampling includes tread edges/corners (the strictest
+// reading — corners are where slope burial actually bites).
+test('T8: every tread stays out of terrain under dense 13x7 sampling (hard thresholds)', (t) => {
+  let checked = 0;
+  const targetMisses = [];
+  for (const flight of stairs) {
+    for (let s = 0; s < flight.steps.length; s++) {
+      const step = flight.steps[s];
+      const ux = Math.sin(step.yaw);
+      const uz = Math.cos(step.yaw); // heading (+local Z)
+      const rx = Math.cos(step.yaw);
+      const rz = -Math.sin(step.yaw); // lateral (+local X)
+      let maxBuried = -Infinity;
+      let nAny = 0;
+      let n05 = 0;
+      const total = 13 * 7;
+      for (let a = 0; a < 13; a++) {
+        for (let b = 0; b < 7; b++) {
+          const lx = (a / 12 - 0.5) * step.width;
+          const lz = (b / 6 - 0.5) * step.stepRun;
+          const buried = getIslandHeight(step.centerX + rx * lx + ux * lz, step.centerZ + rz * lx + uz * lz) - step.topY;
+          if (buried > maxBuried) maxBuried = buried;
+          if (buried > 0) nAny++;
+          if (buried > 0.05) n05++;
+        }
+      }
+      checked += total;
+      const pctAny = (100 * nAny) / total;
+      const pct05 = (100 * n05) / total;
+      assert.ok(
+        maxBuried <= 0.3 + 1e-9,
+        `${flight.name} step ${s + 1}: dense sample buried ${maxBuried.toFixed(3)}m (hard max 0.30m)`,
+      );
+      assert.ok(
+        pctAny <= 50 + 1e-9,
+        `${flight.name} step ${s + 1}: ${pctAny.toFixed(1)}% of tread area buried (hard max 50%)`,
+      );
+      if (maxBuried > 0.1 || pct05 > 25) {
+        targetMisses.push(
+          `${flight.name} step ${s + 1}: max ${maxBuried.toFixed(3)}m, >0.05m on ${pct05.toFixed(1)}%`,
+        );
+      }
+    }
+  }
+  assert.ok(checked >= 10000, `T8 sweep covered only ${checked} sample points`);
+  t.diagnostic(`T8 target-threshold misses (${targetMisses.length}): ${targetMisses.join('; ') || 'none'}`);
+});
+
 test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) with its end tread closing the joint (<= 0.05m)', () => {
   const padByName = Object.fromEntries(pads.map((p) => [p.name, p]));
   const requiredEdgeAnchors = [
@@ -387,7 +486,7 @@ test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) wit
     ['fisherhouse-veranda', 'start', 'fisherhouse-stair-threshold'],
     ['covehouse-outward-2', 'end', 'covehouse-turn-landing'],
     ['covehouse-lower-10', 'start', 'covehouse-turn-landing'],
-    ['netrack-transition-2', 'start', 'netrack-platform'],
+    // round-4 B: netrack-transition-2 deleted (coordinator decision A) — netrack-platform has no anchored flight
     // Round-4 A2 (T2): the boathouse apron is a registered pad; both apron flights anchor on its
     // south face, dead-normal, and jetty-head-2 anchors on the jetty-head landing's east face.
     ['boathouse-landside', 'start', 'boathouse-apron'],
@@ -846,6 +945,131 @@ test('props, lamps and signposts clear every recorded architectural structure fo
   }
 });
 
+// ---- Round-4 B: T1 structure-record <-> real-mesh reconciliation (full island) -----------------
+// Every structure record must match at least one real mesh footprint from the independent scene
+// scan (±0.02m centre and size, yaw modulo pi) — hand-written records included, so a shrunk or
+// wrong-sized record (reviewer mutants b2/i) fails here even with the mesh untouched, and a
+// tampered derivation helper fails against the independently recomputed scan. Multi-mesh
+// composites get union checks; the single exemption is the jetty-deck design envelope (its
+// components — planks, stringers, pilings, curbs — are individually mesh-derived records that
+// reconcile above, and the bay-excluding deck fit is T6's job).
+function yawDiffModPi(a, b) {
+  const d = Math.abs(a - b) % Math.PI;
+  return Math.min(d, Math.PI - d);
+}
+function scanCorners(m) {
+  const c = Math.cos(m.yaw);
+  const s = Math.sin(m.yaw);
+  const out = [];
+  for (const i of [-1, 1]) {
+    for (const j of [-1, 1]) {
+      out.push([m.x + i * (m.width / 2) * c + j * (m.depth / 2) * s, m.z - i * (m.width / 2) * s + j * (m.depth / 2) * c]);
+    }
+  }
+  return out;
+}
+const T1_EXEMPTIONS = new Map([
+  ['jetty-deck', 'design envelope incl. the plankless root bay (record carries bayEndZ for T6); plank/stringer/piling/curb components reconcile individually'],
+]);
+test('T1: every structure record reconciles with a real mesh footprint (round-4 B)', () => {
+  assert.equal(structures.length, 86, `expected exactly 86 structure records, got ${structures.length}`);
+  for (const name of [
+    'cottage-retaining-north', 'cottage-retaining-west',
+    'westlookout-curb-rear', 'westlookout-footing',
+    'fisherhouse-veranda-post-0', 'fisherhouse-veranda-post-3',
+    'covehouse-deck-post-0', 'covehouse-deck-post-3',
+    'cottage-porch-post--2.12', 'cottage-porch-post--0.18',
+    'boathouse-retaining-east', 'boathouse-tender',
+  ]) {
+    assert.ok(structures.some((st) => st.name === name), `missing registered structure ${name}`);
+  }
+  for (const name of T1_EXEMPTIONS.keys()) {
+    assert.ok(structures.some((st) => st.name === name), `T1 exemption ${name} has no record (stale exemption)`);
+  }
+  assert.ok(worldMeshes.length > 1000, `independent mesh scan covered only ${worldMeshes.length} boxes`);
+
+  for (const rec of structures) {
+    if (T1_EXEMPTIONS.has(rec.name)) continue;
+    if (rec.shape === 'circle') {
+      const hit = worldMeshes.find(
+        (m) => Math.hypot(m.x - rec.x, m.z - rec.z) <= 0.02 && Math.abs(Math.max(m.width, m.depth) / 2 - rec.radius) <= 0.02,
+      );
+      assert.ok(hit, `${rec.name}: no real cylinder footprint matches recorded radius ${rec.radius}m at (${rec.x},${rec.z})`);
+      continue;
+    }
+    if (rec.name === 'boathouse-tender') {
+      // Group-derived record (world AABB of the rowboat group): reconcile against the union
+      // AABB of the tender group's own meshes (chain label from the scan).
+      const parts = worldMeshes.filter((m) => m.chain.includes('RepairYardTender'));
+      assert.ok(parts.length >= 2, 'boathouse-tender: no tender-group meshes found in scan');
+      let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity;
+      for (const m of parts) {
+        for (const [x, z] of scanCorners(m)) {
+          if (x < mnx) mnx = x;
+          if (x > mxx) mxx = x;
+          if (z < mnz) mnz = z;
+          if (z > mxz) mxz = z;
+        }
+      }
+      const ucx = (mnx + mxx) / 2;
+      const ucz = (mnz + mxz) / 2;
+      // Size tolerance 0.10 (centre stays tight): scan corners are yaw-only approximations of
+      // the pitched hull planks, measured drift 0.08/0.07 against the true Box3 AABB record.
+      assert.ok(
+        Math.abs(ucx - rec.x) <= 0.02 && Math.abs(ucz - rec.z) <= 0.02 &&
+          Math.abs(mxx - mnx - rec.width) <= 0.1 && Math.abs(mxz - mnz - rec.depth) <= 0.1,
+        `boathouse-tender: record (${rec.x.toFixed(2)},${rec.z.toFixed(2)}) ${rec.width.toFixed(2)}x${rec.depth.toFixed(2)} vs tender-group mesh union AABB centre (${ucx.toFixed(2)},${ucz.toFixed(2)}) ${(mxx - mnx).toFixed(2)}x${(mxz - mnz).toFixed(2)}`,
+      );
+      continue;
+    }
+    if (rec.name === 'creek-bridge-deck') {
+      // Composite envelope over the deck planks/posts: union of BoxGeometry meshes whose
+      // centres fall inside the record rect (record yaw frame), yaw-only corners.
+      const c = Math.cos(rec.yaw);
+      const s = Math.sin(rec.yaw);
+      const toLocal = (x, z) => {
+        const dx = x - rec.x;
+        const dz = z - rec.z;
+        return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+      };
+      let mnx = Infinity, mxx = -Infinity, mnz = Infinity, mxz = -Infinity, n = 0;
+      for (const m of worldMeshes) {
+        if (m.geo !== 'BoxGeometry') continue;
+        const lc = toLocal(m.x, m.z);
+        if (Math.abs(lc.lx) >= rec.width / 2 || Math.abs(lc.lz) >= rec.depth / 2) continue;
+        if (yawDiffModPi(m.yaw, rec.yaw) > 0.06) continue;
+        n++;
+        for (const [x, z] of scanCorners(m)) {
+          const l = toLocal(x, z);
+          if (l.lx < mnx) mnx = l.lx;
+          if (l.lx > mxx) mxx = l.lx;
+          if (l.lz < mnz) mnz = l.lz;
+          if (l.lz > mxz) mxz = l.lz;
+        }
+      }
+      assert.ok(n >= 10, `creek-bridge-deck: only ${n} deck component meshes found in scan`);
+      assert.ok(
+        Math.abs(mxx - mnx - rec.width) <= 0.06 && Math.abs(mxz - mnz - rec.depth) <= 0.06 &&
+          Math.abs((mnx + mxx) / 2) <= 0.06 && Math.abs((mnz + mxz) / 2) <= 0.06,
+        `creek-bridge-deck: record ${rec.width}x${rec.depth} vs component union ${(mxx - mnx).toFixed(2)}x${(mxz - mnz).toFixed(2)} centre (${((mnx + mxx) / 2).toFixed(2)},${((mnz + mxz) / 2).toFixed(2)})`,
+      );
+      continue;
+    }
+    const hit = worldMeshes.find(
+      (m) =>
+        Math.abs(m.x - rec.x) <= 0.02 &&
+        Math.abs(m.z - rec.z) <= 0.02 &&
+        Math.abs(m.width - rec.width) <= 0.02 &&
+        Math.abs(m.depth - rec.depth) <= 0.02 &&
+        yawDiffModPi(m.yaw, rec.yaw || 0) <= 0.01,
+    );
+    assert.ok(
+      hit,
+      `${rec.name}: no real mesh footprint within ±0.02m of record (${rec.x.toFixed(2)},${rec.z.toFixed(2)}) ${rec.width?.toFixed(2)}x${rec.depth?.toFixed(2)} yaw=${(rec.yaw || 0).toFixed(3)}${rec.meshDerived ? ' (mesh-derived)' : ' (hand record)'}`,
+    );
+  }
+});
+
 // T6 (round-4 A2): per-step jetty checks for every flight connected to the jetty (the connector
 // arriving at the jetty-head landing and jetty-head-2 leaving it). In jetty-local coordinates
 // (lx across deck, jz along deck from the root, deck half-width from the jetty-deck record):
@@ -949,7 +1173,7 @@ test('boathouse/jetty stairs never intersect real mesh structures (T5)', () => {
   assert.ok(meshStructs.some((st) => st.name.startsWith('jetty-piling-')), 'missing jetty piling mesh records');
   assert.ok(meshStructs.some((st) => st.name === 'jetty-curb-west-a'), 'missing jetty curb mesh record');
 
-  const cluster = ['boathouse-landside', 'boathouse-jetty-connector', 'jetty-head-2', 'netrack-transition-2'];
+  const cluster = ['boathouse-landside', 'boathouse-jetty-connector', 'jetty-head-2']; // round-4 B: netrack-transition-2 deleted (decision A)
   const boxes = meshStructs.map((st) => ({
     name: st.name,
     box: {
@@ -988,6 +1212,128 @@ test('boathouse/jetty stairs never intersect real mesh structures (T5)', () => {
   // Whitelist hygiene: every listed pair must still actually overlap (no stale entries).
   for (const key of T5_SITTING_WHITELIST) {
     assert.ok(whitelistedHits.has(key), `T5 whitelist entry ${key} no longer overlaps anything - remove it`);
+  }
+});
+
+// ---- Round-4 B: T5 full-island flight-vs-structure sweep --------------------------------------
+// Every flight's tread cores, cheek walls and handrail envelopes against EVERY registered
+// structure's real-mesh 3D box (record rect; Y from the mesh-derived record, the scan-matched
+// mesh, or the component union for composites). The only tolerated overlaps are stairs founded
+// on a deck/platform component, whitelisted per flight x structure below with measured depths
+// (stale entries and over-depth hits fail). This extends the A2 cluster sweep (kept above) to
+// the whole island, including the round-4 B registrations (retaining walls, wlCurb, posts).
+const T5B_SITTING_WHITELIST = new Map([
+  // Stair founded on the lighthouse plinth terrace tiers (whole flight lies on the plinth by
+  // design; depth vs the conservative square-at-record-radius box — reviewer q1 measures the
+  // same 0.407m against its cylinder-as-box).
+  ['lighthouse-upper:lighthouse-plinth', 0.407],
+  // Connector + jetty-head steps sit in the plankless root bay; the jetty-deck RECORD is the
+  // full-length envelope (incl. bay), so plan overlap with the envelope is by construction —
+  // real plank/stringer/piling meshes clear these flights (A2 T5 sweep above, T6 per-step).
+  ['boathouse-jetty-connector:jetty-deck', 0.121],
+  ['jetty-head-2:jetty-deck', 0.027],
+  // Last jetty-head tread founded against the creek-bridge west abutment's west face on the
+  // beach (tread top 0.17m above the cap top; corner contact measured 0.119m — every
+  // abutment-clear foot grid-searched round-4 B broke the 2-step rise/run window).
+  ['jetty-head-2:creek-bridge-west-abut', 0.119],
+  // First cheek-wall segment founded against the cottage porch masonry skirt NE corner
+  // (wall end buried 0.060m into the skirt corner by construction).
+  ['cottage-porch-5:cottage-porch', 0.06],
+  // First tread founded on the Fisher House foundation SE top edge — the threshold pad is the
+  // veranda deck extension over the foundation corner (reviewer q1 measures the same 0.038m).
+  ['fisherhouse-veranda:fisherhouse-foundation', 0.038],
+]);
+// 3D solid box for a structure record: rect from the record, Y from matched real mesh(es).
+function structureSolidBox(rec) {
+  const yaw = rec.yaw || 0;
+  const box = (cx, cz, w, d, topY, bottomY) => ({
+    x: cx, y: (topY + bottomY) * 0.5, z: cz,
+    hx: w * 0.5, hy: Math.max(0.01, (topY - bottomY) * 0.5), hz: d * 0.5, yaw,
+  });
+  if (rec.shape === 'circle') {
+    const tiers = worldMeshes.filter(
+      (m) => Math.hypot(m.x - rec.x, m.z - rec.z) <= 0.02 && Math.abs(Math.max(m.width, m.depth) / 2 - rec.radius) <= 0.02,
+    );
+    assert.ok(tiers.length >= 1, `${rec.name}: no plinth tier meshes in scan`);
+    const topY = Math.max(...tiers.map((m) => m.y + m.height / 2));
+    const bottomY = Math.min(...tiers.map((m) => m.y - m.height / 2));
+    // Square footprint at the record radius (conservative vs the octagon tiers).
+    return box(rec.x, rec.z, rec.radius * 2, rec.radius * 2, topY, bottomY);
+  }
+  if (rec.name === 'boathouse-tender') {
+    // Group-derived record: width/depth are the WORLD AABB extents of the rowboat group, so the
+    // sweep box must be axis-aligned (yaw 0) — using the group yaw would fabricate a rotated
+    // footprint larger than the boat (westlookout-01 false hit measured round-4 B).
+    const parts = worldMeshes.filter((m) => m.chain.includes('RepairYardTender'));
+    assert.ok(parts.length >= 2, 'boathouse-tender: no tender meshes in scan');
+    return { ...box(rec.x, rec.z, rec.width, rec.depth,
+      Math.max(...parts.map((m) => m.y + m.height / 2)), Math.min(...parts.map((m) => m.y - m.height / 2))), yaw: 0 };
+  }
+  if (rec.topY != null && rec.bottomY != null) {
+    return box(rec.x, rec.z, rec.width, rec.depth, rec.topY, rec.bottomY);
+  }
+  if (rec.name === 'creek-bridge-deck') {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    const parts = worldMeshes.filter((m) => {
+      if (m.geo !== 'BoxGeometry') return false;
+      const dx = m.x - rec.x;
+      const dz = m.z - rec.z;
+      return Math.abs(dx * c - dz * s) < rec.width / 2 && Math.abs(dx * s + dz * c) < rec.depth / 2;
+    });
+    assert.ok(parts.length >= 10, 'creek-bridge-deck: no deck component meshes in scan');
+    return box(rec.x, rec.z, rec.width, rec.depth,
+      Math.max(...parts.map((m) => m.y + m.height / 2)), Math.min(...parts.map((m) => m.y - m.height / 2)));
+  }
+  if (rec.name === 'jetty-deck') {
+    const planks = structures.filter((st) => st.name.startsWith('jetty-plank-'));
+    assert.ok(planks.length >= 10, 'jetty-deck: no plank records for Y range');
+    return box(rec.x, rec.z, rec.width, rec.depth,
+      Math.max(...planks.map((p) => p.topY)), Math.min(...planks.map((p) => p.bottomY)));
+  }
+  const hit = worldMeshes.find(
+    (m) =>
+      Math.abs(m.x - rec.x) <= 0.02 &&
+      Math.abs(m.z - rec.z) <= 0.02 &&
+      Math.abs(m.width - rec.width) <= 0.02 &&
+      Math.abs(m.depth - rec.depth) <= 0.02 &&
+      yawDiffModPi(m.yaw, yaw) <= 0.01,
+  );
+  assert.ok(hit, `${rec.name}: no scan mesh to take the Y range from (see T1)`);
+  return box(rec.x, rec.z, rec.width, rec.depth, hit.y + hit.height / 2, hit.y - hit.height / 2);
+}
+test('T5 full island: stairs never intersect registered structure meshes in 3D (round-4 B)', () => {
+  assert.ok(structures.length >= 80, `expected >=80 registered structures, got ${structures.length}`);
+  const boxes = structures.map((rec) => ({ name: rec.name, box: structureSolidBox(rec) }));
+  let checked = 0;
+  const whitelistedHits = new Map();
+  for (const flight of stairs) {
+    const { steps, guards } = flightSolids(flight);
+    for (const solid of [...steps, ...guards]) {
+      for (const { name: sName, box } of boxes) {
+        checked += 1;
+        const d = obbPenetration(solid, box);
+        if (d <= 0.002) continue;
+        const key = `${flight.name}:${sName}`;
+        if (T5B_SITTING_WHITELIST.has(key)) {
+          const prev = whitelistedHits.get(key) || 0;
+          if (d > prev) whitelistedHits.set(key, d);
+          continue;
+        }
+        assert.fail(
+          `${flight.name} ${solid.kind} @(${solid.x.toFixed(2)},${solid.y.toFixed(2)},${solid.z.toFixed(2)}) intersects structure ${sName} by ${d.toFixed(3)}m (not whitelisted)`,
+        );
+      }
+    }
+  }
+  assert.ok(checked > 15000, `T5 full-island sweep covered only ${checked} box pairs`);
+  for (const [key, maxDepth] of T5B_SITTING_WHITELIST) {
+    const seen = whitelistedHits.get(key);
+    assert.ok(seen != null && seen > 0.002, `T5 whitelist entry ${key} no longer overlaps anything - remove it`);
+    assert.ok(
+      seen <= maxDepth + 0.01,
+      `T5 whitelist ${key}: measured penetration ${seen.toFixed(3)}m exceeds recorded sitting depth ${maxDepth.toFixed(3)}m (+0.01 tolerance)`,
+    );
   }
 });
 
@@ -1093,7 +1439,14 @@ test('T9: no tread sits inside a building footprint >5% of its core area (round-
       }
     }
   }
-  assert.ok(checked > 1000, `T9 sweep covered only ${checked} tread/structure pairs`);
+  // Exact accounting (round-4 B): every tread x building pair must have been visited — the old
+  // ">1000" sanity bound went stale when the netrack flight was deleted and fisherhouse-veranda
+  // dropped a step (125 treads x 8 buildings = exactly 1000).
+  assert.equal(
+    checked,
+    stairs.reduce((sum, s) => sum + s.steps.length, 0) * buildingRects.length,
+    `T9 sweep covered ${checked} tread/structure pairs, expected every tread x building pair`,
+  );
 });
 
 test('T10: no tread core rectangle rides on any footpath slab (round-4 A3)', () => {
@@ -1147,9 +1500,23 @@ test('fisherhouse bench sits on its recorded level terrace with compliant seat h
   const terrace = pads.find((p) => p.name === bench.benchTerracePad);
   assert.ok(terrace, `missing terrace pad ${bench.benchTerracePad}`);
   assert.ok(terrace.aboveMaxCorner >= -0.05, 'bench terrace uphill corner buried');
-  // Seat clearance above the terrace surface must be 0.40-0.50m (BENCH_SEAT_HEIGHT contract).
-  const seatClearance = bench.benchSeatY - bench.benchSurfaceY;
-  assert.ok(seatClearance >= 0.4 - 1e-6 && seatClearance <= 0.5 + 1e-6, `bench seat clearance ${seatClearance.toFixed(2)}m outside 0.40-0.50m`);
+  // T7 (round-4 B): seat height measured off the REAL seat mesh — world top from the independent
+  // scan minus the terrace pad top. (The old assertion subtracted two recorded constants,
+  // benchSeatY - benchSurfaceY = BENCH_SEAT_HEIGHT by construction, so mutant (g) — seat mesh
+  // raised 0.6m with records untouched — passed it; this form catches that.)
+  const seatMesh = worldMeshes.find(
+    (m) =>
+      Math.hypot(m.x - bench.x, m.z - bench.z) <= 0.05 &&
+      Math.abs(m.width - bench.benchWidth) <= 0.02 &&
+      Math.abs(m.depth - bench.benchDepth) <= 0.02,
+  );
+  assert.ok(seatMesh, 'fisherhouse bench: no real seat mesh matches the bench record footprint');
+  const seatTopY = seatMesh.y + seatMesh.height / 2;
+  const seatClearance = seatTopY - terrace.topY;
+  assert.ok(
+    seatClearance >= 0.4 - 1e-6 && seatClearance <= 0.5 + 1e-6,
+    `bench seat mesh top ${seatTopY.toFixed(3)} - terrace top ${terrace.topY.toFixed(3)} = ${seatClearance.toFixed(3)}m outside 0.40-0.50m`,
+  );
   // The bench slab and legs sit on the terrace cap, so the seat is level by construction:
   // require the bench surface to coincide with the terrace pad top.
   assert.ok(Math.abs(bench.benchSurfaceY - terrace.topY) <= 0.01, `bench surface ${bench.benchSurfaceY?.toFixed(2)} != terrace top ${terrace.topY.toFixed(2)}`);
@@ -1221,17 +1588,17 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 19, pads: 29, props: 21 });
+  assert.deepEqual(before, { stairs: 18, pads: 29, props: 21 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
-  assert.equal(rebuilt.stairs.length, 19);
+  assert.equal(rebuilt.stairs.length, 18);
   assert.equal(rebuilt.pads.length, 29);
   assert.equal(rebuilt.props.length, 21);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
-  assert.equal(getSceneGeometryLog().stairs.length, 19);
+  assert.equal(getSceneGeometryLog().stairs.length, 18);
   assert.equal(getSceneGeometryLog().pads.length, 29);
 });
 

@@ -297,7 +297,7 @@ export const BRANCH_FOOTPATHS = Object.freeze({
   ]),
   fisherHouse: Object.freeze([
     Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
-    Object.freeze({ x: 11.513, z: 18.399, width: 1.1 }), // Round-4 A3: Fisher veranda stair foot ESE (searched threading: clear of the square pad, seg-7/8/9/10 corridors and both house footprints)
+    Object.freeze({ x: 11.46, z: 18.35, width: 1.1 }), // Round-4 A3: Fisher veranda stair foot ESE (searched threading: clear of the square pad, seg-7/8/9/10 corridors and both house footprints); round-4 B: 5cm SW nudge so the last tread clears the Cove House foundation corner (T5)
     Object.freeze({ x: 8.2, z: 14.8, width: 1.1 }),
   ]),
   coveHouse: Object.freeze([

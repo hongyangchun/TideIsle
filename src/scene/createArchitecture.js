@@ -2176,7 +2176,7 @@ export function createArchitecture(textures, disposables) {
     sideWalls: false,
     // Round-4 A2: no handrail — its start post sat on the apron face line against the boathouse
     // south wall (0.03m mesh penetration, T5). Short bay connector reads fine railless, like
-    // jetty-head-2 / netrack-transition-2.
+    // jetty-head-2.
     railLeft: false,
     railRight: false,
   });
@@ -2343,7 +2343,7 @@ export function createArchitecture(textures, disposables) {
   );
 
   // Auto-planned stone staircase from the veranda threshold down to the branch landing
-  // (11.513, 18.399) — east-south-east thread clear of the square pad west wall and the Cove House corners,
+  // (11.46, 18.35) — east-south-east thread clear of the square pad west wall and the Cove House corners,
   // the covehouse flights and every main-path slab (round-4 A3). The threshold is the veranda's deck
   // extension beside its east end, rotated about that spot so its east face is exactly perpendicular
   // to the flight line: the first tread meets the face dead-normal (no corner clip, no off-face slot).
@@ -2384,7 +2384,13 @@ export function createArchitecture(textures, disposables) {
     mats,
     geos,
     sideWalls: true,
-    railLeft: true,
+    // Round-4 B (T5): the NE (house-side) cheek wall is omitted — its end segments grazed the
+    // Fisher House foundation SE corner (0.220m) and the Cove House foundation SW corner
+    // (0.212m) at both ends of the flight (measured). The NE handrail envelope likewise grazed
+    // both foundation corners (0.100m) and the Cove deck corner (0.035m), so it is omitted too;
+    // the SW cheek wall and rail remain. Same omission precedent as path-seg-15.
+    wallLeft: false,
+    railLeft: false,
     railRight: true,
   });
 
@@ -2816,37 +2822,17 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.75,
   });
-  // Round-4 B (T8/P2-9): single transition tread ascending from the platform NORTH face
-  // (platform top 1.017 up to the beach flat at ~1.17 — the direction is up, not down to the
-  // beach), dead along the face normal at along +0.2, tread run 1.30m so the one riser is
-  // 0.149m. The old east lane is abandoned: dense 13x7 sampling buried its second tread 0.953m
-  // (terrain rises ~0.5m/m east of the platform, so every east-lane tread plan grid-searched
-  // stayed buried >0.58m), and every 2-step north-lane variant (runs 1.2-2.5m) reached into the
-  // boathouse-landside/jetty-head-2 tread bands (plan overlap 0.28m+). The 1-step north tread
-  // at along +0.2 measures max burial 0.051m / 9% area, zero plan overlap with neighbouring
-  // flights, and its foot lands 0.67m clear of the boathouse-landside beach foot.
-  const nrFaceNormal = { x: -Math.sin(nrYaw), z: -Math.cos(nrYaw) }; // north face outward
-  const nrFaceTangent = { x: Math.cos(nrYaw), z: -Math.sin(nrYaw) }; // along the north face
-  const nrStepAlong = 0.2;
-  const nrStepRun = 1.3;
-  const nrFaceCx = nrPos.x + (nrPadD * 0.5) * nrFaceNormal.x;
-  const nrFaceCz = nrPos.z + (nrPadD * 0.5) * nrFaceNormal.z;
-  const nrStepTargetX = nrFaceCx + nrFaceTangent.x * nrStepAlong + nrStepRun * nrFaceNormal.x;
-  const nrStepTargetZ = nrFaceCz + nrFaceTangent.z * nrStepAlong + nrStepRun * nrFaceNormal.z;
-  const nrStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: nrPlatformPad, side: 'north', along: nrStepAlong },
-    { x: nrStepTargetX, z: nrStepTargetZ, y: getIslandHeight(nrStepTargetX, nrStepTargetZ) },
-    1.1,
-    { name: 'netrack-transition-2' },
-  );
-  createStoneStairFlight(group, {
-    name: 'netrack-transition-2',
-    ...nrStepAnchors,
-    width: 1.1,
-    mats,
-    geos,
-    sideWalls: false,
-  });
+  // Round-4 B (coordinator decision A): NO formal stair exit from this platform — the former
+  // netrack-transition-2 flight is deleted. Grid searches (round-4 B probes) found no feasible
+  // lane in any direction: east lane dense-sampling burial 0.953m on the lateral hillside;
+  // north lane tread centred inside the creek-bridge west abutment footprint (block founded
+  // ~0.7m into the abutment body — real interpenetration, not a sittable deck contact); west
+  // and south lanes drop into the lagoon within ~1m; and platform relocations within ±3m found
+  // no n>=1 clean exit either. Terrain-following stepping slabs at the north face also fail
+  // (face-base dip gives 0.35m/0.22m drops > 0.19m; a raised slab would float ~0.12m). The
+  // platform top (1.017) stands 0.49m above the beach at its north face base (terrain 0.527) —
+  // a known dead-end limitation recorded for the round-4 re-review and the owner (moving
+  // LANDMARKS.netRack is outside the coordinator's authority). See the round-4 B report.
 
   const netRack = new THREE.Group();
   netRack.name = 'NetDryingRack';
@@ -3757,12 +3743,12 @@ export function createArchitecture(textures, disposables) {
     bayEndZ,
   });
 
-  // Jetty-head transition landing in the bay + stone steps east face (along -0.1) down to the
-  // beach flat west of the creek-bridge abutment (boathouse-local (1.67, 2.91), terrain H≈1.05;
+  // Jetty-head transition landing in the bay + stone steps east face (along -0.2) down to the
+  // beach flat west of the creek-bridge abutment (boathouse-local (1.67, 2.82), terrain H≈1.06;
   // ~0.7m from the FOOTPATH_POINTS[0] slab line, never under planks).
-  // Round-4 B (T8): foot moved 0.32m south onto flatter sand, slot re-centred so the flight stays
-  // dead-normal (perpendicular run 0.62m), and the foot raised 0.12m above the terrain point
-  // (dense sampling: last-tread burial 0.107m/56% -> 0.024m/10%, still 2 steps).
+  // Round-4 B (T8): foot on the face-normal line (perpendicular run 0.62m) onto flatter sand and
+  // raised 0.08m above the terrain point (dense sampling: last-tread burial 0.107m/56% -> hard
+  // pass, still 2 steps; last tread founded against the abutment west face — T5 whitelist).
   // FOOTPATH_POINTS[0] itself stays put: moving it east/north enough to meet this foot would
   // reclassify path-seg-0 as a stair flight overlapping these treads (measured round-4 A2).
   createLandingPad(group, {
@@ -3771,10 +3757,10 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
-  const jettyFootW = new THREE.Vector3(1.67, 0, 2.91).applyMatrix4(boathouse.matrixWorld);
+  const jettyFootW = new THREE.Vector3(1.67, 0, 2.82).applyMatrix4(boathouse.matrixWorld);
   const jettyStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: jettyHeadPad, side: 'east', along: -0.1 },
-    { x: jettyFootW.x, z: jettyFootW.z, y: getIslandHeight(jettyFootW.x, jettyFootW.z) + 0.12 },
+    { pad: jettyHeadPad, side: 'east', along: -0.2 },
+    { x: jettyFootW.x, z: jettyFootW.z, y: getIslandHeight(jettyFootW.x, jettyFootW.z) + 0.08 },
     0.85,
     { name: 'jetty-head-2' },
   );
