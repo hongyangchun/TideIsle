@@ -1772,8 +1772,8 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
-  recordSceneProp('cottage-barrel-1', new THREE.Vector3(1.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(1.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).z, 0.28, { allowOnPad: true });
-  recordSceneProp('cottage-barrel-2', new THREE.Vector3(1.6, 0, 2.6).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(1.6, 0, 2.6).applyMatrix4(cottage.matrixWorld).z, 0.26, { allowOnPad: true });
+  recordSceneProp('cottage-barrel-1', new THREE.Vector3(0.55, 0, 3.05).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(0.55, 0, 3.05).applyMatrix4(cottage.matrixWorld).z, 0.28, { allowOnPad: true });
+  recordSceneProp('cottage-barrel-2', new THREE.Vector3(1.45, 0, 2.7).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(1.45, 0, 2.7).applyMatrix4(cottage.matrixWorld).z, 0.26, { allowOnPad: true });
   recordSceneProp('cottage-crate', new THREE.Vector3(-3.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(-3.4, 0, 2.7).applyMatrix4(cottage.matrixWorld).z, 0.36);
   recordSceneProp('cottage-firewood', new THREE.Vector3(3.63, 0, -0.2).applyMatrix4(cottage.matrixWorld).x, new THREE.Vector3(3.63, 0, -0.2).applyMatrix4(cottage.matrixWorld).z, 0.45);
 
@@ -1805,8 +1805,11 @@ export function createArchitecture(textures, disposables) {
     }
   }
   const yardLocalY = cotYardTopY - cottage.position.y;
-  addBarrel(cottage, 1.4, yardLocalY + 0.33, 2.7, 1.0, mats, geos);
-  addBarrel(cottage, 1.6, yardLocalY + 0.30, 2.6, 0.92, mats, geos);
+  // Round-4 B (P2-8): the two yard barrels stood only 0.224m apart centre-to-centre (body radii
+  // sum ~0.461m, so they interpenetrated). Separated to 0.97m centre distance (0.43m net surface
+  // gap on the recorded radii), both still on the cottage-yard pad south of the foundation edge.
+  addBarrel(cottage, 0.55, yardLocalY + 0.33, 3.05, 1.0, mats, geos);
+  addBarrel(cottage, 1.45, yardLocalY + 0.30, 2.7, 0.92, mats, geos);
   const cotCrateW = new THREE.Vector3(-3.4, 0, 2.7).applyMatrix4(cottage.matrixWorld);
   const cotCrateLocalY = getIslandHeight(cotCrateW.x, cotCrateW.z) - cottage.position.y;
   addCrate(cottage, -3.4, cotCrateLocalY + 0.30, 2.7, 0.72, 0.6, 0.62, 0.22, mats, geos);
@@ -2251,7 +2254,7 @@ export function createArchitecture(textures, disposables) {
   const fhChimWorld = new THREE.Vector3(-1.65, 6.82, -0.82).applyMatrix4(fisherHouse.matrixWorld);
   chimneyAnchors.push({ x: fhChimWorld.x, y: fhChimWorld.y, z: fhChimWorld.z, height: 5.2 });
 
-  // Timber front veranda (with 4 grounded support posts, diagonal braces, 1.05m railing & 8-step stairs!)
+  // Timber front veranda (with 4 grounded support posts, diagonal braces, 1.05m railing & 13-step stairs!)
   const fhVeranda = new THREE.Mesh(geos.unitBox, mats.plankLight);
   fhVeranda.scale.set(3.85, 0.18, 1.38);
   fhVeranda.position.set(-0.55, 0.92, 2.25);
@@ -2567,7 +2570,7 @@ export function createArchitecture(textures, disposables) {
   const chChimWorld = new THREE.Vector3(1.15, 5.95, -0.95).applyMatrix4(coveHouse.matrixWorld);
   chimneyAnchors.push({ x: chChimWorld.x, y: chChimWorld.y, z: chChimWorld.z, height: 4.8 });
 
-  // Striped Coastal Linen Veranda Awning + Grounded Wooden Deck + 4 Grounded Stone-Pier Posts + 1.05m Railings + 6-Step Stairs
+  // Striped Coastal Linen Veranda Awning + Grounded Wooden Deck + 4 Grounded Stone-Pier Posts + 1.05m Railings + 2+10-Step Stairs
   const chDeck = new THREE.Mesh(geos.unitBox, mats.plankLight);
   chDeck.scale.set(4.95, 0.24, 1.85);
   chDeck.position.set(0, 0.78, 2.55);
@@ -3029,7 +3032,7 @@ export function createArchitecture(textures, disposables) {
     group.add(stone);
   }
 
-  // ---- 3F. West Bluff Lookout Terrace + 3-Flight Switchback Stairs (LANDMARKS.westLookout) ----
+  // ---- 3F. West Bluff Lookout Terrace + 4-Flight Switchback Stairs (LANDMARKS.westLookout) ----
   const wlPos = LANDMARKS.westLookout;
   const wlY = getIslandHeight(wlPos.x, wlPos.z);
   const lookout = new THREE.Group();
