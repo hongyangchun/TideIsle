@@ -14,6 +14,7 @@ const sceneGeometryLog = {
   pads: [],
   railings: [],
   props: [],
+  slabs: [],
   structures: [],
   // "<stair>/<start|end>" of every endpoint that was resolved with the relaxed (push-outward) behaviour, so
   // scene tests can match the flags used in the source against the stage-tagged whitelist one-to-one.
@@ -25,6 +26,7 @@ export function resetSceneGeometryLog() {
   sceneGeometryLog.pads.length = 0;
   sceneGeometryLog.railings.length = 0;
   sceneGeometryLog.props.length = 0;
+  sceneGeometryLog.slabs.length = 0;
   sceneGeometryLog.structures.length = 0;
   sceneGeometryLog.relaxedAnchors.clear();
 }
@@ -39,6 +41,13 @@ export function getSceneGeometryLog() {
  */
 export function recordSceneProp(name, x, z, radius = 0.25, extra = {}) {
   sceneGeometryLog.props.push({ name, x, z, radius, allowOnPad: false, ...extra });
+}
+
+/**
+ * Records one placed footpath slab tile (round-4 A3 T10: stair treads must never ride on path slabs).
+ */
+export function recordSceneSlab(name, x, z, width, depth, yaw) {
+  sceneGeometryLog.slabs.push({ name, x, z, width, depth, yaw });
 }
 
 /**

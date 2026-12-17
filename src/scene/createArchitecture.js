@@ -32,6 +32,7 @@ import {
   recordScenePad,
   recordSceneProp,
   recordSceneRailing,
+  recordSceneSlab,
   recordSceneStructure,
   recordSceneStructureFromMesh,
   resetSceneGeometryLog,
@@ -1118,8 +1119,8 @@ export function createArchitecture(textures, disposables) {
   const lhRidgeYaw = -Math.atan2(lhMidZ - lhShoulderZ, lhMidX - lhShoulderX);
   const lhShoulderH = getPadTopY(lhShoulderX, lhShoulderZ, lhShoulderPadW, lhShoulderPadD, lhRidgeYaw, 0.12);
   const lhMidY = getPadTopY(lhMidX, lhMidZ, lhMidPadW, lhMidPadD, lhRidgeYaw, 0.12);
-  const lhBotX = FOOTPATH_POINTS[13].x;
-  const lhBotZ = FOOTPATH_POINTS[13].z;
+  const lhBotX = FOOTPATH_POINTS[18].x;
+  const lhBotZ = FOOTPATH_POINTS[18].z;
   const lhBotY = getIslandHeight(lhBotX, lhBotZ);
 
   const lhShoulderPad = {
@@ -1216,6 +1217,9 @@ export function createArchitecture(textures, disposables) {
     geos,
     railMat: mats.iron,
     sideWalls: true,
+    // Round-4 A3: right cheek wall omitted — after the lhBot nudge its wall grazed lighthouse-upper's
+    // cheek wall at the mid-lower pad corner (0.012m).
+    wallRight: false,
     railLeft: true,
     railRight: false,
   });
@@ -1658,10 +1662,10 @@ export function createArchitecture(textures, disposables) {
     depth: cotLandingD,
     yaw: cottage.rotation.y,
   };
-  const cotPathNode = FOOTPATH_POINTS[11];
+  const cotPathNode = FOOTPATH_POINTS[16];
   // Round-4 A1 foldback (switchback) yard landing: 1.6 x 3.3m at the cottage yaw. The long west face
-  // carries cottage-yard-transition-3 and path-seg-10 side by side (dead-normal, 1.320m centre distance),
-  // the north face carries path-seg-11 dead-normal. Top stays at 8.0m; the along-slope corner terrain
+  // carries cottage-yard-transition-3 and path-seg-15 side by side (dead-normal, 1.320m centre distance),
+  // the north face carries path-seg-16 dead-normal. Top stays at 8.0m; the along-slope corner terrain
   // drop across the 3.3m depth is ~3.54m (max corner 7.29m, min corner 3.75m at the final centre).
   const cotYardLandingW = 1.6;
   const cotYardLandingD = 3.3;
@@ -1711,7 +1715,7 @@ export function createArchitecture(textures, disposables) {
   // Round-4 A1: dead-normal at both ends. The flight runs along the shared -0.42 pad axis from the porch
   // landing east face (along -0.32, the widest position its 1.9m face hosts at this width) to the yard
   // landing west face (along -0.6824). Width is 1.16m (the pair is narrowed so the two yard-west flights
-  // keep a 0.160m core gap on the 3.3m face); the cheek wall on the path-seg-10 side is omitted so the
+  // keep a 0.160m core gap on the 3.3m face); the cheek wall on the path-seg-15 side is omitted so the
   // two flights' walls cannot interpenetrate across that gap (the handrail stays).
   const cotYardAnchors = resolvePadAnchoredEndpoints(
     { pad: cotLandingPad, side: 'east', along: -0.32 },
@@ -2321,19 +2325,16 @@ export function createArchitecture(textures, disposables) {
     { height: ARCH_METRICS.RAIL_HEIGHT, mat: mats.darkWood, geos },
   );
 
-  // 13-step auto-planned stone staircase from the veranda threshold down to the branch landing
-  // (11.8, 18.2) — outside the compact village square pad footprint.
-  // The foot is pinned by the Cove House foundation, so the flight line is fixed (about 23 deg off the house
-  // axis). The threshold is the veranda's deck extension beside its east end, rotated about that spot so its
-  // east face is exactly perpendicular to the flight line: the first tread meets the face dead-normal (no
-  // corner clip, no off-face slot). Its west half runs under the veranda boards (top 0.02 below the deck, cap
-  // tucked inside the deck slab) and it still presents ~1.0m of its edge to the veranda end. The stair itself
-  // starts about where it did before, so its first two treads still graze the house foundation exactly as
-  // they always have (pre-existing, owned by the village re-route stage).
+  // Auto-planned stone staircase from the veranda threshold down to the branch landing
+  // (11.513, 18.399) — east-south-east thread clear of the square pad west wall and the Cove House corners,
+  // the covehouse flights and every main-path slab (round-4 A3). The threshold is the veranda's deck
+  // extension beside its east end, rotated about that spot so its east face is exactly perpendicular
+  // to the flight line: the first tread meets the face dead-normal (no corner clip, no off-face slot).
+  // It sits a little further south than before so the first treads clear the house foundation edge.
   const fhStairFootX = BRANCH_FOOTPATHS.fisherHouse[1].x;
   const fhStairFootZ = BRANCH_FOOTPATHS.fisherHouse[1].z;
   const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ);
-  const fhThresholdW = new THREE.Vector3(1.75, 0, 2.45).applyMatrix4(fisherHouse.matrixWorld);
+  const fhThresholdW = new THREE.Vector3(1.97, 0, 2.72).applyMatrix4(fisherHouse.matrixWorld);
   const fhThresholdPad = {
     name: 'fisherhouse-stair-threshold',
     x: fhThresholdW.x,
@@ -2385,8 +2386,8 @@ export function createArchitecture(textures, disposables) {
   addDetailedWindow(fisherHouse, { x: -0.55, y: 2.2, z: -1.96, ry: Math.PI, w: 0.84, h: 0.86, shutterMat: mats.shutterSage }, mats, geos);
 
   // Grounded coastal bench seated on a level 1.80x0.92m stone terrace plinth in front-left yard
-  const fhBenchLocalX = -1.85;
-  const fhBenchLocalZ = 4.15;
+  const fhBenchLocalX = -4.4;
+  const fhBenchLocalZ = -0.6;
   const fhBenchW = new THREE.Vector3(fhBenchLocalX, 0, fhBenchLocalZ).applyMatrix4(fisherHouse.matrixWorld);
   const fhBenchTerraceW = 1.80;
   const fhBenchTerraceD = 0.92;
@@ -2440,14 +2441,14 @@ export function createArchitecture(textures, disposables) {
     benchYaw: fisherHouse.rotation.y,
   });
 
-  const fhBarrelW = new THREE.Vector3(2.35, 0, 3.85).applyMatrix4(fisherHouse.matrixWorld);
+  const fhBarrelW = new THREE.Vector3(1.1, 0, 4.3).applyMatrix4(fisherHouse.matrixWorld);
   const fhBarrelLocalY = getIslandHeight(fhBarrelW.x, fhBarrelW.z) - fisherHouse.position.y;
-  addBarrel(fisherHouse, 2.35, fhBarrelLocalY + 0.31, 3.85, 0.95, mats, geos);
+  addBarrel(fisherHouse, 1.1, fhBarrelLocalY + 0.31, 4.3, 0.95, mats, geos);
   recordSceneProp('fisherhouse-barrel', fhBarrelW.x, fhBarrelW.z, 0.28);
 
-  const fhCrateW = new THREE.Vector3(-3.6, 0, 4.6).applyMatrix4(fisherHouse.matrixWorld);
+  const fhCrateW = new THREE.Vector3(-4.1, 0, 4.9).applyMatrix4(fisherHouse.matrixWorld);
   const fhCrateLocalY = getIslandHeight(fhCrateW.x, fhCrateW.z) - fisherHouse.position.y;
-  addCrate(fisherHouse, -3.6, fhCrateLocalY + 0.275, 4.6, 0.68, 0.55, 0.6, 0.18, mats, geos);
+  addCrate(fisherHouse, -4.1, fhCrateLocalY + 0.275, 4.9, 0.68, 0.55, 0.6, 0.18, mats, geos);
   recordSceneProp('fisherhouse-crate', fhCrateW.x, fhCrateW.z, 0.36);
 
   // Subtle coastal laundry line between annex corner and grounded timber garden post (sways in breeze!)
@@ -2748,14 +2749,17 @@ export function createArchitecture(textures, disposables) {
   group.add(villageGlowLight);
 
   // Festoon string lights from Cove Cottage porch to a wooden trail lantern post (clear of fisherHouse footprint!)
-  const trailPostX = 10.4;
-  const trailPostZ = 16.6;
+  const trailPostX = 8.2;
+  const trailPostZ = 23.8;
   const trailPostY = getIslandHeight(trailPostX, trailPostZ);
   const trailPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
   trailPost.scale.set(0.09, 2.85, 0.09);
   trailPost.position.set(trailPostX, trailPostY + 1.32, trailPostZ);
   trailPost.castShadow = true;
   group.add(trailPost);
+  // Round-4 A3 T11: festoon post registered as a prop (moved SE clear of the fisherhouse-veranda
+  // flight corridor and the Cove House foundation/deck footprints by >0.3m net).
+  recordSceneProp('festoon-post', trailPostX, trailPostZ, 0.12);
 
   coveHouse.updateMatrixWorld(true);
   const chStringStart = new THREE.Vector3(-2.25, 2.58, 3.38).applyMatrix4(coveHouse.matrixWorld);
@@ -3279,19 +3283,21 @@ export function createArchitecture(textures, disposables) {
 
   // ---- 3G. Explicit Coastal Footpath: Steep-Segment Stone Stairs + Tangent-Aligned Slabs + 2.5m Lamps + Signposts ----
   const rngPath = createRng(3312);
-  // Village square stone paved hub at path node 8 — compact pad whose west face (1.40m) is
-  // exactly perpendicular to the path-seg-7 flight centreline so the flight anchors centred
-  // on the face (stair 1.28m + 2 x 0.05m end margins); it stays clear of the Fisherman's House
-  // branch stair corridor and its corners stay above terrain.
+  // Village square stone paved hub at path node 8 — round-4 A3: enlarged 1.20x3.10m terrace whose
+  // west face carries path-seg-7 (south slot, along +0.80) and path-seg-8 (north slot, along -0.80)
+  // side by side, both dead-normal; the pad mesh centre sits 2.2m south of node 8 so the northward
+  // extension and the seg-8 corridor stay clear of the fisherhouse-veranda flight corridor.
+  // The heading (yaw -0.1796, the original node-7 -> square line) is now explicit because the slotted
+  // anchors make the old centreline derivation inconsistent; node 7 sits on the south-slot normal.
   const sqCenter = FOOTPATH_POINTS[8];
   const sqW = 1.2;
-  const sqD = 1.4;
-  const sqYaw = -Math.atan2(sqCenter.z - FOOTPATH_POINTS[7].z, sqCenter.x - FOOTPATH_POINTS[7].x);
+  const sqD = 3.1;
+  const sqYaw = -0.1796;
   const sqPad = {
     name: 'village-square',
     x: sqCenter.x,
-    z: sqCenter.z,
-    topY: getPadTopY(sqCenter.x, sqCenter.z, sqW, sqD, sqYaw, 0.05),
+    z: sqCenter.z + 2.2,
+    topY: getPadTopY(sqCenter.x, sqCenter.z + 2.2, sqW, sqD, sqYaw, 0.05),
     width: sqW,
     depth: sqD,
     yaw: sqYaw,
@@ -3304,7 +3310,7 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.55,
   });
-  const pathNodePads = new Map([[8, sqPad], [11, cotYardPad]]);
+  const pathNodePads = new Map([[8, sqPad], [16, cotYardPad]]);
 
   // East-bank turn landing at path node 4 (-1.25, 22.75): 1.45x1.45m pad whose west face is
   // exactly perpendicular to the bridge-east flight (path-seg-3) centreline, so the flight
@@ -3328,12 +3334,12 @@ export function createArchitecture(textures, disposables) {
   });
   pathNodePads.set(4, pathLandingPad);
 
-  // Mid-slope turn landing at path node 10 separating path-seg-9 and path-seg-10. Round-4 A1 moved the
+  // Mid-slope turn landing at path node 10 separating path-seg-14 and path-seg-15. Round-4 A1 moved the
   // node to (15.961, 11.113) at yaw -0.42 (shared with the yard landing): its footprint clears the Cove
-  // House foundation by ~0.48m and the Fisherman's House by ~2.2m, and path-seg-10 now leaves its east
+  // House foundation by ~0.48m and the Fisherman's House by ~2.2m, and path-seg-15 now leaves its east
   // face dead-normal toward the yard landing. Depth is narrowed to 1.15m so the pad's south edge stays
   // clear of cottage-yard-transition-3's first treads, which pass just north of it.
-  const p10Center = FOOTPATH_POINTS[10];
+  const p10Center = FOOTPATH_POINTS[15];
   const p10Pad = {
     name: 'path-node-10',
     x: p10Center.x,
@@ -3349,20 +3355,87 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
-  pathNodePads.set(10, p10Pad);
+  pathNodePads.set(15, p10Pad);
 
-  // Round-4 A1: path-seg-10 leaves path-node-10's east face at its centre (the narrowed 1.15m-deep pad
-  // hosts the 1.16m flight at along 0) and meets the yard landing's west face at along +0.6376
-  // dead-normal (centre distance to cottage-yard-transition-3 is 1.320m); its facing cheek wall is
-  // omitted (see the transition flight above). Path-seg-11 leaves the yard landing's north face at its
-  // centre dead-normal toward node 12. Only path-seg-9's end stays relaxed (owner stage A3, village
-  // re-route: node 9 is wedged between the house foundations and cannot meet node 10 on a normal).
-  // Whitelisted per endpoint in the tests until A3 re-plans node 9.
+  // Round-4 A3: west-slope turn landings. Landing 1 (node 9) takes path-seg-8 on its east face
+  // (along -0.128, dead-normal from the square) and sends path-seg-9 out of its north face; landing 2
+  // (node 10) takes path-seg-9 on its south face and sends the west contour slabs (path-seg-10) out of
+  // its west face. Both share the village heading yaw so every anchored flight is dead-normal.
+  const wsPadYaw = -0.1796;
+  const ws1Center = FOOTPATH_POINTS[9];
+  const wsLanding1 = {
+    name: 'west-slope-landing-1',
+    x: ws1Center.x,
+    z: ws1Center.z,
+    topY: getPadTopY(ws1Center.x, ws1Center.z, 1.4, 1.4, wsPadYaw, 0.05),
+    width: 1.4,
+    depth: 1.4,
+    yaw: wsPadYaw,
+  };
+  createLandingPad(group, {
+    ...wsLanding1,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  pathNodePads.set(9, wsLanding1);
+  const ws2Center = FOOTPATH_POINTS[10];
+  const wsLanding2 = {
+    name: 'west-slope-landing-2',
+    x: ws2Center.x,
+    z: ws2Center.z,
+    topY: getPadTopY(ws2Center.x, ws2Center.z, 1.4, 1.4, wsPadYaw, 0.05),
+    width: 1.4,
+    depth: 1.4,
+    yaw: wsPadYaw,
+  };
+  createLandingPad(group, {
+    ...wsLanding2,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  pathNodePads.set(10, wsLanding2);
+
+  // Round-4 A3: yard-to-lighthouse turn landing (node 17). Path-seg-16 leaves the yard landing's
+  // north face dead-normal and arrives on this pad's south face at yaw -0.419; path-seg-17 leaves
+  // its east face dead-normal toward the lighthouse stair foot, so no tread rides a slab at the turn.
+  const lhTurnCenter = FOOTPATH_POINTS[17];
+  const lhTurnPad = {
+    name: 'path-landing-17',
+    x: lhTurnCenter.x,
+    z: lhTurnCenter.z,
+    topY: getPadTopY(lhTurnCenter.x, lhTurnCenter.z, 1.3, 1.3, -0.419, 0.05),
+    width: 1.3,
+    depth: 1.3,
+    yaw: -0.419,
+  };
+  createLandingPad(group, {
+    ...lhTurnPad,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+  });
+  pathNodePads.set(17, lhTurnPad);
+
+  // Round-4 A1: path-seg-15 (old seg-10) leaves path-node-10's east face at its centre (the narrowed
+  // 1.15m-deep pad hosts the 1.16m flight at along 0) and meets the yard landing's west face at
+  // along +0.6376 dead-normal (centre distance to cottage-yard-transition-3 is 1.320m); its facing
+  // cheek wall is omitted. Path-seg-16 leaves the yard landing's north face dead-normal.
+  // Round-4 A3: the village re-route leaves the square's west face north slot (path-seg-8, along -0.80)
+  // and arrives at its south slot (path-seg-7 end, along +0.80, dead-normal from node 7); path-seg-14
+  // hops onto path-node-10's west face at along -0.55 dead-normal from node 14 on that face's normal
+  // ray. No relaxed anchors remain — OFF_FACE_EXEMPTIONS is empty.
   const pathAnchorOverrides = new Map([
     [3, { end: { side: 'west' } }],
-    [9, { end: { side: 'west', along: 0.35, relaxed: true } }],
-    [10, { start: { side: 'east' }, end: { side: 'west', along: 0.6376 } }],
-    [11, { start: { side: 'north', along: -0.0003 } }],
+    [7, { end: { side: 'west', along: 0.8 } }],
+    [8, { start: { side: 'west', along: -0.8 }, end: { side: 'east', along: -0.128 } }],
+    [9, { start: { side: 'north' }, end: { side: 'south' } }],
+    [10, { start: { side: 'west' } }],
+    [13, { end: { side: 'west', along: -0.55 } }],
+    [15, { start: { side: 'east' }, end: { side: 'west', along: 0.6376 } }],
+    [16, { start: { side: 'north', along: -0.0003 }, end: { side: 'south' } }],
+    [17, { start: { side: 'east' } }],
   ]);
 
   function isOnBridgeDeckZone(x, z) {
@@ -3391,9 +3464,9 @@ export function createArchitecture(textures, disposables) {
       padA ? { pad: padA, ...override.start } : { x: a.x, z: a.z, y: hA },
       padB ? { pad: padB, ...override.end } : { x: b.x, z: b.z, y: hB },
     ];
-    // Path-seg-10 is narrowed to 1.16m so the two yard-landing west-face flights (it and
+    // Path-seg-15 is narrowed to 1.16m so the two yard-landing west-face flights (it and
     // cottage-yard-transition-3) keep their core gap; every other path flight stays 1.28m.
-    const segWidth = i === 10 ? 1.16 : 1.28;
+    const segWidth = i === 15 ? 1.16 : 1.28;
     // Slab segments only need the face point; flights are re-resolved strictly so a clipping pad anchor
     // fails the build instead of leaving an open slot.
     let anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], segWidth, { name: `path-seg-${i}`, strict: false });
@@ -3418,8 +3491,11 @@ export function createArchitecture(textures, disposables) {
         mats,
         geos,
         sideWalls: true,
-        // Path-seg-10 omits the cheek wall facing cottage-yard-transition-3 (same 0.160m core gap).
-        wallLeft: i !== 10,
+        // Path-seg-15 omits the cheek wall facing cottage-yard-transition-3 (same 0.160m core gap).
+        // Facing cheek walls omitted where two flights share a pad face side by side (seg-7/seg-8 on the
+        // square west face, seg-15 on the yard landing west face): wall outer faces sit 0.85m off each
+        // flight centreline, inside the neighbouring flight's tread band at the 1.46m slot spacing.
+        wallLeft: i !== 15 && i !== 7 && i !== 8,
         railRight: Math.abs(dh) > 1.2,
       });
     } else {
@@ -3447,6 +3523,7 @@ export function createArchitecture(textures, disposables) {
         slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
         slab.receiveShadow = true;
         group.add(slab);
+        recordSceneSlab(`path-seg-${i}`, sx, sz, w, d, slab.rotation.y);
       }
     }
   }
@@ -3464,6 +3541,7 @@ export function createArchitecture(textures, disposables) {
     st.rotation.y = s * 0.8;
     st.receiveShadow = true;
     group.add(st);
+    recordSceneSlab('campfire-branch', sx, sz, 0.76, 0.64, st.rotation.y);
   }
 
   // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline and clear of all architecture
@@ -3473,7 +3551,7 @@ export function createArchitecture(textures, disposables) {
     { x: -10.63, z: 17.3, yaw: 2.8 }, // Boathouse beach approach (round-4 A2: moved east clear of the new landside lane)
     { x: -0.4, z: 23.6, yaw: 3.1 },  // East-bank stair landing
     { x: 2.5, z: 17.5, yaw: 0.2 },   // Campfire trail junction
-    { x: 8.4, z: 19.2, yaw: 0.8 },   // Fisher House / village branch
+    { x: 8.0, z: 21.6, yaw: 0.8 },   // Fisher House / village branch (round-4 A3: moved south clear of the seg-7 south-slot flight and the enlarged square pad)
     { x: 16.6, z: 13.4, yaw: 0.6 },  // Mid-slope footpath approach
     { x: 18.44, z: 14.22, yaw: 2.9 },  // Keeper's cottage yard overlook (round-4 A1: nudged south so post and lamp head clear the enlarged yard landing pad)
     { x: 23.0, z: 11.5, yaw: -2.4 }, // Cottage yard east, outside lighthouse plinth skirt
@@ -3495,9 +3573,9 @@ export function createArchitecture(textures, disposables) {
     disposables,
   });
   createWoodenSignpost(group, {
-    // 0.35m west of the old spot so its boards clear the veranda stair threshold and first tread.
-    x: 8.25,
-    z: 16.2,
+    // West of its old spot so its boards clear the A3 veranda stair threshold, first treads and the seg-10 diagonal.
+    x: 4.3,
+    z: 16.6,
     boards: [
       { yaw: -0.6, label: 'Lighthouse', arrow: '^' },
       { yaw: 1.1, label: 'Cove', arrow: '>' },

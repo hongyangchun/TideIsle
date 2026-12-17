@@ -261,14 +261,19 @@ export const FOOTPATH_POINTS = Object.freeze([
   Object.freeze({ x: -3.93, z: 20.74, width: 1.4 }), // Creek bridge east landing
   Object.freeze({ x: -1.25, z: 22.75, width: 1.2, landing: true }), // East-bank stair landing pad centre
   Object.freeze({ x: -0.6, z: 20.4, width: 1.3 }),
-  Object.freeze({ x: 2.8, z: 18.6, width: 1.35 }),
-  Object.freeze({ x: 6.1, z: 17.2, width: 1.3 }),
-  Object.freeze({ x: 9.4, z: 17.8, width: 1.4 }),  // Village square pad centre
-  Object.freeze({ x: 11.8, z: 13.4, width: 1.25 }),
+  Object.freeze({ x: 2.665, z: 19.588, width: 1.35 }), // Round-4 A3: on the seg-7 heading line so seg-6 slabs meet seg-7 treads colinearly
+  Object.freeze({ x: 6.109, z: 20.215, width: 1.3 }), // Round-4 A3: on the village-square west-face south-slot normal (seg-7 meets the enlarged square pad dead-normal at along +0.80)
+  Object.freeze({ x: 9.4, z: 17.8, width: 1.4 }),  // Village square pad centre (pad mesh centre is offset +2.2m south in createArchitecture)
+  Object.freeze({ x: 5.289, z: 18.57, width: 1.25, landing: true }), // Round-4 A3: west-slope landing 1 (seg-8 arrives on its east face; seg-9 leaves its north face)
+  Object.freeze({ x: 6.157, z: 13.798, width: 1.25, landing: true }), // Round-4 A3: west-slope landing 2 (seg-9 arrives on its south face; seg-10 slabs leave its west face)
+  Object.freeze({ x: 0.933, z: 13.458, width: 1.25 }), // Round-4 A3: west contour slab node west of the Fisherman's House
+  Object.freeze({ x: 4.5, z: 11.5, width: 1.25 }),   // Round-4 A3: contour slab node NW of the Fisherman's House west edge
+  Object.freeze({ x: 9.0, z: 8.6, width: 1.25 }),   // Round-4 A3: north bench slab node above the Fisherman's House north edge
+  Object.freeze({ x: 12.784, z: 9.092, width: 1.25 }), // Round-4 A3: on path-node-10's west-face normal at along -0.55 (NW end, high ground), 3.0m out (seg-13 slab hop onto the pad)
   Object.freeze({ x: 15.961, z: 11.113, width: 1.25, landing: true }), // Mid-slope path switchback landing pad (round-4 A1: moved NE off the Cove House corner so seg-9/seg-10 meet it dead-normal; A3 village re-route ends here)
   Object.freeze({ x: 19.515, z: 12.002, width: 1.35, landing: true }), // Keeper's Cottage yard landing pad centre (round-4 A1: 1.6x3.3m foldback pad, centre shifted SW so seg-11 leaves its north face dead-normal)
-  Object.freeze({ x: 20.9, z: 8.9, width: 1.25 }),
-  Object.freeze({ x: 22.2, z: 9.0, width: 1.25 }), // Lighthouse ridge stair foot (Cottage East Yard)
+  Object.freeze({ x: 21.347, z: 7.895, width: 1.25, landing: true }), // Round-4 A3: yard-to-lighthouse turn landing (seg-16 arrives on its south face; seg-17 leaves its east face)
+  Object.freeze({ x: 22.119, z: 8.188, width: 1.25 }), // Lighthouse ridge stair foot (Cottage East Yard; just east of the turn-landing east face so the flight's last tread clears the pad)
   Object.freeze({ x: 27.4, z: 8.94, width: 1.25, landing: true }), // Lighthouse lower mid terrace (lower flight start)
   Object.freeze({ x: 28.2, z: 7.8, width: 1.25, landing: true }), // Lighthouse ridge stair mid landing centre
   Object.freeze({ x: 24.9, z: 6.1, width: 1.35 }),   // Lighthouse shoulder terrace
@@ -292,7 +297,7 @@ export const BRANCH_FOOTPATHS = Object.freeze({
   ]),
   fisherHouse: Object.freeze([
     Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
-    Object.freeze({ x: 11.8, z: 18.2, width: 1.1 }), // Fisher veranda stair foot (outside square pad)
+    Object.freeze({ x: 11.513, z: 18.399, width: 1.1 }), // Round-4 A3: Fisher veranda stair foot ESE (searched threading: clear of the square pad, seg-7/8/9/10 corridors and both house footprints)
     Object.freeze({ x: 8.2, z: 14.8, width: 1.1 }),
   ]),
   coveHouse: Object.freeze([

@@ -51,6 +51,7 @@ const stairs = geometryLog.stairs;
 const pads = geometryLog.pads;
 const props = geometryLog.props;
 const railings = geometryLog.railings;
+const slabs = geometryLog.slabs;
 const structures = geometryLog.structures;
 
 // Flight endpoints that are still allowed to be pushed off their pad face (resolver `relaxed`), keyed by
@@ -59,11 +60,10 @@ const structures = geometryLog.structures;
 // be relaxed without being listed here, nor stay listed once it has been fixed. It has to be empty before the
 // round-4 re-review: round-4 A1 removed the node-10 / cottage-yard entries, round-4 A2 removed the boathouse
 // apron + jetty-head entries (apron registered as a pad, both flights re-laned dead-normal on its south face,
-// jetty-head landing re-seated in the plankless bay — P0-1/P1-5). Stage A3 removes the last entry below.
-const OFF_FACE_EXEMPTIONS = Object.freeze({
-  // Stage A3 — village: path-seg-9 arrives at path-node-10 through the house gap, not on a face normal
-  'path-seg-9/end': 'A3',
-});
+// jetty-head landing re-seated in the plankless bay — P0-1/P1-5). Round-4 A3 removed the last entry:
+// the village re-route meets path-node-10's west face dead-normal, so the whitelist is now empty and
+// every pad endpoint is held to the formal <=0.05m off-face assertion.
+const OFF_FACE_EXEMPTIONS = Object.freeze({});
 
 const PAD_FACE_TOLERANCE = 0.05; // max off-face distance of a pad anchor and max face -> end-tread opening (m)
 
@@ -294,13 +294,13 @@ test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs
   assert.ok(tooSteep.requiredRun > 2.5);
 });
 
-test('scene inventory is exact: 20 stair flights, 26 landing pads and documented step counts', () => {
-  assert.equal(stairs.length, 20, `expected exactly 20 stair flights, got ${stairs.length}`);
-  assert.equal(pads.length, 26, `expected exactly 26 landing pads, got ${pads.length}`);
+test('scene inventory is exact: 19 stair flights, 29 landing pads and documented step counts', () => {
+  assert.equal(stairs.length, 19, `expected exactly 19 stair flights, got ${stairs.length}`);
+  assert.equal(pads.length, 29, `expected exactly 29 landing pads, got ${pads.length}`);
 
   const expectedCounts = {
     'lighthouse-upper': 3,
-    'lighthouse-lower': 16,
+    'lighthouse-lower': 13,
     'cottage-porch-5': 5,
     'cottage-yard-transition-3': 6,
     'boathouse-landside': 3,
@@ -315,9 +315,8 @@ test('scene inventory is exact: 20 stair flights, 26 landing pads and documented
     'westlookout-04': 6,
     'path-seg-3': 5,
     'path-seg-7': 9,
-    'path-seg-9': 13,
-    'path-seg-10': 7,
-    'path-seg-11': 5,
+    'path-seg-8': 8,
+    'path-seg-15': 7,
     'jetty-head-2': 2,
   };
   assert.deepEqual([...new Set(stairs.map((s) => s.name))].sort(), Object.keys(expectedCounts).sort());
@@ -327,12 +326,13 @@ test('scene inventory is exact: 20 stair flights, 26 landing pads and documented
     assert.equal(flight.stepCount, count, `${name}: expected ${count} steps, got ${flight.stepCount}`);
     assert.equal(flight.steps.length, count, `${name}: recorded step count mismatch`);
   }
-  assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 19);
+  assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 16);
   assert.equal(stairs.filter((s) => s.name.startsWith('westlookout-')).reduce((sum, s) => sum + s.stepCount, 0), 36);
+  // (lighthouse total assert below tracks the A3 lhBot nudge: 3 + 14)
   assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 13);
 
   const padNames = pads.map((p) => p.name).sort();
-  assert.equal(new Set(padNames).size, 26, 'pad names must be unique');
+  assert.equal(new Set(padNames).size, 29, 'pad names must be unique');
   assert.ok(padNames.includes('boathouse-apron'), 'missing boathouse-apron pad (round-4 A2 T2)');
   for (let i = 0; i < 7; i += 1) assert.ok(padNames.includes(`lighthouse-terrace-${i}`), `missing lighthouse-terrace-${i}`);
   for (let i = 1; i <= 4; i += 1) assert.ok(padNames.includes(`westlookout-landing-${i}`), `missing westlookout-landing-${i}`);
@@ -380,10 +380,10 @@ test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) wit
     ['westlookout-04', 'end', 'westlookout-landing-4'],
     ['path-seg-3', 'end', 'path-landing-4'],
     ['path-seg-7', 'end', 'village-square'],
-    ['path-seg-9', 'end', 'path-node-10'],
-    ['path-seg-10', 'start', 'path-node-10'],
-    ['path-seg-10', 'end', 'cottage-yard-landing'],
-    ['path-seg-11', 'start', 'cottage-yard-landing'],
+    ['path-seg-8', 'start', 'village-square'],
+    ['path-seg-8', 'end', 'west-slope-landing-1'],
+    ['path-seg-15', 'start', 'path-node-10'],
+    ['path-seg-15', 'end', 'cottage-yard-landing'],
     ['fisherhouse-veranda', 'start', 'fisherhouse-stair-threshold'],
     ['covehouse-outward-2', 'end', 'covehouse-turn-landing'],
     ['covehouse-lower-10', 'start', 'covehouse-turn-landing'],
@@ -555,7 +555,7 @@ test('two flights sharing a pad face fit side by side: face length, centre dista
   const groups = sameFaceAnchors();
   // The switchback landings that carry a same-face pair with both anchors on the face today, including the
   // round-4 A1 cottage-yard-landing foldback pad: its west face carries cottage-yard-transition-3 and
-  // path-seg-10 side by side, so the face-length / centre-distance / core-gap rules apply to it as well.
+  // path-seg-15 side by side, so the face-length / centre-distance / core-gap rules apply to it as well.
   // Round-4 A2: the boathouse apron's south face likewise carries boathouse-jetty-connector (along +0.5)
   // and boathouse-landside (along +1.8) side by side, 1.30m centre-to-centre.
   const expectedPairs = [
@@ -564,6 +564,7 @@ test('two flights sharing a pad face fit side by side: face length, centre dista
     'westlookout-landing-1/east',
     'westlookout-landing-2/west',
     'westlookout-landing-3/east',
+    'village-square/west',
   ];
   assert.deepEqual(groups.map((g) => `${g.pad.name}/${g.face}`).sort(), expectedPairs.slice().sort());
   for (const g of groups) {
@@ -990,6 +991,155 @@ test('boathouse/jetty stairs never intersect real mesh structures (T5)', () => {
   }
 });
 
+// ---- Round-4 A3: T9 tread-vs-building, T10 tread-vs-slab, T11 festoon post registration --------
+// Convex polygon intersection area (Sutherland-Hodgman clip of subject against a convex clip polygon).
+function polygonArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const [x1, z1] = pts[i];
+    const [x2, z2] = pts[(i + 1) % pts.length];
+    a += x1 * z2 - x2 * z1;
+  }
+  return Math.abs(a) * 0.5;
+}
+function convexOverlapArea(subject, clip) {
+  // Ensure clip polygon is CCW in (x,z) so "inside" is the left side of each edge.
+  let signed = 0;
+  for (let i = 0; i < clip.length; i += 1) {
+    const [x1, z1] = clip[i];
+    const [x2, z2] = clip[(i + 1) % clip.length];
+    signed += x1 * z2 - x2 * z1;
+  }
+  const cl = signed < 0 ? [...clip].reverse() : clip;
+  let poly = subject.map((p) => [...p]);
+  for (let e = 0; e < cl.length; e += 1) {
+    const [ax, az] = cl[e];
+    const [bx, bz] = cl[(e + 1) % cl.length];
+    const inside = (p) => (bx - ax) * (p[1] - az) - (bz - az) * (p[0] - ax) >= -1e-12;
+    const intersect = (p1, p2) => {
+      const d1 = (bx - ax) * (p1[1] - az) - (bz - az) * (p1[0] - ax);
+      const d2 = (bx - ax) * (p2[1] - az) - (bz - az) * (p2[0] - ax);
+      const t = d1 / (d1 - d2);
+      return [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t];
+    };
+    const out = [];
+    for (let i = 0; i < poly.length; i += 1) {
+      const cur = poly[i];
+      const prev = poly[(i + poly.length - 1) % poly.length];
+      if (inside(cur)) {
+        if (!inside(prev)) out.push(intersect(prev, cur));
+        out.push(cur);
+      } else if (inside(prev)) {
+        out.push(intersect(prev, cur));
+      }
+    }
+    poly = out;
+    if (!poly.length) return 0;
+  }
+  return polygonArea(poly);
+}
+// Distance from a point to a convex quad (0 when inside).
+function pointToQuadDistance(px, pz, quad) {
+  let inside = true;
+  let minD = Infinity;
+  for (let i = 0; i < quad.length; i += 1) {
+    const [ax, az] = quad[i];
+    const [bx, bz] = quad[(i + 1) % quad.length];
+    const ex = bx - ax;
+    const ez = bz - az;
+    const len2 = ex * ex + ez * ez;
+    const t = Math.max(0, Math.min(1, ((px - ax) * ex + (pz - az) * ez) / len2));
+    const dx = px - (ax + ex * t);
+    const dz = pz - (az + ez * t);
+    minD = Math.min(minD, Math.hypot(dx, dz));
+    const cross = ex * (pz - az) - ez * (px - ax);
+    if (i === 0) inside = cross >= 0;
+    else if (cross < 0) inside = false;
+  }
+  // Inside test assumes consistent winding; verify with centroid sign instead when needed.
+  if (inside) {
+    let cx = 0;
+    let cz = 0;
+    for (const [x, z] of quad) { cx += x; cz += z; }
+    cx /= quad.length; cz /= quad.length;
+    const ref = Math.sign((quad[1][0] - quad[0][0]) * (cz - quad[0][1]) - (quad[1][1] - quad[0][1]) * (cx - quad[0][0])) || 1;
+    for (let i = 0; i < quad.length; i += 1) {
+      const [ax, az] = quad[i];
+      const [bx, bz] = quad[(i + 1) % quad.length];
+      const cross = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+      if (Math.sign(cross) !== ref && Math.abs(cross) > 1e-9) { inside = false; break; }
+    }
+  }
+  return inside ? 0 : minD;
+}
+
+test('T9: no tread sits inside a building footprint >5% of its core area (round-4 A3)', () => {
+  const buildingRects = structures
+    .filter((st) => st.shape === 'rect' && (st.category === 'building' || st.category === 'porch'))
+    .map((st) => ({ name: st.name, rect: rectCorners(st.x, st.z, st.width / 2, st.depth / 2, st.yaw || 0) }));
+  assert.ok(buildingRects.length >= 6, `expected >=6 building/porch structure rects, got ${buildingRects.length}`);
+  let checked = 0;
+  for (const flight of stairs) {
+    for (const step of flight.steps) {
+      const treadRect = stepRect(step);
+      const treadArea = step.width * step.stepRun;
+      for (const b of buildingRects) {
+        checked += 1;
+        const overlap = convexOverlapArea(treadRect, b.rect);
+        assert.ok(
+          overlap / treadArea <= 0.05 + 1e-9,
+          `${flight.name} tread at (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) overlaps ${b.name} by ${(100 * overlap / treadArea).toFixed(1)}% (max 5%)`,
+        );
+      }
+    }
+  }
+  assert.ok(checked > 1000, `T9 sweep covered only ${checked} tread/structure pairs`);
+});
+
+test('T10: no tread core rectangle rides on any footpath slab (round-4 A3)', () => {
+  assert.ok(slabs.length >= 40, `expected >=40 recorded slab tiles, got ${slabs.length}`);
+  assert.ok(slabs.some((s) => s.name.startsWith('path-seg-')), 'missing main-path slab records');
+  assert.ok(slabs.some((s) => s.name === 'campfire-branch'), 'missing campfire branch slab records');
+  const slabRects = slabs.map((s) => ({ name: s.name, rect: rectCorners(s.x, s.z, s.width / 2, s.depth / 2, s.yaw || 0) }));
+  for (const flight of stairs) {
+    for (const step of flight.steps) {
+      const treadRect = stepRect(step);
+      for (const s of slabRects) {
+        const depth = quadOverlapDepth(treadRect, s.rect);
+        assert.ok(
+          depth <= 0.02,
+          `${flight.name} tread at (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) overlaps slab ${s.name} at (${s.rect[0][0].toFixed(2)},${s.rect[0][1].toFixed(2)}) by ${depth.toFixed(3)}m`,
+        );
+      }
+    }
+  }
+});
+
+test('T11: festoon lamp post is registered as a prop and keeps >=0.30m net clearance (round-4 A3)', () => {
+  const post = props.find((p) => p.name === 'festoon-post');
+  assert.ok(post, 'missing festoon-post prop record (T11 registration)');
+  const netTo = (rect) => pointToQuadDistance(post.x, post.z, rect) - post.radius;
+  for (const flight of stairs) {
+    for (const step of flight.steps) {
+      const net = netTo(stepRect(step));
+      assert.ok(net >= 0.3 - 1e-6, `festoon-post at (${post.x.toFixed(2)},${post.z.toFixed(2)}) is only ${net.toFixed(2)}m clear of ${flight.name} tread at (${step.centerX.toFixed(2)},${step.centerZ.toFixed(2)}) (needs >=0.30m)`);
+    }
+  }
+  for (const s of slabs) {
+    const net = netTo(rectCorners(s.x, s.z, s.width / 2, s.depth / 2, s.yaw || 0));
+    assert.ok(net >= 0.3 - 1e-6, `festoon-post is only ${net.toFixed(2)}m clear of slab ${s.name} (needs >=0.30m)`);
+  }
+  for (const st of structures.filter((x) => x.shape === 'rect')) {
+    const net = netTo(rectCorners(st.x, st.z, st.width / 2, st.depth / 2, st.yaw || 0));
+    assert.ok(net >= 0.3 - 1e-6, `festoon-post is only ${net.toFixed(2)}m clear of structure ${st.name} (needs >=0.30m)`);
+  }
+  for (const pad of pads) {
+    if (post.allowOnPad) break;
+    const net = netTo(rectCorners(pad.x, pad.z, pad.width / 2, pad.depth / 2, pad.yaw || 0));
+    assert.ok(net >= 0.3 - 1e-6, `festoon-post is only ${net.toFixed(2)}m clear of pad ${pad.name} (needs >=0.30m)`);
+  }
+});
+
 test('fisherhouse bench sits on its recorded level terrace with compliant seat height', () => {
   const bench = props.find((p) => p.name === 'fisherhouse-bench');
   assert.ok(bench, 'missing fisherhouse-bench record');
@@ -1066,23 +1216,23 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
   assert.equal(FOOTPATH_POINTS.some((p) => Math.abs(p.x + 4.3) < 0.01 && Math.abs(p.z - 20.7) < 0.01), false);
   // Every bridge/stair landing path node has a matching generated stair record
   const stairNames = new Set(stairs.map((s) => s.name));
-  assert.ok(stairNames.has('path-seg-3') && stairNames.has('path-seg-10'));
+  assert.ok(stairNames.has('path-seg-3') && stairNames.has('path-seg-15'));
 });
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 20, pads: 26, props: 20 });
+  assert.deepEqual(before, { stairs: 19, pads: 29, props: 21 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
-  assert.equal(rebuilt.stairs.length, 20);
-  assert.equal(rebuilt.pads.length, 26);
-  assert.equal(rebuilt.props.length, 20);
+  assert.equal(rebuilt.stairs.length, 19);
+  assert.equal(rebuilt.pads.length, 29);
+  assert.equal(rebuilt.props.length, 21);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
-  assert.equal(getSceneGeometryLog().stairs.length, 20);
-  assert.equal(getSceneGeometryLog().pads.length, 26);
+  assert.equal(getSceneGeometryLog().stairs.length, 19);
+  assert.equal(getSceneGeometryLog().pads.length, 29);
 });
 
 test('computeRenderPixelRatio enables 0.78x internal scaling at DPR=1 while keeping maxDpr ceilings', () => {
