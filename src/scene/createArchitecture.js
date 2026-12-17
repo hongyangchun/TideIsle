@@ -1614,6 +1614,9 @@ export function createArchitecture(textures, disposables) {
     pPost.position.set(px, 1.88, 3.08);
     pPost.castShadow = true;
     cottage.add(pPost);
+    // Round-4 B (T1): porch posts registered from their real meshes so stair/structure
+    // sweeps (T5) cover them.
+    recordSceneStructureFromMesh(`cottage-porch-post-${px}`, pPost, { category: 'porch-post' });
   }
   const cotDoor = new THREE.Mesh(geos.unitBox, mats.wood);
   cotDoor.scale.set(0.96, 1.98, 0.16);
@@ -1751,6 +1754,9 @@ export function createArchitecture(textures, disposables) {
   cotRetainW.castShadow = true;
   cotRetainW.receiveShadow = true;
   cottage.add(cotRetainN, cotRetainW);
+  // Round-4 B (T1): cottage retaining walls registered from their real meshes (were unregistered).
+  recordSceneStructureFromMesh('cottage-retaining-north', cotRetainN, { category: 'retaining-wall' });
+  recordSceneStructureFromMesh('cottage-retaining-west', cotRetainW, { category: 'retaining-wall' });
 
   // Shuttered windows with flower boxes on all facades
   addDetailedWindow(cottage, { x: 1.25, y: 2.18, z: 1.96, w: 0.88, h: 0.92, shutterMat: mats.shutterBlue, flowerBox: true }, mats, geos);
@@ -2297,9 +2303,10 @@ export function createArchitecture(textures, disposables) {
   });
   const fhDeckTopLocalY = 1.01;
   const fhDeckTopWorldY = fisherHouse.position.y + fhDeckTopLocalY;
+  let fhPostIdx = 0;
   for (const vx of [-2.32, -1.15, 0.05, 1.24]) {
     const postWorld = new THREE.Vector3(vx, fhDeckTopLocalY - 0.12, 2.86).applyMatrix4(fisherHouse.matrixWorld);
-    createGroundedPost(group, {
+    const fhPost = createGroundedPost(group, {
       x: postWorld.x,
       z: postWorld.z,
       topY: postWorld.y,
@@ -2310,6 +2317,9 @@ export function createArchitecture(textures, disposables) {
       padHeight: 0.22,
       geos,
     });
+    // Round-4 B (T1): veranda support posts registered from their real meshes.
+    recordSceneStructureFromMesh(`fisherhouse-veranda-post-${fhPostIdx}`, fhPost, { category: 'porch-post' });
+    fhPostIdx += 1;
     // 45-degree timber knee brace supporting veranda cantilever
     const brace = new THREE.Mesh(geos.unitBox, mats.darkWood);
     brace.scale.set(0.08, 0.72, 0.08);
@@ -2620,9 +2630,10 @@ export function createArchitecture(textures, disposables) {
   });
   const chDeckTopLocalY = 0.90;
   const chDeckTopWorldY = coveHouse.position.y + chDeckTopLocalY;
+  let chPostIdx = 0;
   for (const ax of [-2.25, -0.75, 0.75, 2.25]) {
     const postTopW = new THREE.Vector3(ax, 2.58, 3.38).applyMatrix4(coveHouse.matrixWorld);
-    createGroundedPost(group, {
+    const chPost = createGroundedPost(group, {
       x: postTopW.x,
       z: postTopW.z,
       topY: postTopW.y,
@@ -2633,6 +2644,9 @@ export function createArchitecture(textures, disposables) {
       padHeight: 0.28,
       geos,
     });
+    // Round-4 B (T1): deck/awning posts registered from their real meshes.
+    recordSceneStructureFromMesh(`covehouse-deck-post-${chPostIdx}`, chPost, { category: 'porch-post' });
+    chPostIdx += 1;
   }
   // Extra diagonal knee braces beneath right-front cantilever corner (which sits 2.1m above downhill slope)
   for (const bx of [0.75, 2.25]) {
@@ -3086,6 +3100,10 @@ export function createArchitecture(textures, disposables) {
   wlCurb.position.set(0, 0.62, -1.68);
   wlCurb.castShadow = true;
   lookout.add(wlFooting, wlDeck, wlCurb);
+  // Round-4 B (T1/P2-5): rear curb and footing registered from their real meshes (were
+  // unregistered; westlookout-04's last tread clears wlCurb by measurement — see T5).
+  recordSceneStructureFromMesh('westlookout-footing', wlFooting, { category: 'footing' });
+  recordSceneStructureFromMesh('westlookout-curb-rear', wlCurb, { category: 'curb' });
   recordSceneStructure('westlookout-deck', {
     shape: 'rect',
     category: 'deck',
