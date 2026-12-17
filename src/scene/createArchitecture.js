@@ -4106,18 +4106,19 @@ export function createArchitecture(textures, disposables) {
   bench2.receiveShadow = true;
   campGroup.add(bench2);
 
-  // Camp side crate with enamel mug & small storm lantern
-  const crY = getIslandHeight(campPos.x + 1.85, campPos.z - 0.85) - campY;
-  addCrate(campGroup, 1.85, crY + 0.26, -0.85, 0.62, 0.48, 0.52, 0.4, mats, geos);
+  // Camp side crate with enamel mug & small storm lantern (round-4 A3: nudged SW clear of the
+  // path-seg-8 flight's last tread, which now passes east of the campfire ring)
+  const crY = getIslandHeight(campPos.x + 1.35, campPos.z - 1.55) - campY;
+  addCrate(campGroup, 1.35, crY + 0.26, -1.55, 0.62, 0.48, 0.52, 0.4, mats, geos);
   const campLamp = new THREE.Mesh(geos.unitCyl, mats.lanternGlow);
   campLamp.scale.set(0.08, 0.18, 0.08);
-  campLamp.position.set(1.78, crY + 0.6, -0.82);
+  campLamp.position.set(1.28, crY + 0.6, -1.52);
   const campLampCap = new THREE.Mesh(geos.smallCone, mats.iron);
   campLampCap.scale.set(0.13, 0.08, 0.13);
-  campLampCap.position.set(1.78, crY + 0.72, -0.82);
+  campLampCap.position.set(1.28, crY + 0.72, -1.52);
   const mug = new THREE.Mesh(geos.unitCyl, mats.lifebuoyWhite);
   mug.scale.set(0.06, 0.11, 0.06);
-  mug.position.set(2.02, crY + 0.56, -0.92);
+  mug.position.set(1.52, crY + 0.56, -1.62);
   campGroup.add(campLamp, campLampCap, mug);
 
   // Animated GLSL volumetric campfire flames
