@@ -2596,7 +2596,9 @@ export function createArchitecture(textures, disposables) {
     railLeft: true,
     railRight: true,
   });
-  const chStairB1 = new THREE.Vector3(-5.30, 0, 3.85).applyMatrix4(coveHouse.matrixWorld);
+  // Lower flight foot: dead on the normal of the landing's west face (same house-local Z as the
+  // landing centre) so the flight leaves the face centred with zero corner clip.
+  const chStairB1 = new THREE.Vector3(-5.25, 0, 4.85).applyMatrix4(coveHouse.matrixWorld);
   const chStairB1Y = getIslandHeight(chStairB1.x, chStairB1.z);
   const chLowerAnchors = resolvePadAnchoredEndpoints(
     { pad: chLandingPad, side: 'west' },
@@ -2685,9 +2687,13 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.75,
   });
-  // 2 transition steps descending from the platform edge north toward the gravelly coastal flat
-  const nrStepTargetX = -9.0;
-  const nrStepTargetZ = 17.2;
+  // 2 transition steps ascending from the platform east face, dead along the face normal, up
+  // onto the gravelly coastal flat (the flat only reaches +1.3m about 1.6m north of the face,
+  // so the treads come out deep; the foot is never placed off the normal line).
+  const nrFaceNormal = { x: Math.cos(nrYaw), z: -Math.sin(nrYaw) };
+  const nrStepRun = 1.6;
+  const nrStepTargetX = nrPos.x + nrPadW * 0.5 * nrFaceNormal.x + nrStepRun * nrFaceNormal.x;
+  const nrStepTargetZ = nrPos.z + nrPadW * 0.5 * nrFaceNormal.z + nrStepRun * nrFaceNormal.z;
   const nrStepAnchors = resolvePadAnchoredEndpoints(
     { pad: nrPlatformPad, side: 'east' },
     { x: nrStepTargetX, z: nrStepTargetZ, y: getIslandHeight(nrStepTargetX, nrStepTargetZ) },
@@ -3108,17 +3114,22 @@ export function createArchitecture(textures, disposables) {
 
   // ---- 3G. Explicit Coastal Footpath: Steep-Segment Stone Stairs + Tangent-Aligned Slabs + 2.5m Lamps + Signposts ----
   const rngPath = createRng(3312);
-  // Village square stone paved hub at path node 8 — compact 1.2x1.2m pad positioned
-  // clear of the Fisherman's House branch stair corridor; corners stay above terrain.
+  // Village square stone paved hub at path node 8 — compact pad whose west face (1.40m) is
+  // exactly perpendicular to the path-seg-7 flight centreline so the flight anchors centred
+  // on the face (stair 1.28m + 2 x 0.05m end margins); it stays clear of the Fisherman's House
+  // branch stair corridor and its corners stay above terrain.
   const sqCenter = FOOTPATH_POINTS[8];
+  const sqW = 1.2;
+  const sqD = 1.4;
+  const sqYaw = -Math.atan2(sqCenter.z - FOOTPATH_POINTS[7].z, sqCenter.x - FOOTPATH_POINTS[7].x);
   const sqPad = {
     name: 'village-square',
     x: sqCenter.x,
     z: sqCenter.z,
-    topY: getPadTopY(sqCenter.x, sqCenter.z, 1.2, 1.2, 0.25, 0.05),
-    width: 1.2,
-    depth: 1.2,
-    yaw: 0.25,
+    topY: getPadTopY(sqCenter.x, sqCenter.z, sqW, sqD, sqYaw, 0.05),
+    width: sqW,
+    depth: sqD,
+    yaw: sqYaw,
   };
   createLandingPad(group, {
     ...sqPad,
@@ -3130,17 +3141,19 @@ export function createArchitecture(textures, disposables) {
   });
   const pathNodePads = new Map([[8, sqPad], [11, cotYardPad]]);
 
-  // East-bank turn landing at path node 4 (-1.25, 22.75): 1.45x1.45m pad rotated along hillslope
-  // contour so bridge-east flight (path-seg-3) anchors cleanly on its west edge.
+  // East-bank turn landing at path node 4 (-1.25, 22.75): 1.45x1.45m pad whose west face is
+  // exactly perpendicular to the bridge-east flight (path-seg-3) centreline, so the flight
+  // anchors centred on the face with zero corner clip and no off-face slot.
   const p4Center = FOOTPATH_POINTS[4];
+  const p4Yaw = -Math.atan2(p4Center.z - FOOTPATH_POINTS[3].z, p4Center.x - FOOTPATH_POINTS[3].x);
   const pathLandingPad = {
     name: 'path-landing-4',
     x: p4Center.x,
     z: p4Center.z,
-    topY: getPadTopY(p4Center.x, p4Center.z, 1.45, 1.45, -0.60, 0.05),
+    topY: getPadTopY(p4Center.x, p4Center.z, 1.45, 1.45, p4Yaw, 0.05),
     width: 1.45,
     depth: 1.45,
-    yaw: -0.60,
+    yaw: p4Yaw,
   };
   createLandingPad(group, {
     ...pathLandingPad,

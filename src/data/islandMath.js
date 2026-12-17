@@ -296,7 +296,7 @@ export const BRANCH_FOOTPATHS = Object.freeze({
   coveHouse: Object.freeze([
     Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
     Object.freeze({ x: 10.8, z: 18.2, width: 1.1 }),
-    Object.freeze({ x: 9.77, z: 20.16, width: 1.1 }), // Cove stair foot landing
+    Object.freeze({ x: 10.09, z: 21.11, width: 1.1 }), // Cove stair foot landing (on the turn-landing west-face normal)
   ]),
 });
 
