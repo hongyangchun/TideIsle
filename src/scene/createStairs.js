@@ -179,53 +179,204 @@ function maxFlightPadOverlap(aPt, bPt, stairWidth, pad) {
 }
 
 /**
- * Resolves exact flight endpoints from pad faces or edge rays, nudging outward along travel
- * only if an angled entry tread would otherwise clip a pad corner.
+ * Local frame of one rectangular face of a pad: outward unit normal (nx, nz), unit tangent along the face
+ * (tx, tz), face centre and face length.
  */
-export function resolvePadAnchoredEndpoints(aSpec, bSpec, stairWidth, { margin = 0.015 } = {}) {
-  let ax = aSpec.x;
-  let az = aSpec.z;
-  let ay = aSpec.y;
-  let bx = bSpec.x;
-  let bz = bSpec.z;
-  let by = bSpec.y;
-  if (aSpec.pad) {
-    const pt = aSpec.side
-      ? getPadFacePoint(aSpec.pad, aSpec.side, aSpec.along ?? 0)
-      : getPadEdgePoint(aSpec.pad, bx, bz);
-    ax = pt.x;
-    az = pt.z;
-    ay = pt.y;
+function padFaceFrame(pad, side) {
+  const yaw = pad.yaw || 0;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const halfW = (pad.width || 1.3) * 0.5;
+  const halfD = (pad.depth || 1.3) * 0.5;
+  const frames = {
+    north: { nx: -sinY, nz: -cosY, len: pad.width || 1.3, dist: halfD },
+    south: { nx: sinY, nz: cosY, len: pad.width || 1.3, dist: halfD },
+    east: { nx: cosY, nz: -sinY, len: pad.depth || 1.3, dist: halfW },
+    west: { nx: -cosY, nz: sinY, len: pad.depth || 1.3, dist: halfW },
+  };
+  const f = frames[side];
+  if (!f) throw new Error(`Unsupported pad face side: ${side}`);
+  // Pad +X axis (world) = (cos yaw, -sin yaw); the tangent is chosen so that +along == pad-local +X on the
+  // north/south faces and pad-local +Z on the east/west faces (same convention as getPadFacePoint).
+  const tx = side === 'north' || side === 'south' ? cosY : sinY;
+  const tz = side === 'north' || side === 'south' ? -sinY : cosY;
+  return { nx: f.nx, nz: f.nz, tx, tz, len: f.len, cx: pad.x + f.nx * f.dist, cz: pad.z + f.nz * f.dist };
+}
+
+function flightPadOverlap(aPt, bPt, stairWidth, pads) {
+  let worst = 0;
+  for (const pad of pads) {
+    worst = Math.max(worst, maxFlightPadOverlap(aPt, bPt, stairWidth, pad));
   }
-  if (bSpec.pad) {
-    const pt = bSpec.side
-      ? getPadFacePoint(bSpec.pad, bSpec.side, bSpec.along ?? 0)
-      : getPadEdgePoint(bSpec.pad, ax, az);
-    bx = pt.x;
-    bz = pt.z;
-    by = pt.y;
+  return worst;
+}
+
+const PAD_ANCHOR_TOLERANCE = 0.005; // max tread-core / pad SAT depth still counted as "no clip" (m)
+
+/**
+ * Resolves exact flight endpoints from pad faces or fixed points.
+ *
+ * Pad-anchored endpoints are placed ON the pad face and are never pushed off it. When an angled first/last
+ * tread would clip a pad corner, the anchor is slid along its face (keeping the whole stair width on the face
+ * with `margin` at both ends) until the tread cores leave every pad footprint. If no such position exists the
+ * call fails loudly in strict mode (the default), naming the flight and the pad, instead of silently pushing
+ * the endpoint off the face and leaving an open slot over the drop.
+ *
+ * `relaxed: true` on an endpoint keeps the legacy behaviour for that flight (requested along even beyond the
+ * usable face, then push outward along the travel direction). It is reserved for endpoints whose layout is
+ * owned by a later repair stage and must be whitelisted per endpoint (with the owning stage) in
+ * test/sceneGeometry.test.mjs. Everything else is strict.
+ *
+ * @param {{x:number,z:number,y:number,pad?:object,side?:string,along?:number,relaxed?:boolean}} aSpec
+ * @param {{x:number,z:number,y:number,pad?:object,side?:string,along?:number,relaxed?:boolean}} bSpec
+ * @param {number} stairWidth
+ * @param {{margin?:number,name?:string,strict?:boolean}} [opts]
+ */
+export function resolvePadAnchoredEndpoints(aSpec, bSpec, stairWidth, { margin = 0.05, name = 'unnamed-stair', strict = true } = {}) {
+  const specs = [aSpec, bSpec];
+  const states = specs.map((spec) => (spec.pad ? { pad: spec.pad, relaxed: spec.relaxed === true, nominal: spec.along ?? 0 } : null));
+  const pads = states.filter(Boolean).map((st) => st.pad);
+
+  const rangeOf = (st) => Math.max(0, st.face.len * 0.5 - stairWidth * 0.5 - margin);
+  const pointAt = (st, along) => ({ x: st.face.cx + st.face.tx * along, z: st.face.cz + st.face.tz * along });
+  const clampAlong = (st, value) => Math.max(-rangeOf(st), Math.min(rangeOf(st), value));
+  const footOf = (st, p) => (p.x - st.face.cx) * st.face.tx + (p.z - st.face.cz) * st.face.tz;
+  // Anchor points carry their walking height (pad top or fixed-point height) so the tread layout used for the
+  // clipping check is the real one.
+  const yOf = (i) => (specs[i].pad ? specs[i].pad.topY : specs[i].y);
+  const padPointAt = (st, along, y) => ({ ...pointAt(st, along), y });
+  const overlapAt = (p, q) => flightPadOverlap(p, q, stairWidth, pads);
+
+  states.forEach((st, i) => {
+    if (!st) return;
+    const other = specs[1 - i].pad ? { x: specs[1 - i].pad.x, z: specs[1 - i].pad.z } : { x: specs[1 - i].x, z: specs[1 - i].z };
+    let side = specs[i].side;
+    if (!side) {
+      // Auto face: the face whose outward normal points at the other endpoint, preferring faces that can
+      // actually host the flight (other endpoint in front, perpendicular foot inside the usable length).
+      let best = null;
+      for (const candidate of ['north', 'south', 'east', 'west']) {
+        st.side = candidate;
+        st.face = padFaceFrame(st.pad, candidate);
+        const dx = other.x - st.face.cx;
+        const dz = other.z - st.face.cz;
+        const dist = Math.hypot(dx, dz) || 1e-9;
+        const front = dx * st.face.nx + dz * st.face.nz;
+        const fits = front > 0 && Math.abs(footOf(st, other)) <= rangeOf(st) + 1e-9;
+        const score = (fits ? 0 : 100) + (front > 0 ? 0 : 50) + (1 - front / dist);
+        if (!best || score < best.score) best = { score, side: candidate };
+      }
+      side = best.side;
+    }
+    st.side = side;
+    st.face = padFaceFrame(st.pad, side);
+  });
+
+  // Relaxed flights keep the legacy behaviour bit-for-bit: their layout belongs to a later stage and must not
+  // be re-shaped as a side effect of this one.
+  if (states.some((st) => st && st.relaxed)) {
+    let a = states[0] ? padPointAt(states[0], states[0].nominal, yOf(0)) : { x: aSpec.x, z: aSpec.z, y: yOf(0) };
+    let b = states[1] ? padPointAt(states[1], states[1].nominal, yOf(1)) : { x: bSpec.x, z: bSpec.z, y: yOf(1) };
+    for (let iter = 0; iter < 12; iter += 1) {
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const run = Math.hypot(dx, dz);
+      if (run < 1e-4) break;
+      const plan = planStairFlight(yOf(0), yOf(1), run);
+      if (!plan.feasible) break;
+      const ux = dx / run;
+      const uz = dz / run;
+      const ov = states.map((st) => (st ? maxFlightPadOverlap(a, b, stairWidth, st.pad) : 0));
+      if (ov[0] <= PAD_ANCHOR_TOLERANCE && ov[1] <= PAD_ANCHOR_TOLERANCE) break;
+      const push = ov.map((o) => (o > PAD_ANCHOR_TOLERANCE ? Math.min(o + 0.015, 0.25) : 0));
+      if (run - push[0] - push[1] < (plan.requiredRun || 0.28)) break;
+      a = { x: a.x + ux * push[0], z: a.z + uz * push[0], y: yOf(0) };
+      b = { x: b.x - ux * push[1], z: b.z - uz * push[1], y: yOf(1) };
+    }
+    return { startX: a.x, startZ: a.z, startY: yOf(0), endX: b.x, endZ: b.z, endY: yOf(1) };
   }
-  for (let iter = 0; iter < 12; iter += 1) {
-    const dx = bx - ax;
-    const dz = bz - az;
-    const run = Math.hypot(dx, dz);
-    if (run < 1e-4) break;
-    const plan = planStairFlight(ay, by, run);
-    if (!plan.feasible) break;
-    const ux = dx / run;
-    const uz = dz / run;
-    const ovA = aSpec.pad ? maxFlightPadOverlap({ x: ax, z: az, y: ay }, { x: bx, z: bz, y: by }, stairWidth, aSpec.pad) : 0;
-    const ovB = bSpec.pad ? maxFlightPadOverlap({ x: ax, z: az, y: ay }, { x: bx, z: bz, y: by }, stairWidth, bSpec.pad) : 0;
-    if (ovA <= 0.005 && ovB <= 0.005) break;
-    const pushA = ovA > 0.005 ? Math.min(ovA + margin, 0.25) : 0;
-    const pushB = ovB > 0.005 ? Math.min(ovB + margin, 0.25) : 0;
-    if (run - pushA - pushB < (plan.requiredRun || 0.28)) break;
-    ax += ux * pushA;
-    az += uz * pushA;
-    bx -= ux * pushB;
-    bz -= uz * pushB;
+
+  let pts = specs.map((spec, i) =>
+    states[i] ? padPointAt(states[i], clampAlong(states[i], states[i].nominal), yOf(i)) : { x: spec.x, z: spec.z, y: yOf(i) },
+  );
+  const overlap = () => overlapAt(pts[0], pts[1]);
+
+  if (pads.length > 0 && overlap() > PAD_ANCHOR_TOLERANCE) {
+    // (a) Minimal slide: from the nominal position, walk outward along the face in 1cm steps (both ways) and
+    //     take the nearest along whose tread cores no longer clip any pad. Alternate between the two pad ends.
+    const minimalSlide = (i) => {
+      const st = states[i];
+      if (!st) return false;
+      const other = pts[1 - i];
+      const start = clampAlong(st, st.nominal);
+      const range = rangeOf(st);
+      if (overlapAt(pts[i], other) <= PAD_ANCHOR_TOLERANCE) return false;
+      for (let step = 0.01; step <= range + 1e-9; step += 0.01) {
+        for (const sign of [1, -1]) {
+          const along = clampAlong(st, start + sign * step);
+          const cand = padPointAt(st, along, yOf(i));
+          if (overlapAt(cand, other) <= PAD_ANCHOR_TOLERANCE) {
+            pts[i] = cand;
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    for (let iter = 0; iter < 6 && overlap() > PAD_ANCHOR_TOLERANCE; iter += 1) {
+      const moved = [minimalSlide(1), minimalSlide(0)];
+      if (!moved[0] && !moved[1]) break;
+    }
+    // (b) Dense joint search over both along positions (one pad end: 1D, two pad ends: 2D), keeping the
+    //     solution closest to the requested alongs among the clipping-free ones.
+    if (overlap() > PAD_ANCHOR_TOLERANCE) {
+      const samples = 81;
+      const alongs = states.map((st) => {
+        if (!st) return [null];
+        const r = rangeOf(st);
+        return Array.from({ length: samples }, (_, k) => -r + (2 * r * k) / (samples - 1));
+      });
+      let best = null;
+      for (const la of alongs[0]) {
+        for (const lb of alongs[1]) {
+          const cand = [
+            la === null ? pts[0] : padPointAt(states[0], la, yOf(0)),
+            lb === null ? pts[1] : padPointAt(states[1], lb, yOf(1)),
+          ];
+          if (overlapAt(cand[0], cand[1]) > PAD_ANCHOR_TOLERANCE) continue;
+          const cost = (la === null ? 0 : Math.abs(la - clampAlong(states[0], states[0].nominal))) +
+            (lb === null ? 0 : Math.abs(lb - clampAlong(states[1], states[1].nominal)));
+          if (!best || cost < best.cost) best = { cost, cand };
+        }
+      }
+      if (best) pts = best.cand;
+    }
   }
-  return { startX: ax, startZ: az, startY: ay, endX: bx, endZ: bz, endY: by };
+
+  const [a, b] = pts;
+  const clipped = overlap();
+  if (clipped > PAD_ANCHOR_TOLERANCE && strict) {
+    const describe = (i) => {
+      const st = states[i];
+      if (!st) return null;
+      const p = pts[i];
+      const other = pts[1 - i];
+      const heading = Math.atan2(other.x - p.x, other.z - p.z);
+      const offDeg = Math.abs((((heading - Math.atan2(st.face.nx, st.face.nz)) * 180) / Math.PI + 540) % 360 - 180);
+      return (
+        `${i === 0 ? 'start' : 'end'} @ ${st.pad.name || 'pad'}.${st.side} (along ${footOf(st, p).toFixed(2)} of +-${rangeOf(st).toFixed(2)}, ` +
+        `face length ${st.face.len.toFixed(2)} vs stair width ${stairWidth.toFixed(2)} + 2 x ${margin.toFixed(2)} margin, ` +
+        `travel ${offDeg.toFixed(1)} deg off the face normal)`
+      );
+    };
+    const details = states.map((st, i) => describe(i)).filter(Boolean).join('; ');
+    throw new Error(
+      `[resolvePadAnchoredEndpoints] stair "${name}" cannot be anchored on its pad face(s) without clipping: ${details}. ` +
+        `Best tread-core/pad overlap ${clipped.toFixed(3)}m (max ${PAD_ANCHOR_TOLERANCE}m). ` +
+        `Fix the layout: slide the along, enlarge/rotate the pad or change the heading (endpoints are never pushed off a face).`,
+    );
+  }
+  return { startX: a.x, startZ: a.z, startY: yOf(0), endX: b.x, endZ: b.z, endY: yOf(1) };
 }
 
 /**

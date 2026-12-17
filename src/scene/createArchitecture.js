@@ -1183,6 +1183,7 @@ export function createArchitecture(textures, disposables) {
     { pad: lhShoulderPad, side: 'east' },
     { pad: lhMidPad, side: 'west' },
     1.28,
+    { name: 'lighthouse-upper' },
   );
   createStoneStairFlight(group, {
     name: 'lighthouse-upper',
@@ -1199,6 +1200,7 @@ export function createArchitecture(textures, disposables) {
     { pad: lhMidLowerPad, side: 'west' },
     { x: lhBotX, z: lhBotZ, y: lhBotY },
     1.28,
+    { name: 'lighthouse-lower' },
   );
   createStoneStairFlight(group, {
     name: 'lighthouse-lower',
@@ -1685,6 +1687,7 @@ export function createArchitecture(textures, disposables) {
     { x: cotPorchStart.x, z: cotPorchStart.z, y: cotPorchStart.y },
     { pad: cotLandingPad, side: 'north' },
     1.38,
+    { name: 'cottage-porch-5' },
   );
   createStoneStairFlight(group, {
     name: 'cottage-porch-5',
@@ -1696,10 +1699,14 @@ export function createArchitecture(textures, disposables) {
     railLeft: true,
     railRight: true,
   });
+  // Both ends relaxed (owner stage A3, village re-route): the porch landing yaw is locked to the cottage by
+  // cottage-porch-5 and the yard landing also has to take path-seg-10 from the node-10 gap, so neither joint
+  // can be made dead-normal until node 9 / node 10 are re-planned. Whitelisted per endpoint in the tests.
   const cotYardAnchors = resolvePadAnchoredEndpoints(
-    { pad: cotLandingPad, side: 'east', along: -0.4 },
-    { pad: cotYardPad, side: 'west', along: -0.7 },
+    { pad: cotLandingPad, side: 'east', along: -0.4, relaxed: true },
+    { pad: cotYardPad, side: 'west', along: -0.7, relaxed: true },
     1.34,
+    { name: 'cottage-yard-transition-3' },
   );
   createStoneStairFlight(group, {
     name: 'cottage-yard-transition-3',
@@ -2075,10 +2082,12 @@ export function createArchitecture(textures, disposables) {
   // 3) Landside stone staircase anchored on apron east face down to clear gravel approach (-10.8, 17.0).
   const bhLandEndX = -10.8;
   const bhLandEndZ = 17.0;
+  // Apron end relaxed (owner stage A2, P0-1: the landside stair is cut off by the east retaining wall).
   const bhLandAnchors = resolvePadAnchoredEndpoints(
-    { pad: bhApronPad, side: 'east', along: -0.15 },
+    { pad: bhApronPad, side: 'east', along: -0.15, relaxed: true },
     { x: bhLandEndX, z: bhLandEndZ, y: getIslandHeight(bhLandEndX, bhLandEndZ) },
     1.25,
+    { name: 'boathouse-landside' },
   );
   createStoneStairFlight(group, {
     name: 'boathouse-landside',
@@ -2093,10 +2102,12 @@ export function createArchitecture(textures, disposables) {
 
   // 4) Unobstructed 4-step timber connector from apron south face onto the jetty-head landing
   //    (north face), leaving the east lane free for the jetty-head stair down to the beach.
+  // Both ends relaxed (owner stage A2: apron P0-1 + jetty-head landing P1-5).
   const bhJettyAnchors = resolvePadAnchoredEndpoints(
-    { pad: bhApronPad, side: 'south', along: 0.45 },
-    { pad: jettyHeadPad, side: 'north', along: -0.45 },
+    { pad: bhApronPad, side: 'south', along: 0.45, relaxed: true },
+    { pad: jettyHeadPad, side: 'north', along: -0.45, relaxed: true },
     1.15,
+    { name: 'boathouse-jetty-connector' },
   );
   createStoneStairFlight(group, {
     name: 'boathouse-jetty-connector',
@@ -2304,6 +2315,7 @@ export function createArchitecture(textures, disposables) {
     { pad: fhThresholdPad, side: 'east', along: fhThresholdHalfAlong },
     { x: fhStairFootX, z: fhStairFootZ, y: fhStairFootY },
     1.18,
+    { name: 'fisherhouse-veranda' },
   );
   createStoneStairFlight(group, {
     name: 'fisherhouse-veranda',
@@ -2628,6 +2640,7 @@ export function createArchitecture(textures, disposables) {
     { x: chStairA0.x, z: chStairA0.z, y: chDeckTopY },
     { pad: chLandingPad, side: 'north' },
     1.34,
+    { name: 'covehouse-outward-2' },
   );
   createStoneStairFlight(group, {
     name: 'covehouse-outward-2',
@@ -2649,6 +2662,7 @@ export function createArchitecture(textures, disposables) {
     { pad: chLandingPad, side: 'west' },
     { x: chStairB1.x, z: chStairB1.z, y: chStairB1Y },
     1.2,
+    { name: 'covehouse-lower-10' },
   );
   createStoneStairFlight(group, {
     name: 'covehouse-lower-10',
@@ -2743,6 +2757,7 @@ export function createArchitecture(textures, disposables) {
     { pad: nrPlatformPad, side: 'east' },
     { x: nrStepTargetX, z: nrStepTargetZ, y: getIslandHeight(nrStepTargetX, nrStepTargetZ) },
     1.1,
+    { name: 'netrack-transition-2' },
   );
   createStoneStairFlight(group, {
     name: 'netrack-transition-2',
@@ -3208,6 +3223,7 @@ export function createArchitecture(textures, disposables) {
       a.isPad ? { pad: a, side: a.departSide, along: a.departAlong } : { x: a.x, z: a.z, y: a.y },
       b.isPad ? { pad: b, side: b.arriveSide, along: b.arriveAlong } : { x: b.x, z: b.z, y: b.y },
       wlFlightW,
+      { name: wlFlightNames[f] },
     );
     createStoneStairFlight(group, {
       name: wlFlightNames[f],
@@ -3290,11 +3306,15 @@ export function createArchitecture(textures, disposables) {
   });
   pathNodePads.set(10, p10Pad);
 
+  // path-node-10 / cottage-yard-landing endpoints are relaxed (owner stage A3, village re-route): node 9 is
+  // wedged between the Fisherman's House and Cove House foundations, so path-seg-9 cannot meet node 10 on a
+  // normal, and the yard landing cannot take path-seg-10 beside cottage-yard-transition-3 without running over
+  // the Cove House corner. Whitelisted per endpoint in the tests until A3 re-plans the nodes.
   const pathAnchorOverrides = new Map([
     [3, { end: { side: 'west' } }],
-    [9, { end: { side: 'west' } }],
-    [10, { start: { side: 'east' }, end: { side: 'west', along: 0.7 } }],
-    [11, { start: { side: 'north', along: 0.35 } }],
+    [9, { end: { side: 'west', relaxed: true } }],
+    [10, { start: { side: 'east', relaxed: true }, end: { side: 'west', along: 0.7, relaxed: true } }],
+    [11, { start: { side: 'north', along: 0.35, relaxed: true } }],
   ]);
 
   function isOnBridgeDeckZone(x, z) {
@@ -3319,17 +3339,25 @@ export function createArchitecture(textures, disposables) {
     const hA = i === 3 ? brDeckEndTopY : padA ? padA.topY : getIslandHeight(a.x, a.z);
     const hB = padB ? padB.topY : getIslandHeight(b.x, b.z);
     const override = pathAnchorOverrides.get(i) || {};
-    const anchors = resolvePadAnchoredEndpoints(
+    const segSpecs = [
       padA ? { pad: padA, ...override.start } : { x: a.x, z: a.z, y: hA },
       padB ? { pad: padB, ...override.end } : { x: b.x, z: b.z, y: hB },
-      1.28,
-    );
-    const horizDist = Math.hypot(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
-    const dh = anchors.endY - anchors.startY;
-    const segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
+    ];
+    // Slab segments only need the face point; flights are re-resolved strictly so a clipping pad anchor
+    // fails the build instead of leaving an open slot.
+    let anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], 1.28, { name: `path-seg-${i}`, strict: false });
+    let horizDist = Math.hypot(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
+    let dh = anchors.endY - anchors.startY;
+    let segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
     // Short steep segments cannot host an ergonomic flight (rise below 2x minimum riser) — render slabs instead.
-    const stairFeasible = planStairFlight(anchors.startY, anchors.endY, horizDist).feasible;
-
+    let stairFeasible = planStairFlight(anchors.startY, anchors.endY, horizDist).feasible;
+    if (segClass.mode === 'stairs' && Math.abs(dh) >= 0.2 && stairFeasible) {
+      anchors = resolvePadAnchoredEndpoints(segSpecs[0], segSpecs[1], 1.28, { name: `path-seg-${i}` });
+      horizDist = Math.hypot(anchors.endX - anchors.startX, anchors.endZ - anchors.startZ);
+      dh = anchors.endY - anchors.startY;
+      segClass = classifyPathSlope(horizDist, dh, ARCH_METRICS.STEEP_PATH_DEG);
+      stairFeasible = planStairFlight(anchors.startY, anchors.endY, horizDist).feasible;
+    }
     if (segClass.mode === 'stairs' && Math.abs(dh) >= 0.2 && stairFeasible) {
       // Steep segment (>16 deg): explicit auto-planned grounded stone staircase between effective nodes
       createStoneStairFlight(group, {
@@ -3465,10 +3493,12 @@ export function createArchitecture(textures, disposables) {
   });
   const jettyStepTargetX = FOOTPATH_POINTS[0].x;
   const jettyStepTargetZ = FOOTPATH_POINTS[0].z;
+  // Jetty-head end relaxed (owner stage A2, P1-5: the whole jetty-head area is re-seated there).
   const jettyStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: jettyHeadPad, side: 'south', along: 0.2 },
+    { pad: jettyHeadPad, side: 'south', along: 0.2, relaxed: true },
     { x: jettyStepTargetX, z: jettyStepTargetZ, y: getIslandHeight(jettyStepTargetX, jettyStepTargetZ) },
     1.25,
+    { name: 'jetty-head-2' },
   );
   createStoneStairFlight(group, {
     name: 'jetty-head-2',
