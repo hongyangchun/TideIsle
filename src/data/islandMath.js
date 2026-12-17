@@ -268,8 +268,9 @@ export const FOOTPATH_POINTS = Object.freeze([
   Object.freeze({ x: 14.75, z: 11.8, width: 1.25, landing: true }), // Mid-slope path switchback landing pad
   Object.freeze({ x: 20.6, z: 11.3, width: 1.35, landing: true }), // Keeper's Cottage yard landing pad (porch stair foot)
   Object.freeze({ x: 20.9, z: 8.9, width: 1.25 }),
-  Object.freeze({ x: 21.8, z: 9.0, width: 1.25 }),
-  Object.freeze({ x: 28.2, z: 7.8, width: 1.25 }),  // Lighthouse ridge stair mid landing centre
+  Object.freeze({ x: 22.2, z: 9.0, width: 1.25 }), // Lighthouse ridge stair foot (Cottage East Yard)
+  Object.freeze({ x: 27.4, z: 8.94, width: 1.25, landing: true }), // Lighthouse lower mid terrace (lower flight start)
+  Object.freeze({ x: 28.2, z: 7.8, width: 1.25, landing: true }), // Lighthouse ridge stair mid landing centre
   Object.freeze({ x: 24.9, z: 6.1, width: 1.35 }),   // Lighthouse shoulder terrace
 ]);
 

@@ -1096,31 +1096,38 @@ export function createArchitecture(textures, disposables) {
     );
   }
 
-  // Ridge Stone Staircase (2 edge-anchored auto-planned flights + cliffside mid landing)
-  // Descends from Lighthouse shoulder (24.9,6.1) to mid landing (28.2,7.8) then to Cottage East Yard
-  // (21.8,9.0,H≈8.89). Flights anchor on distinct faces (west vs south) of the enlarged mid landing.
+  // Ridge Stone Staircase (2 edge-anchored auto-planned flights + cliffside mid landing + lower mid terrace).
+  // Descends from the Lighthouse shoulder (24.9,6.1) east to the cliffside mid landing (28.2,7.8), steps down
+  // one riser onto a lower terrace at its SW corner, then runs dead-west along the cliff face to the Cottage
+  // East Yard (22.2,9.0,H~8.89). Every flight meets every pad face exactly on its normal:
+  //  - shoulder and mid landing share one yaw (the centre-to-centre line), so flight 1 is centred on the
+  //    shoulder east face and the mid west face;
+  //  - the lower terrace's west face is exactly perpendicular to the line down to the yard, so flight 2
+  //    leaves it dead-normal. (A single rectangle cannot face both flights: shoulder and yard are only
+  //    4.25m apart while the lower flight alone needs >= 5.8m of run, so the route doubles back.)
+  const lhShoulderX = 24.9;
+  const lhShoulderZ = 6.1;
   const lhShoulderPadW = 1.45;
-  const lhShoulderPadD = 1.35;
-  const lhShoulderYaw = -0.78;
-  const lhShoulderH = getPadTopY(24.9, 6.1, lhShoulderPadW, lhShoulderPadD, lhShoulderYaw, 0.12);
+  const lhShoulderPadD = 1.5; // east face must host the 1.28m flight + 2 x 0.05m end margins
   const lhMidX = 28.2;
   const lhMidZ = 7.8;
-  const lhMidYaw = -0.35;
   const lhMidPadW = 1.85;
   const lhMidPadD = 2.1;
-  const lhMidY = getPadTopY(lhMidX, lhMidZ, lhMidPadW, lhMidPadD, lhMidYaw, 0.12);
-  const lhBotX = 21.8;
-  const lhBotZ = 9.0;
+  const lhRidgeYaw = -Math.atan2(lhMidZ - lhShoulderZ, lhMidX - lhShoulderX);
+  const lhShoulderH = getPadTopY(lhShoulderX, lhShoulderZ, lhShoulderPadW, lhShoulderPadD, lhRidgeYaw, 0.12);
+  const lhMidY = getPadTopY(lhMidX, lhMidZ, lhMidPadW, lhMidPadD, lhRidgeYaw, 0.12);
+  const lhBotX = FOOTPATH_POINTS[13].x;
+  const lhBotZ = FOOTPATH_POINTS[13].z;
   const lhBotY = getIslandHeight(lhBotX, lhBotZ);
 
   const lhShoulderPad = {
     name: 'lighthouse-shoulder',
-    x: 24.9,
-    z: 6.1,
+    x: lhShoulderX,
+    z: lhShoulderZ,
     topY: lhShoulderH,
     width: lhShoulderPadW,
     depth: lhShoulderPadD,
-    yaw: lhShoulderYaw,
+    yaw: lhRidgeYaw,
   };
   const lhMidPad = {
     name: 'lighthouse-mid',
@@ -1129,7 +1136,28 @@ export function createArchitecture(textures, disposables) {
     topY: lhMidY,
     width: lhMidPadW,
     depth: lhMidPadD,
-    yaw: lhMidYaw,
+    yaw: lhRidgeYaw,
+  };
+  // Lower mid terrace: its west face passes 0.097m west of the mid landing's SW corner (so the first tread and
+  // its cheek wall clear the mid landing's base) and its footprint overlaps the mid landing's south-west
+  // corner one riser below the mid top (hidden under the mid cap), which is what joins the two levels.
+  const lhMidCos = Math.cos(lhRidgeYaw);
+  const lhMidSin = Math.sin(lhRidgeYaw);
+  const lhMidSWx = lhMidX - lhMidPadW * 0.5 * lhMidCos + lhMidPadD * 0.5 * lhMidSin;
+  const lhMidSWz = lhMidZ + lhMidPadW * 0.5 * lhMidSin + lhMidPadD * 0.5 * lhMidCos;
+  const lhLowerStartX = lhMidSWx - 0.097;
+  const lhLowerStartZ = lhMidSWz + 0.64;
+  const lhLowerW = 1.2;
+  const lhLowerD = 1.5; // west face hosts the 1.28m flight + end margins
+  const lhLowerPhi = Math.atan2(lhBotZ - lhLowerStartZ, lhBotX - lhLowerStartX);
+  const lhMidLowerPad = {
+    name: 'lighthouse-mid-lower',
+    x: lhLowerStartX - lhLowerW * 0.5 * Math.cos(lhLowerPhi),
+    z: lhLowerStartZ - lhLowerW * 0.5 * Math.sin(lhLowerPhi),
+    topY: lhMidY - ARCH_METRICS.RISER,
+    width: lhLowerW,
+    depth: lhLowerD,
+    yaw: Math.PI - lhLowerPhi,
   };
   createLandingPad(group, {
     ...lhShoulderPad,
@@ -1137,9 +1165,23 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
+  createLandingPad(group, {
+    ...lhMidPad,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+    embed: 1.1,
+  });
+  createLandingPad(group, {
+    ...lhMidLowerPad,
+    mat: mats.masonry,
+    topMat: mats.stoneTrim,
+    geos,
+    embed: 1.1,
+  });
   const lhUpperAnchors = resolvePadAnchoredEndpoints(
     { pad: lhShoulderPad, side: 'east' },
-    { pad: lhMidPad, side: 'west', along: -0.35 },
+    { pad: lhMidPad, side: 'west' },
     1.28,
   );
   createStoneStairFlight(group, {
@@ -1153,15 +1195,8 @@ export function createArchitecture(textures, disposables) {
     railLeft: true,
     railRight: false,
   });
-  createLandingPad(group, {
-    ...lhMidPad,
-    mat: mats.masonry,
-    topMat: mats.stoneTrim,
-    geos,
-    embed: 1.1,
-  });
   const lhLowerAnchors = resolvePadAnchoredEndpoints(
-    { pad: lhMidPad, side: 'south', along: 0.0 },
+    { pad: lhMidLowerPad, side: 'west' },
     { x: lhBotX, z: lhBotZ, y: lhBotY },
     1.28,
   );
@@ -3274,9 +3309,10 @@ export function createArchitecture(textures, disposables) {
     const a = FOOTPATH_POINTS[i];
     const b = FOOTPATH_POINTS[i + 1];
     // Skip only the two segments that lie on the actual bridge deck (west landing -> centre -> east landing)
-    // and the final two segments covered by the dedicated Lighthouse ridge staircase.
+    // and the final three segments covered by the dedicated Lighthouse ridge staircase
+    // (yard foot -> lower mid terrace -> mid landing -> shoulder).
     if (i === 1 || i === 2) continue;
-    if (i >= FOOTPATH_POINTS.length - 3) continue;
+    if (i >= FOOTPATH_POINTS.length - 4) continue;
 
     const padA = pathNodePads.get(i) || null;
     const padB = pathNodePads.get(i + 1) || null;
