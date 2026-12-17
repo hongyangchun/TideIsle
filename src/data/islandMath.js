@@ -255,7 +255,7 @@ export const CREEK_POINTS = Object.freeze([
  * Explicitly avoids clipping inside Keeper's Cottage, Lighthouse tower, Fisherman's House, or Cove House.
  */
 export const FOOTPATH_POINTS = Object.freeze([
-  Object.freeze({ x: -11.95, z: 20.1, width: 1.3 }),  // Jetty beach head (platform stair foot)
+  Object.freeze({ x: -10.82, z: 19.31, width: 1.3 }),  // Jetty beach head east of jetty-head-2 foot, west of creek bridge landing (round-4 A2: seg-0 stays slabs, 15.2deg)
   Object.freeze({ x: -10.67, z: 19.86, width: 1.4 }), // Creek bridge west landing
   Object.freeze({ x: -7.3, z: 20.3, width: 1.5 }),   // Creek bridge span centre (rendered by bridge)
   Object.freeze({ x: -3.93, z: 20.74, width: 1.4 }), // Creek bridge east landing
