@@ -300,7 +300,7 @@ test('scene inventory is exact: 19 stair flights, 29 landing pads and documented
 
   const expectedCounts = {
     'lighthouse-upper': 3,
-    'lighthouse-lower': 13,
+    'lighthouse-lower': 14, // round-4 B: lhBot moved south + foot raised (T8) — 13 -> 14 steps
     'cottage-porch-5': 5,
     'cottage-yard-transition-3': 6,
     'boathouse-landside': 3,
@@ -308,7 +308,7 @@ test('scene inventory is exact: 19 stair flights, 29 landing pads and documented
     'fisherhouse-veranda': 13,
     'covehouse-outward-2': 2,
     'covehouse-lower-10': 10,
-    'netrack-transition-2': 2,
+    'netrack-transition-2': 1, // round-4 B: single deep tread on the platform north face (T8 lane search)
     'westlookout-01': 19,
     'westlookout-02': 8,
     'westlookout-03': 3,
@@ -326,9 +326,9 @@ test('scene inventory is exact: 19 stair flights, 29 landing pads and documented
     assert.equal(flight.stepCount, count, `${name}: expected ${count} steps, got ${flight.stepCount}`);
     assert.equal(flight.steps.length, count, `${name}: recorded step count mismatch`);
   }
-  assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 16);
+  assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 17);
   assert.equal(stairs.filter((s) => s.name.startsWith('westlookout-')).reduce((sum, s) => sum + s.stepCount, 0), 36);
-  // (lighthouse total assert below tracks the A3 lhBot nudge: 3 + 14)
+  // (lighthouse total: 3 + 14 — lh-lower went 13 -> 14 in round-4 B with the lhBot move)
   assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 13);
 
   const padNames = pads.map((p) => p.name).sort();

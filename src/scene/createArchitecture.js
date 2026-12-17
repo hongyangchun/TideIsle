@@ -29,6 +29,7 @@ import {
   getPadEdgePoint,
   getPadFacePoint,
   getPadTopY,
+  getSceneGeometryLog,
   recordScenePad,
   recordSceneProp,
   recordSceneRailing,
@@ -1102,7 +1103,9 @@ export function createArchitecture(textures, disposables) {
   // Ridge Stone Staircase (2 edge-anchored auto-planned flights + cliffside mid landing + lower mid terrace).
   // Descends from the Lighthouse shoulder (24.9,6.1) east to the cliffside mid landing (28.2,7.8), steps down
   // one riser onto a lower terrace at its SW corner, then runs dead-west along the cliff face to the Cottage
-  // East Yard (22.2,9.0,H~8.89). Every flight meets every pad face exactly on its normal:
+  // East Yard (21.8,8.7, terrain H≈9.10; round-4 B moved the foot 0.6m south and raised it 0.20m
+  // so the lower treads clear the hillside bulge — dense-sampling burial 0.74m -> 0.19m).
+  // Every flight meets every pad face exactly on its normal:
   //  - shoulder and mid landing share one yaw (the centre-to-centre line), so flight 1 is centred on the
   //    shoulder east face and the mid west face;
   //  - the lower terrace's west face is exactly perpendicular to the line down to the yard, so flight 2
@@ -1121,7 +1124,8 @@ export function createArchitecture(textures, disposables) {
   const lhMidY = getPadTopY(lhMidX, lhMidZ, lhMidPadW, lhMidPadD, lhRidgeYaw, 0.12);
   const lhBotX = FOOTPATH_POINTS[18].x;
   const lhBotZ = FOOTPATH_POINTS[18].z;
-  const lhBotY = getIslandHeight(lhBotX, lhBotZ);
+  // Round-4 B (T8): foot raised 0.20m above the terrain point (see the ridge comment above).
+  const lhBotY = getIslandHeight(lhBotX, lhBotZ) + 0.2;
 
   const lhShoulderPad = {
     name: 'lighthouse-shoulder',
@@ -2336,7 +2340,9 @@ export function createArchitecture(textures, disposables) {
   // It sits a little further south than before so the first treads clear the house foundation edge.
   const fhStairFootX = BRANCH_FOOTPATHS.fisherHouse[1].x;
   const fhStairFootZ = BRANCH_FOOTPATHS.fisherHouse[1].z;
-  const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ);
+  // Round-4 B (T8): foot raised 0.14m above the terrain point so the last tread sits on the local
+  // high ground inside its footprint (dense sampling: max burial 0.178m/53% -> ~0.04m/28%).
+  const fhStairFootY = getIslandHeight(fhStairFootX, fhStairFootZ) + 0.14;
   const fhThresholdW = new THREE.Vector3(1.97, 0, 2.72).applyMatrix4(fisherHouse.matrixWorld);
   const fhThresholdPad = {
     name: 'fisherhouse-stair-threshold',
@@ -2701,7 +2707,10 @@ export function createArchitecture(textures, disposables) {
   // Lower flight foot: dead on the normal of the landing's west face (same house-local Z as the
   // landing centre) so the flight leaves the face centred with zero corner clip.
   const chStairB1 = new THREE.Vector3(-5.25, 0, 4.85).applyMatrix4(coveHouse.matrixWorld);
-  const chStairB1Y = getIslandHeight(chStairB1.x, chStairB1.z);
+  // Round-4 B (T8): foot raised 0.10m above the terrain point so the last tread sits on the local
+  // high ground inside its own footprint (dense 13x7 sampling: max burial 0.113m/92% -> 0.013m/13%).
+  // XY grid searches could not fix this — on the uniform slope the burial pattern just translates.
+  const chStairB1Y = getIslandHeight(chStairB1.x, chStairB1.z) + 0.1;
   const chLowerAnchors = resolvePadAnchoredEndpoints(
     { pad: chLandingPad, side: 'west' },
     { x: chStairB1.x, z: chStairB1.z, y: chStairB1Y },
@@ -2793,15 +2802,25 @@ export function createArchitecture(textures, disposables) {
     geos,
     embed: 0.75,
   });
-  // 2 transition steps ascending from the platform east face, dead along the face normal, up
-  // onto the gravelly coastal flat (the flat only reaches +1.3m about 1.6m north of the face,
-  // so the treads come out deep; the foot is never placed off the normal line).
-  const nrFaceNormal = { x: Math.cos(nrYaw), z: -Math.sin(nrYaw) };
-  const nrStepRun = 1.6;
-  const nrStepTargetX = nrPos.x + nrPadW * 0.5 * nrFaceNormal.x + nrStepRun * nrFaceNormal.x;
-  const nrStepTargetZ = nrPos.z + nrPadW * 0.5 * nrFaceNormal.z + nrStepRun * nrFaceNormal.z;
+  // Round-4 B (T8/P2-9): single transition tread ascending from the platform NORTH face
+  // (platform top 1.017 up to the beach flat at ~1.17 — the direction is up, not down to the
+  // beach), dead along the face normal at along +0.2, tread run 1.30m so the one riser is
+  // 0.149m. The old east lane is abandoned: dense 13x7 sampling buried its second tread 0.953m
+  // (terrain rises ~0.5m/m east of the platform, so every east-lane tread plan grid-searched
+  // stayed buried >0.58m), and every 2-step north-lane variant (runs 1.2-2.5m) reached into the
+  // boathouse-landside/jetty-head-2 tread bands (plan overlap 0.28m+). The 1-step north tread
+  // at along +0.2 measures max burial 0.051m / 9% area, zero plan overlap with neighbouring
+  // flights, and its foot lands 0.67m clear of the boathouse-landside beach foot.
+  const nrFaceNormal = { x: -Math.sin(nrYaw), z: -Math.cos(nrYaw) }; // north face outward
+  const nrFaceTangent = { x: Math.cos(nrYaw), z: -Math.sin(nrYaw) }; // along the north face
+  const nrStepAlong = 0.2;
+  const nrStepRun = 1.3;
+  const nrFaceCx = nrPos.x + (nrPadD * 0.5) * nrFaceNormal.x;
+  const nrFaceCz = nrPos.z + (nrPadD * 0.5) * nrFaceNormal.z;
+  const nrStepTargetX = nrFaceCx + nrFaceTangent.x * nrStepAlong + nrStepRun * nrFaceNormal.x;
+  const nrStepTargetZ = nrFaceCz + nrFaceTangent.z * nrStepAlong + nrStepRun * nrFaceNormal.z;
   const nrStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: nrPlatformPad, side: 'east' },
+    { pad: nrPlatformPad, side: 'north', along: nrStepAlong },
     { x: nrStepTargetX, z: nrStepTargetZ, y: getIslandHeight(nrStepTargetX, nrStepTargetZ) },
     1.1,
     { name: 'netrack-transition-2' },
@@ -3012,6 +3031,13 @@ export function createArchitecture(textures, disposables) {
   brGroup.updateMatrixWorld(true);
   const brWestEndW = new THREE.Vector3(-brSpan * 0.5, brBaseY + 0.14, 0).applyMatrix4(brGroup.matrixWorld);
   const brEastEndW = new THREE.Vector3(brSpan * 0.5, brBaseY + 0.14, 0).applyMatrix4(brGroup.matrixWorld);
+  // Round-4 B (T8): path-seg-3 now starts on the east abutment cap's SE corner (cap top =
+  // brBaseY + 0.15 = 1.01) instead of the deck-end centre. The old start buried steps 1-3 by up
+  // to 0.62m in the north creek bank and drove the tread blocks through the abutment masonry
+  // (reviewer q1 depth 0.94m); from the SE corner the flight crosses the low south bank
+  // (dense-sampling max burial 0.117m, zero plan overlap with deck/abutment meshes, still 5 steps).
+  const seg3StartW = new THREE.Vector3(brSpan * 0.5 + 0.66, 0.15, 1.21).applyMatrix4(brGroup.matrixWorld);
+  const seg3Start = { x: seg3StartW.x, z: seg3StartW.z, y: brBaseY + 0.15 };
 
   // Grounded mossy river stepping stones upstream along creek (seated solidly into creek bed, top = waterY + 0.20)
   for (let s = 0; s < 5; s += 1) {
@@ -3319,7 +3345,9 @@ export function createArchitecture(textures, disposables) {
   // exactly perpendicular to the bridge-east flight (path-seg-3) centreline, so the flight
   // anchors centred on the face with zero corner clip and no off-face slot.
   const p4Center = FOOTPATH_POINTS[4];
-  const p4Yaw = -Math.atan2(p4Center.z - FOOTPATH_POINTS[3].z, p4Center.x - FOOTPATH_POINTS[3].x);
+  // Round-4 B: yaw is now derived from the seg3Start abutment-corner point (see bridge section),
+  // so path-seg-3 stays dead-normal on this pad's west face from its new start.
+  const p4Yaw = -Math.atan2(p4Center.z - seg3Start.z, p4Center.x - seg3Start.x);
   const pathLandingPad = {
     name: 'path-landing-4',
     x: p4Center.x,
@@ -3449,6 +3477,48 @@ export function createArchitecture(textures, disposables) {
     return Math.abs(lx) <= brSpan * 0.5 + 0.25 && Math.abs(lz) <= 1.35;
   }
 
+  // Round-4 B (T10): a placed slab must never ride on an already-built flight's tread core.
+  // SAT-depth check of the candidate slab rect against every tread recorded so far; overlapping
+  // candidates are skipped (keeps path-seg-17's last slab hop off lighthouse-lower's final tread
+  // after the round-4 B lhBot move, and guards every other slab-vs-stair joint the same way).
+  const slabHitsBuiltTread = (sx, sz, w, d, yaw) => {
+    const rectOf = (cx, cz, hw, hd, ry) => {
+      const c = Math.cos(ry);
+      const s = Math.sin(ry);
+      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [cx + i * hw * c + j * hd * s, cz - i * hw * s + j * hd * c]);
+    };
+    const cand = rectOf(sx, sz, w * 0.5, d * 0.5, yaw);
+    for (const flight of getSceneGeometryLog().stairs) {
+      for (const st of flight.steps) {
+        if (Math.hypot(st.centerX - sx, st.centerZ - sz) > 3) continue;
+        const tread = rectOf(st.centerX, st.centerZ, st.width * 0.5, st.stepRun * 0.5, st.yaw);
+        let depth = Infinity;
+        let separated = false;
+        for (const P of [cand, tread]) {
+          for (let e = 0; e < 4 && !separated; e += 1) {
+            const [x1, z1] = P[e];
+            const [x2, z2] = P[(e + 1) % 4];
+            const ex = x2 - x1;
+            const ez = z2 - z1;
+            const l = Math.hypot(ex, ez);
+            if (l < 1e-9) continue;
+            const ax = -ez / l;
+            const az = ex / l;
+            let mnA = Infinity, mxA = -Infinity, mnB = Infinity, mxB = -Infinity;
+            for (const [x, z] of cand) { const p = x * ax + z * az; if (p < mnA) mnA = p; if (p > mxA) mxA = p; }
+            for (const [x, z] of tread) { const p = x * ax + z * az; if (p < mnB) mnB = p; if (p > mxB) mxB = p; }
+            const ov = Math.min(mxA, mxB) - Math.max(mnA, mnB);
+            if (ov <= 0.005) { separated = true; break; }
+            if (ov < depth) depth = ov;
+          }
+          if (separated) break;
+        }
+        if (!separated) return true;
+      }
+    }
+    return false;
+  };
+
   for (let i = 0; i < FOOTPATH_POINTS.length - 1; i += 1) {
     const a = FOOTPATH_POINTS[i];
     const b = FOOTPATH_POINTS[i + 1];
@@ -3464,7 +3534,8 @@ export function createArchitecture(textures, disposables) {
     const hB = padB ? padB.topY : getIslandHeight(b.x, b.z);
     const override = pathAnchorOverrides.get(i) || {};
     const segSpecs = [
-      padA ? { pad: padA, ...override.start } : { x: a.x, z: a.z, y: hA },
+      // Round-4 B: seg-3 starts on the east abutment cap SE corner (seg3Start), not the deck-end node.
+      padA ? { pad: padA, ...override.start } : i === 3 ? { ...seg3Start } : { x: a.x, z: a.z, y: hA },
       padB ? { pad: padB, ...override.end } : { x: b.x, z: b.z, y: hB },
     ];
     // Path-seg-15 is narrowed to 1.16m so the two yard-landing west-face flights (it and
@@ -3514,13 +3585,15 @@ export function createArchitecture(textures, disposables) {
         if (padB && Math.hypot(sx - padB.x, sz - padB.z) < 0.9) continue;
         const sy = getIslandHeight(sx, sz);
         const n = getIslandNormal(sx, sz, 0.5);
-        const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
         const w = lerp(0.95, 1.18, rngPath());
         const d = lerp(0.46, 0.58, rngPath());
+        const slabYaw = segYaw + (rngPath() - 0.5) * 0.08;
+        if (slabHitsBuiltTread(sx, sz, w, d, slabYaw)) continue; // round-4 B (T10): never ride a tread
+        const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
         slab.scale.set(w, 0.18, d);
         slab.position.set(sx, sy - 0.05, sz);
         slab.rotation.order = 'YXZ';
-        slab.rotation.y = segYaw + (rngPath() - 0.5) * 0.08;
+        slab.rotation.y = slabYaw;
         // YXZ rotation.x negative raises the local +Z (forward a->b) tip on uphill slopes
         const slopePitch = Math.atan2(-(n[0] * Math.sin(segYaw) + n[2] * Math.cos(segYaw)), Math.max(n[1], 0.25));
         slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
@@ -3550,7 +3623,7 @@ export function createArchitecture(textures, disposables) {
   // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline and clear of all architecture
   const trailLampSpecs = [
     { x: 0.1, z: 21.8, yaw: 0.6 },   // East bank / bridge approach
-    { x: -10.9, z: 18.2, yaw: 0.4 }, // Boathouse / jetty junction
+    { x: -10.6, z: 17.7, yaw: 0.4 }, // Boathouse / jetty junction (round-4 B: moved SE clear of the netrack north-lane tread)
     { x: -10.63, z: 17.3, yaw: 2.8 }, // Boathouse beach approach (round-4 A2: moved east clear of the new landside lane)
     { x: -0.4, z: 23.6, yaw: 3.1 },  // East-bank stair landing
     { x: 2.5, z: 17.5, yaw: 0.2 },   // Campfire trail junction
@@ -3624,9 +3697,12 @@ export function createArchitecture(textures, disposables) {
     bayEndZ,
   });
 
-  // Jetty-head transition landing in the bay + stone steps east face (along -0.425, the south end
-  // of the usable face) down to the beach flat west of the creek-bridge abutment (boathouse-local
-  // (1.66, 2.59), H≈1.15; ~0.55m from the FOOTPATH_POINTS[0] slab line, never under planks).
+  // Jetty-head transition landing in the bay + stone steps east face (along -0.1) down to the
+  // beach flat west of the creek-bridge abutment (boathouse-local (1.67, 2.91), terrain H≈1.05;
+  // ~0.7m from the FOOTPATH_POINTS[0] slab line, never under planks).
+  // Round-4 B (T8): foot moved 0.32m south onto flatter sand, slot re-centred so the flight stays
+  // dead-normal (perpendicular run 0.62m), and the foot raised 0.12m above the terrain point
+  // (dense sampling: last-tread burial 0.107m/56% -> 0.024m/10%, still 2 steps).
   // FOOTPATH_POINTS[0] itself stays put: moving it east/north enough to meet this foot would
   // reclassify path-seg-0 as a stair flight overlapping these treads (measured round-4 A2).
   createLandingPad(group, {
@@ -3635,10 +3711,10 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.stoneTrim,
     geos,
   });
-  const jettyFootW = new THREE.Vector3(1.66, 0, 2.59).applyMatrix4(boathouse.matrixWorld);
+  const jettyFootW = new THREE.Vector3(1.67, 0, 2.91).applyMatrix4(boathouse.matrixWorld);
   const jettyStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: jettyHeadPad, side: 'east', along: -0.425 },
-    { x: jettyFootW.x, z: jettyFootW.z, y: getIslandHeight(jettyFootW.x, jettyFootW.z) },
+    { pad: jettyHeadPad, side: 'east', along: -0.1 },
+    { x: jettyFootW.x, z: jettyFootW.z, y: getIslandHeight(jettyFootW.x, jettyFootW.z) + 0.12 },
     0.85,
     { name: 'jetty-head-2' },
   );
