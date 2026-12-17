@@ -57,15 +57,10 @@ const structures = geometryLog.structures;
 // `<flight>/<end>` and tagged with the repair stage that owns the fix. This is the single whitelist in the repo:
 // the endpoint test asserts that the set of off-face pad anchors equals it exactly, so an endpoint can neither
 // be relaxed without being listed here, nor stay listed once it has been fixed. It has to be empty before the
-// round-4 re-review: stage A2 removes its 4 entries (boathouse apron P0-1, jetty-head landing P1-5), stage A3
-// removes its last entry (path-seg-9/end, village re-route of node 9). Round-4 A1 removed the node-10 /
-// cottage-yard entries by moving node 10 + rebuilding the yard landing as a dead-normal foldback pad.
+// round-4 re-review: round-4 A1 removed the node-10 / cottage-yard entries, round-4 A2 removed the boathouse
+// apron + jetty-head entries (apron registered as a pad, both flights re-laned dead-normal on its south face,
+// jetty-head landing re-seated in the plankless bay — P0-1/P1-5). Stage A3 removes the last entry below.
 const OFF_FACE_EXEMPTIONS = Object.freeze({
-  // Stage A2 — boathouse apron (not a registered landing pad) and jetty-head landing
-  'boathouse-landside/start': 'A2',
-  'boathouse-jetty-connector/start': 'A2',
-  'boathouse-jetty-connector/end': 'A2',
-  'jetty-head-2/start': 'A2',
   // Stage A3 — village: path-seg-9 arrives at path-node-10 through the house gap, not on a face normal
   'path-seg-9/end': 'A3',
 });
@@ -108,26 +103,22 @@ function flightEndpoint(flight, side) {
     : { x: flight.endX, y: flight.endY, z: flight.endZ };
 }
 
-// Every flight end that is anchored on a landing pad (registered pad, or the boathouse apron which is a
-// recorded structure deck): nearest pad within 1.6x its half extents at pad-top height.
+// Every flight end that is anchored on a registered landing pad: nearest pad within 1.6x its half
+// extents at pad-top height. (Round-4 A2: the boathouse apron is now a registered pad too, so the
+// former structure-derived apron stand-in is gone.)
 function padAnchoredEndpoints() {
-  const apron = structures.find((s) => s.name === 'boathouse-apron');
-  const apronPad = apron
-    ? { name: apron.name, x: apron.x, z: apron.z, width: apron.width, depth: apron.depth, yaw: apron.yaw, topY: null }
-    : null;
   const out = [];
   for (const flight of stairs) {
     for (const side of ['start', 'end']) {
       const e = flightEndpoint(flight, side);
       let best = null;
-      for (const pad of apronPad ? [...pads, apronPad] : pads) {
+      for (const pad of pads) {
         const { lx, lz } = padLocal(pad, e.x, e.z);
         const ratio = Math.max(Math.abs(lx) / (pad.width * 0.5), Math.abs(lz) / (pad.depth * 0.5));
         if (!best || ratio < best.ratio) best = { pad, ratio };
       }
       if (!best || best.ratio > 1.6) continue;
-      // The apron's walking height is the deck top both apron flights start from.
-      const topY = best.pad.topY ?? stairs.find((f) => f.name === 'boathouse-jetty-connector')?.startY;
+      const topY = best.pad.topY;
       if (topY === null || topY === undefined || Math.abs(topY - e.y) > 0.02) continue;
       const off = padOffFace(best.pad, e.x, e.z);
       const gap = flight.steps.length ? faceToTreadGap(flight, side, best.pad, e) : 0;
@@ -303,16 +294,16 @@ test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs
   assert.ok(tooSteep.requiredRun > 2.5);
 });
 
-test('scene inventory is exact: 20 stair flights, 25 landing pads and documented step counts', () => {
+test('scene inventory is exact: 20 stair flights, 26 landing pads and documented step counts', () => {
   assert.equal(stairs.length, 20, `expected exactly 20 stair flights, got ${stairs.length}`);
-  assert.equal(pads.length, 25, `expected exactly 25 landing pads, got ${pads.length}`);
+  assert.equal(pads.length, 26, `expected exactly 26 landing pads, got ${pads.length}`);
 
   const expectedCounts = {
     'lighthouse-upper': 3,
     'lighthouse-lower': 16,
     'cottage-porch-5': 5,
     'cottage-yard-transition-3': 6,
-    'boathouse-landside': 2,
+    'boathouse-landside': 5,
     'boathouse-jetty-connector': 4,
     'fisherhouse-veranda': 13,
     'covehouse-outward-2': 2,
@@ -327,7 +318,7 @@ test('scene inventory is exact: 20 stair flights, 25 landing pads and documented
     'path-seg-9': 13,
     'path-seg-10': 7,
     'path-seg-11': 5,
-    'jetty-head-2': 2,
+    'jetty-head-2': 4,
   };
   assert.deepEqual([...new Set(stairs.map((s) => s.name))].sort(), Object.keys(expectedCounts).sort());
   for (const [name, count] of Object.entries(expectedCounts)) {
@@ -341,7 +332,8 @@ test('scene inventory is exact: 20 stair flights, 25 landing pads and documented
   assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 13);
 
   const padNames = pads.map((p) => p.name).sort();
-  assert.equal(new Set(padNames).size, 25, 'pad names must be unique');
+  assert.equal(new Set(padNames).size, 26, 'pad names must be unique');
+  assert.ok(padNames.includes('boathouse-apron'), 'missing boathouse-apron pad (round-4 A2 T2)');
   for (let i = 0; i < 7; i += 1) assert.ok(padNames.includes(`lighthouse-terrace-${i}`), `missing lighthouse-terrace-${i}`);
   for (let i = 1; i <= 4; i += 1) assert.ok(padNames.includes(`westlookout-landing-${i}`), `missing westlookout-landing-${i}`);
   assert.ok(padNames.includes('lighthouse-mid-lower'), 'missing lighthouse-mid-lower');
@@ -396,6 +388,10 @@ test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) wit
     ['covehouse-outward-2', 'end', 'covehouse-turn-landing'],
     ['covehouse-lower-10', 'start', 'covehouse-turn-landing'],
     ['netrack-transition-2', 'start', 'netrack-platform'],
+    // Round-4 A2 (T2): the boathouse apron is a registered pad; both apron flights anchor on its
+    // south face, dead-normal, and jetty-head-2 anchors on the jetty-head landing's east face.
+    ['boathouse-landside', 'start', 'boathouse-apron'],
+    ['boathouse-jetty-connector', 'start', 'boathouse-apron'],
     ['boathouse-jetty-connector', 'end', 'jetty-head-landing'],
     ['jetty-head-2', 'start', 'jetty-head-landing'],
   ];
@@ -457,13 +453,6 @@ test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) wit
   for (const [stairName, side] of requiredEdgeAnchors) {
     assert.ok(anchored.some((a) => a.flight.name === stairName && a.side === side), `${stairName}/${side} is not detected as a pad anchor`);
   }
-  // The two boathouse-apron anchors (not a registered landing pad) are covered by the whitelist too.
-  for (const key of ['boathouse-landside/start', 'boathouse-jetty-connector/start']) {
-    const a = anchored.find((c) => c.key === key);
-    assert.ok(a && a.pad.name === 'boathouse-apron', `${key} must resolve to the boathouse apron`);
-    assert.ok(a.open, `${key} is whitelisted for stage A2 but its apron joint is closed (off ${a.off.toFixed(3)}m, slot ${a.gap.toFixed(3)}m)`);
-  }
-
   for (const flight of stairs) {
     for (const [label, x, y, z] of [
       ['start', flight.startX, flight.startY, flight.startZ],
@@ -567,7 +556,10 @@ test('two flights sharing a pad face fit side by side: face length, centre dista
   // The switchback landings that carry a same-face pair with both anchors on the face today, including the
   // round-4 A1 cottage-yard-landing foldback pad: its west face carries cottage-yard-transition-3 and
   // path-seg-10 side by side, so the face-length / centre-distance / core-gap rules apply to it as well.
+  // Round-4 A2: the boathouse apron's south face likewise carries boathouse-jetty-connector (along +0.5)
+  // and boathouse-landside (along +1.8) side by side, 1.30m centre-to-centre.
   const expectedPairs = [
+    'boathouse-apron/south',
     'cottage-yard-landing/west',
     'westlookout-landing-1/east',
     'westlookout-landing-2/west',
@@ -722,11 +714,16 @@ test('all landing platforms keep >=1.0m net landing face and no corner is deeply
     assert.ok(p.depth >= 1.0 - 1e-9, `${p.name}: depth ${p.depth} < 1.0m`);
     assert.ok(p.width * p.depth >= 1.0 - 1e-9, `${p.name}: net landing area ${p.width * p.depth} < 1.0m2`);
   }
+  // The boathouse apron is a piled deck set against the retained hillside, not a terrain landing:
+  // its uphill (north-east) corner terrain sits above deck level behind the rear/east retaining
+  // walls by design (measured aboveMaxCorner -1.78m), so only its centre clearance is asserted.
+  const retainedDeckPads = new Set(['boathouse-apron']);
   for (const p of pads) {
     assert.ok(
       p.aboveCenter >= 0.02,
       `${p.name}: top ${p.topY.toFixed(2)} vs center terrain ${p.centerGround.toFixed(2)} (buried ${(-p.aboveCenter).toFixed(2)}m)`,
     );
+    if (retainedDeckPads.has(p.name)) continue;
     assert.ok(
       p.aboveMaxCorner >= -0.05,
       `${p.name}: uphill corner buried by ${(-p.aboveMaxCorner).toFixed(2)}m (top ${p.topY.toFixed(2)}, max corner ground ${p.maxGround.toFixed(2)})`,
@@ -949,18 +946,18 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 20, pads: 25, props: 20 });
+  assert.deepEqual(before, { stairs: 20, pads: 26, props: 20 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
   assert.equal(rebuilt.stairs.length, 20);
-  assert.equal(rebuilt.pads.length, 25);
+  assert.equal(rebuilt.pads.length, 26);
   assert.equal(rebuilt.props.length, 20);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
   assert.equal(getSceneGeometryLog().stairs.length, 20);
-  assert.equal(getSceneGeometryLog().pads.length, 25);
+  assert.equal(getSceneGeometryLog().pads.length, 26);
 });
 
 test('computeRenderPixelRatio enables 0.78x internal scaling at DPR=1 while keeping maxDpr ceilings', () => {

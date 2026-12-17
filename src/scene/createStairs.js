@@ -49,6 +49,107 @@ export function recordSceneStructure(name, spec) {
 }
 
 /**
+ * Records an existing mesh (or group) as a landing pad in `geometryLog.pads`, for decks that are
+ * built directly (not via `createLandingPad`) but still host pad-anchored flights — e.g. the
+ * boathouse apron. Terrain sampling matches `createLandingPad` (centre + 4 corners).
+ */
+export function recordScenePad({ name, x, z, topY, width = 1.4, depth = 1.3, yaw = 0, bottomY = null }) {
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const centerGround = getIslandHeight(x, z);
+  let minGround = centerGround;
+  let maxGround = centerGround;
+  for (const sx of [-hw, hw]) {
+    for (const sz of [-hd, hd]) {
+      const wx = x + sx * cosY + sz * sinY;
+      const wz = z - sx * sinY + sz * cosY;
+      const gh = getIslandHeight(wx, wz);
+      if (gh < minGround) minGround = gh;
+      if (gh > maxGround) maxGround = gh;
+    }
+  }
+  const entry = {
+    name,
+    x,
+    z,
+    topY,
+    width,
+    depth,
+    yaw,
+    bottomY: bottomY ?? minGround - 0.35,
+    centerGround,
+    minGround,
+    maxGround,
+    aboveCenter: topY - centerGround,
+    aboveMaxCorner: topY - maxGround,
+  };
+  sceneGeometryLog.pads.push(entry);
+  return entry;
+}
+
+/**
+ * Derives a structure record from a real mesh's world matrix + geometry bounding box (footprint
+ * centre, width/depth, yaw, plus world top/bottom). For groups, falls back to the world AABB.
+ * Lets scene tests check stairs against the meshes that actually exist, not hand-written rects.
+ */
+export function recordSceneStructureFromMesh(name, mesh, { category = 'mesh' } = {}) {
+  mesh.updateWorldMatrix(true, false);
+  const bb = new THREE.Box3().setFromObject(mesh);
+  const center = new THREE.Vector3();
+  bb.getCenter(center);
+  let x;
+  let z;
+  let width;
+  let depth;
+  let yaw;
+  if (mesh.geometry) {
+    const geo = mesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const size = new THREE.Vector3();
+    geo.boundingBox.getSize(size);
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    mesh.matrixWorld.decompose(pos, quat, scl);
+    x = pos.x;
+    z = pos.z;
+    width = Math.abs(size.x * scl.x);
+    depth = Math.abs(size.z * scl.z);
+    const e = mesh.matrixWorld.elements;
+    const xLen = Math.hypot(e[0], e[1], e[2]) || 1;
+    // Local +X axis in world = (cos yaw, 0, -sin yaw) for a Y-rotated object.
+    yaw = Math.atan2(-e[2] / xLen, e[0] / xLen);
+  } else {
+    const size = new THREE.Vector3();
+    bb.getSize(size);
+    x = center.x;
+    z = center.z;
+    width = size.x;
+    depth = size.z;
+    const e = mesh.matrixWorld.elements;
+    const xLen = Math.hypot(e[0], e[1], e[2]) || 1;
+    yaw = Math.atan2(-e[2] / xLen, e[0] / xLen);
+  }
+  const entry = {
+    name,
+    shape: 'rect',
+    category,
+    meshDerived: true,
+    x,
+    z,
+    width,
+    depth,
+    yaw,
+    topY: bb.max.y,
+    bottomY: bb.min.y,
+  };
+  sceneGeometryLog.structures.push(entry);
+  return entry;
+}
+
+/**
  * Records a guardrail post or span (e.g. jetty rope railing) for clearance assertions.
  */
 export function recordSceneRailing(name, spec) {

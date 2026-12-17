@@ -29,9 +29,11 @@ import {
   getPadEdgePoint,
   getPadFacePoint,
   getPadTopY,
+  recordScenePad,
   recordSceneProp,
   recordSceneRailing,
   recordSceneStructure,
+  recordSceneStructureFromMesh,
   resetSceneGeometryLog,
   resolvePadAnchoredEndpoints,
 } from './createStairs.js';
@@ -1820,15 +1822,10 @@ export function createArchitecture(textures, disposables) {
   const sinJ = Math.sin(jYaw);
   const jDeckY = 1.35;
   const jDeckTopY = jDeckY + 0.05;
-  const jettyHeadPad = {
-    name: 'jetty-head-landing',
-    x: jStart.x + (0.35) * cosJ + 1.95 * sinJ,
-    z: jStart.z - (0.35) * sinJ + 1.95 * cosJ,
-    topY: jDeckTopY - 0.02,
-    width: 1.2,
-    depth: 1.0,
-    yaw: 0.25,
-  };
+  // Round-4 A2: the jetty-head landing pad is re-seated in the plankless bay at the deck root,
+  // yawed with the boathouse so the connector leaves the apron's south face dead-normal and
+  // jetty-head-2 leaves its east face dead-normal onto the beach east of the deck. It is defined
+  // next to the apron pad below (needs the boathouse world matrix).
 
   // ---- 3A. Boat Repair & Gear Shed (Plan B: compact workshop + outdoor 3m tender on sawhorses + 1.4m slipway) ----
   const bhPos = LANDMARKS.boathouse;
@@ -1997,6 +1994,12 @@ export function createArchitecture(textures, disposables) {
   // Boat Repair Shed Plan B:
   // 1) Dedicated 1.4m-wide timber launching slipway descending from seaward apron edge into lagoon water
   boathouse.updateMatrixWorld(true);
+  // Round-4 A2 (T5): register the real retaining-wall / body / apron meshes so stair-vs-structure
+  // checks run against actual geometry, not hand-written rects.
+  recordSceneStructureFromMesh('boathouse-retaining-east', bhRetainSide, { category: 'retaining-wall' });
+  recordSceneStructureFromMesh('boathouse-retaining-rear', bhRetainRear, { category: 'retaining-wall' });
+  recordSceneStructureFromMesh('boathouse-body-mesh', bhBody, { category: 'building' });
+  recordSceneStructureFromMesh('boathouse-apron-mesh', bhApron, { category: 'deck' });
   const slipTopW = new THREE.Vector3(-1.35, bhDeckY + 0.08, 1.25).applyMatrix4(boathouse.matrixWorld);
   const slipBotW = new THREE.Vector3(-1.35, bhDeckY - 2.35, 9.25).applyMatrix4(boathouse.matrixWorld);
   const slipDx = slipBotW.x - slipTopW.x;
@@ -2010,12 +2013,14 @@ export function createArchitecture(textures, disposables) {
   slipGroup.rotation.order = 'YXZ';
   slipGroup.rotation.y = slipYaw;
   slipGroup.rotation.x = slipPitch;
+  const slipMeshes = [];
   for (const sx of [-0.62, 0.62]) {
     const rail = new THREE.Mesh(geos.unitBox, mats.darkWood);
     rail.scale.set(0.16, 0.20, slipLen);
     rail.position.set(sx, 0, 0);
     rail.castShadow = true;
     slipGroup.add(rail);
+    slipMeshes.push(rail);
   }
   const sleeperCount = 12;
   for (let s = 0; s < sleeperCount; s += 1) {
@@ -2025,8 +2030,10 @@ export function createArchitecture(textures, disposables) {
     sleeper.position.set(0, 0.06, t * slipLen);
     sleeper.receiveShadow = true;
     slipGroup.add(sleeper);
+    slipMeshes.push(sleeper);
   }
   group.add(slipGroup);
+  slipMeshes.forEach((m, i) => recordSceneStructureFromMesh(`boathouse-slipway-${i}`, m, { category: 'slipway' }));
 
   // 2) 3.0m small wooden repair tender resting on timber sawhorses beside shed apron
   const tenderSpotX = -15.35;
@@ -2058,6 +2065,7 @@ export function createArchitecture(textures, disposables) {
   repairTender.position.set(tenderSpotX, tenderGroundY + 0.50, tenderSpotZ);
   repairTender.rotation.y = boathouse.rotation.y;
   group.add(repairTender);
+  recordSceneStructureFromMesh('boathouse-tender', repairTender, { category: 'boat' });
 
   const bhBodyW = new THREE.Vector3(-0.25, 0, -0.45).applyMatrix4(boathouse.matrixWorld);
   recordSceneStructure('boathouse-body', {
@@ -2088,34 +2096,51 @@ export function createArchitecture(textures, disposables) {
     depth: bhApronPad.depth,
     yaw: bhApronPad.yaw,
   });
+  // Round-4 A2 (P0-1/T2): the apron is a registered landing pad so both apron flights are
+  // pad-anchored endpoints (on-face, closed joints) like every other flight.
+  recordScenePad({ ...bhApronPad, bottomY: boathouse.position.y + bhDeckY - 0.12 });
+  // Jetty-head landing: stone pad in the plankless bay at the deck root, yawed with the boathouse
+  // (local centre (0.5, 4.0)) so the connector arrives dead-normal on its north face and
+  // jetty-head-2 leaves dead-normal on its east face. Top sits 0.02 below deck top.
+  const jhPadW = new THREE.Vector3(0.5, 0, 4.0).applyMatrix4(boathouse.matrixWorld);
+  const jettyHeadPad = {
+    name: 'jetty-head-landing',
+    x: jhPadW.x,
+    z: jhPadW.z,
+    topY: jDeckTopY - 0.02,
+    width: 1.2,
+    depth: 1.0,
+    yaw: boathouse.rotation.y,
+  };
 
-  // 3) Landside stone staircase anchored on apron east face down to clear gravel approach (-10.8, 17.0).
-  const bhLandEndX = -10.8;
-  const bhLandEndZ = 17.0;
-  // Apron end relaxed (owner stage A2, P0-1: the landside stair is cut off by the east retaining wall).
+  // 3) Landside stone staircase from the apron SOUTH face (east lane at local x=1.8, clear of the
+  //    slipway at x=-1.35 and the tender at x=-2.33) dead-normal down to the beach flat south-east
+  //    of the apron. The east face is unusable (retaining wall + rising hillside) and the west
+  //    face buries treads >0.30m against the north-west slope (measured, round-4 A2), so the
+  //    south-east lane is the only compliant route; it stays south of the retaining
+  //    wall's south end (local z=1.1 < apron south face z=1.275).
+  const bhLandFootW = new THREE.Vector3(1.8, 0, 2.75).applyMatrix4(boathouse.matrixWorld);
   const bhLandAnchors = resolvePadAnchoredEndpoints(
-    { pad: bhApronPad, side: 'east', along: -0.15, relaxed: true },
-    { x: bhLandEndX, z: bhLandEndZ, y: getIslandHeight(bhLandEndX, bhLandEndZ) },
-    1.25,
+    { pad: bhApronPad, side: 'south', along: 1.8 },
+    { x: bhLandFootW.x, z: bhLandFootW.z, y: getIslandHeight(bhLandFootW.x, bhLandFootW.z) },
+    1.15,
     { name: 'boathouse-landside' },
   );
   createStoneStairFlight(group, {
     name: 'boathouse-landside',
     ...bhLandAnchors,
-    width: 1.25,
+    width: 1.15,
     mats,
     geos,
-    sideWalls: true,
-    railLeft: true,
-    railRight: false,
+    sideWalls: false,
   });
 
-  // 4) Unobstructed 4-step timber connector from apron south face onto the jetty-head landing
-  //    (north face), leaving the east lane free for the jetty-head stair down to the beach.
-  // Both ends relaxed (owner stage A2: apron P0-1 + jetty-head landing P1-5).
+  // 4) Timber connector from apron south face (west lane at local x=0.5, 1.30m centre-to-centre
+  //    from the landside lane) onto the jetty-head landing north face, dead-normal both ends.
+  //    It descends across the plankless bay at the deck root (Section 4), never under deck planks.
   const bhJettyAnchors = resolvePadAnchoredEndpoints(
-    { pad: bhApronPad, side: 'south', along: 0.45, relaxed: true },
-    { pad: jettyHeadPad, side: 'north', along: -0.45, relaxed: true },
+    { pad: bhApronPad, side: 'south', along: 0.5 },
+    { pad: jettyHeadPad, side: 'north', along: 0 },
     1.15,
     { name: 'boathouse-jetty-connector' },
   );
@@ -3438,7 +3463,7 @@ export function createArchitecture(textures, disposables) {
   const trailLampSpecs = [
     { x: 0.1, z: 21.8, yaw: 0.6 },   // East bank / bridge approach
     { x: -10.9, z: 18.2, yaw: 0.4 }, // Boathouse / jetty junction
-    { x: -11.8, z: 18.7, yaw: 2.8 }, // Boathouse beach approach
+    { x: -10.63, z: 17.3, yaw: 2.8 }, // Boathouse beach approach (round-4 A2: moved east clear of the new landside lane)
     { x: -0.4, z: 23.6, yaw: 3.1 },  // East-bank stair landing
     { x: 2.5, z: 17.5, yaw: 0.2 },   // Campfire trail junction
     { x: 8.4, z: 19.2, yaw: 0.8 },   // Fisher House / village branch
@@ -3495,6 +3520,11 @@ export function createArchitecture(textures, disposables) {
   jetty.position.set(jStart.x, 0, jStart.z);
   jetty.rotation.y = jYaw;
   group.add(jetty);
+  // Round-4 A2 (P1-5/P2-2): plankless bay at the deck root (jetty-local z < bayEndZ). The stone
+  // jetty-head landing and both descending flights (connector from the apron, jetty-head-2 east
+  // side-exit to the beach) sit grounded in this bay on the beach, so no tread is ever under a
+  // plank, stringer, curb or piling. Planked deck begins at bayEndZ; tests read it from here.
+  const bayEndZ = 2.3;
   recordSceneStructure('jetty-deck', {
     shape: 'rect',
     category: 'deck',
@@ -3503,10 +3533,11 @@ export function createArchitecture(textures, disposables) {
     width: 2.58,
     depth: jLen,
     yaw: jYaw,
+    bayEndZ,
   });
 
-  // Jetty head transition landing seated inside jetty plank width + 2 stone steps down to
-  // the beach path node (FOOTPATH_POINTS[0] = -11.95, 20.1, H≈0.96).
+  // Jetty-head transition landing in the bay + stone steps east face down to the beach path node
+  // (FOOTPATH_POINTS[0] = -10.14, 20.19, H≈0.72; east of the deck, clear of its projection).
   createLandingPad(group, {
     ...jettyHeadPad,
     mat: mats.masonry,
@@ -3515,11 +3546,10 @@ export function createArchitecture(textures, disposables) {
   });
   const jettyStepTargetX = FOOTPATH_POINTS[0].x;
   const jettyStepTargetZ = FOOTPATH_POINTS[0].z;
-  // Jetty-head end relaxed (owner stage A2, P1-5: the whole jetty-head area is re-seated there).
   const jettyStepAnchors = resolvePadAnchoredEndpoints(
-    { pad: jettyHeadPad, side: 'south', along: 0.2, relaxed: true },
+    { pad: jettyHeadPad, side: 'east', along: 0 },
     { x: jettyStepTargetX, z: jettyStepTargetZ, y: getIslandHeight(jettyStepTargetX, jettyStepTargetZ) },
-    1.25,
+    1.0,
     { name: 'jetty-head-2' },
   );
   createStoneStairFlight(group, {
@@ -3531,21 +3561,23 @@ export function createArchitecture(textures, disposables) {
     sideWalls: false,
   });
 
-  // Longitudinal stringers
-  const jBeamGeo = ensureUv1(new THREE.BoxGeometry(0.18, 0.24, jLen));
+  // Longitudinal stringers (start at the bay end so they never cross the landing/bay steps)
+  const jBeamGeo = ensureUv1(new THREE.BoxGeometry(0.18, 0.24, jLen - bayEndZ));
   for (const bx of [-0.98, 0, 0.98]) {
     const bm = new THREE.Mesh(jBeamGeo, mats.darkWood);
-    bm.position.set(bx, jDeckY - 0.15, jLen * 0.5);
+    bm.position.set(bx, jDeckY - 0.15, bayEndZ + (jLen - bayEndZ) * 0.5);
     jetty.add(bm);
+    recordSceneStructureFromMesh(`jetty-stringer-${bx}`, bm, { category: 'jetty-timber' });
   }
   disposables.push(jBeamGeo);
 
   // Per-piling custom length computed from exact seabed depth (eliminates all 5/12 floating deep-water pilings!)
+  // Round-4 A2: first pair starts past the bay (z >= bayEndZ + 0.2) so no piling top pierces the bay steps.
   const rngJet = createRng(5128);
   const shallowPilingDecals = [];
   const pilingPairs = 6;
   for (let i = 0; i < pilingPairs; i += 1) {
-    const zLocal = (i / (pilingPairs - 1)) * (jLen - 0.6) + 0.3;
+    const zLocal = bayEndZ + 0.2 + (i / (pilingPairs - 1)) * (jLen - 0.6 - bayEndZ - 0.2);
     for (const side of [-1.14, 1.14]) {
       const wx = jStart.x + side * cosJ + zLocal * sinJ;
       const wz = jStart.z - side * sinJ + zLocal * cosJ;
@@ -3559,6 +3591,7 @@ export function createArchitecture(textures, disposables) {
       piling.castShadow = true;
       piling.receiveShadow = true;
       jetty.add(piling);
+      recordSceneStructureFromMesh(`jetty-piling-${i}-${side}`, piling, { category: 'jetty-timber' });
 
       if (seabedY > -0.1) {
         shallowPilingDecals.push({ x: wx, z: wz, rx: 0.48, rz: 0.48, yOffset: 0.035 });
@@ -3579,22 +3612,29 @@ export function createArchitecture(textures, disposables) {
   disposables.push(jPlankGeo);
   const plankCount = Math.floor(jLen / 0.45);
   for (let i = 0; i < plankCount; i += 1) {
+    const pz = i * 0.45 + 0.22;
+    if (pz < bayEndZ) continue; // plankless bay at the root (round-4 A2)
     const p = new THREE.Mesh(jPlankGeo, i % 3 === 0 ? mats.wood : mats.plankLight);
-    p.position.set((rngJet() - 0.5) * 0.05, jDeckY + (rngJet() - 0.5) * 0.024, i * 0.45 + 0.22);
+    p.position.set((rngJet() - 0.5) * 0.05, jDeckY + (rngJet() - 0.5) * 0.024, pz);
     p.rotation.y = (rngJet() - 0.5) * 0.025;
     p.castShadow = true;
     p.receiveShadow = true;
     jetty.add(p);
+    recordSceneStructureFromMesh(`jetty-plank-${i}`, p, { category: 'jetty-timber' });
   }
 
-  // West-side 0.12m timber toe curb along mooring edge (leaves clear gap at boarding ladder z = jLen - 3.2)
+  // West-side 0.12m timber toe curb along mooring edge (leaves clear gap at boarding ladder z = jLen - 3.2);
+  // the long run starts at the bay end (round-4 A2) so it never crosses the bay steps.
+  const westCurbALen = jLen - 4.4 - (bayEndZ - 0.15);
   const westCurbA = new THREE.Mesh(geos.unitBox, mats.darkWood);
-  westCurbA.scale.set(0.11, 0.12, jLen - 4.4);
-  westCurbA.position.set(-1.22, jDeckTopY + 0.06, (jLen - 4.4) * 0.5 + 0.15);
+  westCurbA.scale.set(0.11, 0.12, westCurbALen);
+  westCurbA.position.set(-1.22, jDeckTopY + 0.06, bayEndZ + westCurbALen * 0.5);
   const westCurbB = new THREE.Mesh(geos.unitBox, mats.darkWood);
   westCurbB.scale.set(0.11, 0.12, 2.1);
   westCurbB.position.set(-1.22, jDeckTopY + 0.06, jLen - 1.15);
   jetty.add(westCurbA, westCurbB);
+  recordSceneStructureFromMesh('jetty-curb-west-a', westCurbA, { category: 'jetty-timber' });
+  recordSceneStructureFromMesh('jetty-curb-west-b', westCurbB, { category: 'jetty-timber' });
 
   // Compliant 1.05m east-side rope railing starting past jetty-head-landing (z>=2.65) so walkway stays clear
   const ropeTopPts = [];
