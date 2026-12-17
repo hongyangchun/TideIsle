@@ -3620,6 +3620,40 @@ export function createArchitecture(textures, disposables) {
     recordSceneSlab('campfire-branch', sx, sz, 0.76, 0.64, st.rotation.y);
   }
 
+  // Round-4 B (P2-7): stone slab link across the unpaved gap between the main path west end
+  // (FOOTPATH_POINTS[0] (-10.82,19.31)) and the west-lookout branch foot
+  // (BRANCH_FOOTPATHS.westLookout[0] (-16.8,19.3), the westlookout-01 start) — 5.98m of bare
+  // beach with no paving. Slab centres run (-12.35,19.45) -> (-16.25,19.30) on the flat shelf
+  // (terrain 1.17-1.28); the strip stops east short of jetty-head-2's treads and west short of
+  // westlookout-01's first tread, and every candidate is tread-checked (T10 guard above).
+  {
+    const westLinkA = { x: -12.35, z: 19.45 };
+    const westLinkB = { x: -16.25, z: 19.3 };
+    const westLinkSteps = 7;
+    const westLinkYaw = Math.atan2(westLinkB.x - westLinkA.x, westLinkB.z - westLinkA.z);
+    for (let s = 0; s < westLinkSteps; s += 1) {
+      const t = (s + 0.5) / westLinkSteps;
+      const sx = lerp(westLinkA.x, westLinkB.x, t);
+      const sz = lerp(westLinkA.z, westLinkB.z, t);
+      const sy = getIslandHeight(sx, sz);
+      const w = lerp(0.95, 1.18, rngPath());
+      const d = lerp(0.46, 0.58, rngPath());
+      const slabYaw = westLinkYaw + (rngPath() - 0.5) * 0.08;
+      if (slabHitsBuiltTread(sx, sz, w, d, slabYaw)) continue;
+      const nrm = getIslandNormal(sx, sz, 0.5);
+      const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+      slab.scale.set(w, 0.18, d);
+      slab.position.set(sx, sy - 0.05, sz);
+      slab.rotation.order = 'YXZ';
+      slab.rotation.y = slabYaw;
+      const slopePitch = Math.atan2(-(nrm[0] * Math.sin(westLinkYaw) + nrm[2] * Math.cos(westLinkYaw)), Math.max(nrm[1], 0.25));
+      slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
+      slab.receiveShadow = true;
+      group.add(slab);
+      recordSceneSlab('west-branch-link', sx, sz, w, d, slabYaw);
+    }
+  }
+
   // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline and clear of all architecture
   const trailLampSpecs = [
     { x: 0.1, z: 21.8, yaw: 0.6 },   // East bank / bridge approach
@@ -3638,8 +3672,16 @@ export function createArchitecture(textures, disposables) {
 
   // Wooden directional trail signposts at the 3 major junctions
   createWoodenSignpost(group, {
-    x: -17.5,
-    z: 17.9,
+    // Round-4 B (P2-4): moved to the mudflat south of the bridge west landing, at the junction
+    // of the bridge, the main path west end and the west-branch slab link (P2-7). The old spot
+    // (-17.5,17.9) sat 0.30m from westlookout-landing-2's high stone base with one board piercing
+    // it by 0.020m and was pinched between the base and the boathouse roof; every dry alternative
+    // on the west beach is inside the apron/tender/slipway/jetty-deck rects (grid-measured
+    // round-4 B), so the post stands here on the creek-mouth flat (terrain 0.25) clear of the
+    // west abutment (0.62m out on its south face axis) and the jetty deck band (0.65m out on its
+    // east axis), ~8m from landing-2 across the beach.
+    x: -11.05,
+    z: 21.65,
     boards: [
       { yaw: 0.5, label: 'Jetty', arrow: '>' },
       { yaw: -2.2, label: 'West Lookout', arrow: '<' },
