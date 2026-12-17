@@ -280,9 +280,10 @@ export const FOOTPATH_POINTS = Object.freeze([
 export const BRANCH_FOOTPATHS = Object.freeze({
   westLookout: Object.freeze([
     Object.freeze({ x: -16.8, z: 19.3, width: 1.15 }),
-    Object.freeze({ x: -22.6, z: 18.9, width: 1.15 }), // Landing L1 (east-face turn)
-    Object.freeze({ x: -18.5, z: 17.0, width: 1.15 }), // Landing L2 (west-face turn)
-    Object.freeze({ x: -23.4, z: 15.2, width: 1.15 }), // Landing L3 -> deck west entry
+    Object.freeze({ x: -23.0, z: 18.465, width: 1.15 }), // Landing L1 (west crest, east-face switchback)
+    Object.freeze({ x: -18.5, z: 16.795, width: 1.15 }), // Landing L2 (east bench, west-face switchback)
+    Object.freeze({ x: -23.4, z: 15.125, width: 1.15 }), // Landing L3 (west crest, east-face switchback)
+    Object.freeze({ x: -18.825, z: 14.29, width: 1.15 }), // Landing L4 -> deck west entry
   ]),
   campfire: Object.freeze([
     Object.freeze({ x: 2.8, z: 18.6, width: 1.05 }),

@@ -193,9 +193,9 @@ test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs
   assert.ok(tooSteep.requiredRun > 2.5);
 });
 
-test('scene inventory is exact: 20 stair flights, 23 landing pads and documented step counts', () => {
+test('scene inventory is exact: 20 stair flights, 24 landing pads and documented step counts', () => {
   assert.equal(stairs.length, 20, `expected exactly 20 stair flights, got ${stairs.length}`);
-  assert.equal(pads.length, 23, `expected exactly 23 landing pads, got ${pads.length}`);
+  assert.equal(pads.length, 24, `expected exactly 24 landing pads, got ${pads.length}`);
 
   const expectedCounts = {
     'lighthouse-upper': 3,
@@ -208,10 +208,10 @@ test('scene inventory is exact: 20 stair flights, 23 landing pads and documented
     'covehouse-outward-2': 2,
     'covehouse-lower-10': 10,
     'netrack-transition-2': 2,
-    'westlookout-01': 16,
-    'westlookout-02': 9,
-    'westlookout-03': 5,
-    'westlookout-04': 8,
+    'westlookout-01': 19,
+    'westlookout-02': 8,
+    'westlookout-03': 3,
+    'westlookout-04': 6,
     'path-seg-3': 5,
     'path-seg-7': 9,
     'path-seg-9': 7,
@@ -227,13 +227,13 @@ test('scene inventory is exact: 20 stair flights, 23 landing pads and documented
     assert.equal(flight.steps.length, count, `${name}: recorded step count mismatch`);
   }
   assert.equal(stairs.filter((s) => s.name === 'lighthouse-upper' || s.name === 'lighthouse-lower').reduce((sum, s) => sum + s.stepCount, 0), 20);
-  assert.equal(stairs.filter((s) => s.name.startsWith('westlookout-')).reduce((sum, s) => sum + s.stepCount, 0), 38);
+  assert.equal(stairs.filter((s) => s.name.startsWith('westlookout-')).reduce((sum, s) => sum + s.stepCount, 0), 36);
   assert.equal(stairs.find((s) => s.name === 'fisherhouse-veranda').stepCount, 13);
 
   const padNames = pads.map((p) => p.name).sort();
-  assert.equal(new Set(padNames).size, 23, 'pad names must be unique');
+  assert.equal(new Set(padNames).size, 24, 'pad names must be unique');
   for (let i = 0; i < 7; i += 1) assert.ok(padNames.includes(`lighthouse-terrace-${i}`), `missing lighthouse-terrace-${i}`);
-  for (let i = 1; i <= 3; i += 1) assert.ok(padNames.includes(`westlookout-landing-${i}`), `missing westlookout-landing-${i}`);
+  for (let i = 1; i <= 4; i += 1) assert.ok(padNames.includes(`westlookout-landing-${i}`), `missing westlookout-landing-${i}`);
 });
 
 test('all scene stair flights satisfy rise 0.14-0.19m, tread >=0.28m and never bury into terrain', () => {
@@ -274,6 +274,7 @@ test('every flight endpoint sits on its recorded landing pad face at pad-top hei
     ['westlookout-03', 'start', 'westlookout-landing-2'],
     ['westlookout-03', 'end', 'westlookout-landing-3'],
     ['westlookout-04', 'start', 'westlookout-landing-3'],
+    ['westlookout-04', 'end', 'westlookout-landing-4'],
     ['path-seg-3', 'end', 'path-landing-4'],
     ['path-seg-7', 'end', 'village-square'],
     ['path-seg-9', 'end', 'path-node-10'],
@@ -408,6 +409,7 @@ test('all landing platforms keep >=1.0m net landing face and no corner is deeply
     'westlookout-landing-1',
     'westlookout-landing-2',
     'westlookout-landing-3',
+    'westlookout-landing-4',
     'path-landing-4',
   ]) {
     const p = byName[name];
@@ -618,18 +620,18 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 20, pads: 23, props: 20 });
+  assert.deepEqual(before, { stairs: 20, pads: 24, props: 20 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
   assert.equal(rebuilt.stairs.length, 20);
-  assert.equal(rebuilt.pads.length, 23);
+  assert.equal(rebuilt.pads.length, 24);
   assert.equal(rebuilt.props.length, 20);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
   assert.equal(getSceneGeometryLog().stairs.length, 20);
-  assert.equal(getSceneGeometryLog().pads.length, 23);
+  assert.equal(getSceneGeometryLog().pads.length, 24);
 });
 
 test('computeRenderPixelRatio enables 0.78x internal scaling at DPR=1 while keeping maxDpr ceilings', () => {

@@ -3036,46 +3036,109 @@ export function createArchitecture(textures, disposables) {
   scopeTube.position.set(scopeX, scopeCenterY, scopeZ + 0.06);
   lookout.add(scopeTube);
 
+  // Deck lamp post sits 0.30m inboard of the west edge so the deck-entry landing (wrapping the deck's SW
+  // corner) never ends up under its base.
+  const wlLampPostX = -1.38;
   const wlLampPost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
   wlLampPost.scale.set(0.065, 2.35, 0.065);
-  wlLampPost.position.set(-1.68, wlDeckTopLocalY + 1.18, 1.40);
+  wlLampPost.position.set(wlLampPostX, wlDeckTopLocalY + 1.18, 1.40);
   lookout.add(wlLampPost);
-  addHangingLantern(lookout, -1.68, wlDeckTopLocalY + 2.22, 1.56, mats, geos);
+  addHangingLantern(lookout, wlLampPostX, wlDeckTopLocalY + 2.22, 1.56, mats, geos);
 
-  // Edge-anchored 4-flight switchback staircase to the West Bluff Lookout (3 landings).
-  // Every flight departs/arrives near-perpendicular to its pad face so no tread clips a pad corner,
-  // and consecutive flight bands run 1.8-2.0m apart with zero core-rectangle intersections.
-  // P0 (-16.8,19.3) -> L1 (-22.6,18.9) -> L2 (-18.5,17.0) -> L3 (-23.4,15.2) -> deck west entry
+  // Edge-anchored 4-flight switchback staircase to the West Bluff Lookout: 3 switchback landings + 1 deck-entry
+  // landing. Every flight runs dead along world X and meets every pad face exactly on its normal (zero corner
+  // clip, zero off-face slot). Flight bands are wlBandGap apart centre-to-centre, so both flights of a same-face
+  // pair sit fully on the face (0.075m end margins) and their cheek walls / railings never touch.
+  // P0 (-16.8,19.3) -> L1 (west crest) -> L2 (east bench) -> L3 (west crest) -> L4 (deck west entry).
   lookout.updateMatrixWorld(true);
-  const wlEntryW = new THREE.Vector3(-1.84, wlDeckTopLocalY, -1.28).applyMatrix4(lookout.matrixWorld);
   const wlP0 = {
     x: BRANCH_FOOTPATHS.westLookout[0].x,
     z: BRANCH_FOOTPATHS.westLookout[0].z,
     y: getIslandHeight(BRANCH_FOOTPATHS.westLookout[0].x, BRANCH_FOOTPATHS.westLookout[0].z),
     isPad: false,
   };
+  const wlFlightW = 1.18;
+  const wlBandGap = 1.67;
+  const wlLandingD = wlBandGap + wlFlightW + 0.15;
+  const wlBandZ = [wlP0.z, wlP0.z - wlBandGap, wlP0.z - 2 * wlBandGap, wlP0.z - 3 * wlBandGap];
+  const wlHalfGap = wlBandGap * 0.5;
+  const wlL1 = { x: -23.0, z: (wlBandZ[0] + wlBandZ[1]) * 0.5 };
+  const wlL2 = { x: -18.5, z: (wlBandZ[1] + wlBandZ[2]) * 0.5 };
+  const wlL3 = { x: -23.4, z: (wlBandZ[2] + wlBandZ[3]) * 0.5 };
+  // L2 takes the lowest terrain-legal top (0.05 above its highest corner) so the east-bench pair stays
+  // ergonomic; L3 sits exactly three risers above L2.
+  const wlL2Top = getPadTopY(wlL2.x, wlL2.z, 1.4, wlLandingD, 0, 0.05);
   const wlLandingSpecs = [
-    { x: -22.6, z: 18.9, w: 1.5, d: 2.2, raise: 0, startSide: 'east', startAlong: 0.9, endSide: 'east', endAlong: -0.9 },
-    { x: -18.5, z: 17.0, w: 1.4, d: 2.6, raise: 0, startSide: 'west', startAlong: 1.0, endSide: 'west', endAlong: -1.0 },
-    { x: -23.4, z: 15.2, w: 1.5, d: 2.0, raise: 0, startSide: 'east', startAlong: 0.8, endSide: 'east', endAlong: -0.8 },
+    {
+      name: 'westlookout-landing-1',
+      x: wlL1.x,
+      z: wlL1.z,
+      w: 1.5,
+      d: wlLandingD,
+      topY: getPadTopY(wlL1.x, wlL1.z, 1.5, wlLandingD, 0, 0.12),
+      yaw: 0,
+      arriveSide: 'east',
+      arriveAlong: wlHalfGap,
+      departSide: 'east',
+      departAlong: -wlHalfGap,
+    },
+    {
+      name: 'westlookout-landing-2',
+      x: wlL2.x,
+      z: wlL2.z,
+      w: 1.4,
+      d: wlLandingD,
+      topY: wlL2Top,
+      yaw: 0,
+      arriveSide: 'west',
+      arriveAlong: wlHalfGap,
+      departSide: 'west',
+      departAlong: -wlHalfGap,
+    },
+    {
+      name: 'westlookout-landing-3',
+      x: wlL3.x,
+      z: wlL3.z,
+      w: 1.5,
+      d: wlLandingD,
+      topY: wlL2Top + 3 * ARCH_METRICS.RISER,
+      yaw: 0,
+      arriveSide: 'east',
+      arriveAlong: wlHalfGap,
+      departSide: 'east',
+      departAlong: -wlHalfGap,
+    },
   ];
-  const wlLandings = wlLandingSpecs.map((p, i) => {
-    const autoTop = getPadTopY(p.x, p.z, p.w, p.d, p.yaw, 0.12);
-    return {
-      name: `westlookout-landing-${i + 1}`,
-      x: p.x,
-      z: p.z,
-      topY: autoTop + p.raise,
-      width: p.w,
-      depth: p.d,
-      yaw: p.yaw,
-      isPad: true,
-      startSide: p.startSide,
-      startAlong: p.startAlong ?? 0,
-      endSide: p.endSide,
-      endAlong: p.endAlong ?? 0,
-    };
+  // L4: deck-entry landing on the flight-04 band. It butts against L2's south end and its east half runs
+  // under the deck boards (top 0.02 below the deck) so the oblique deck edge is crossed on masonry, never
+  // across an open wedge.
+  const wlL4WestX = -19.55;
+  const wlL4EastX = -18.1;
+  wlLandingSpecs.push({
+    name: 'westlookout-landing-4',
+    x: (wlL4WestX + wlL4EastX) * 0.5,
+    z: wlBandZ[3],
+    w: wlL4EastX - wlL4WestX,
+    d: 2 * (wlL2.z - wlLandingD * 0.5 - wlBandZ[3]),
+    topY: wlDeckTopWorldY - 0.02,
+    yaw: 0,
+    arriveSide: 'west',
+    arriveAlong: 0,
   });
+  const wlLandings = wlLandingSpecs.map((p) => ({
+    name: p.name,
+    x: p.x,
+    z: p.z,
+    topY: p.topY,
+    width: p.w,
+    depth: p.d,
+    yaw: p.yaw,
+    isPad: true,
+    arriveSide: p.arriveSide,
+    arriveAlong: p.arriveAlong ?? 0,
+    departSide: p.departSide,
+    departAlong: p.departAlong ?? 0,
+  }));
   for (const pad of wlLandings) {
     createLandingPad(group, {
       name: pad.name,
@@ -3095,16 +3158,16 @@ export function createArchitecture(textures, disposables) {
   const wlFlightNames = ['westlookout-01', 'westlookout-02', 'westlookout-03', 'westlookout-04'];
   for (let f = 0; f < 4; f += 1) {
     const a = wlNodes[f];
-    const b = f === 3 ? { x: wlEntryW.x, z: wlEntryW.z, y: wlDeckTopWorldY, isPad: false } : wlNodes[f + 1];
+    const b = wlNodes[f + 1];
     const anchors = resolvePadAnchoredEndpoints(
-      a.isPad ? { pad: a, side: a.endSide, along: a.endAlong } : { x: a.x, z: a.z, y: a.y },
-      b.isPad ? { pad: b, side: b.startSide, along: b.startAlong } : { x: b.x, z: b.z, y: b.y },
-      1.18,
+      a.isPad ? { pad: a, side: a.departSide, along: a.departAlong } : { x: a.x, z: a.z, y: a.y },
+      b.isPad ? { pad: b, side: b.arriveSide, along: b.arriveAlong } : { x: b.x, z: b.z, y: b.y },
+      wlFlightW,
     );
     createStoneStairFlight(group, {
       name: wlFlightNames[f],
       ...anchors,
-      width: 1.18,
+      width: wlFlightW,
       mats,
       geos,
       sideWalls: true,

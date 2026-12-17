@@ -526,6 +526,10 @@ export function createStoneStairFlight(
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
   const recordedSteps = [];
+  // Cheek-wall and handrail solids of this flight (world-space OBBs / runs) for scene-level
+  // wall-vs-flight interpenetration assertions.
+  const recordedWalls = [];
+  const recordedRails = [];
 
   for (let i = 0; i < count; i += 1) {
     const tMid = (i + 0.5) / count;
@@ -598,6 +602,16 @@ export function createStoneStairFlight(
         wall.castShadow = true;
         wall.receiveShadow = true;
         stairGroup.add(wall);
+        recordedWalls.push({
+          x: wx,
+          y: botY + wallH * 0.5,
+          z: wz,
+          sx: cheekW,
+          sy: wallH,
+          sz: segLen,
+          yaw,
+          side,
+        });
       }
     }
   }
@@ -612,6 +626,7 @@ export function createStoneStairFlight(
       mat: effectiveRailMat,
       geos,
     });
+    recordedRails.push({ x0: p0.x, y0: p0.y, z0: p0.z, x1: p1.x, y1: p1.y, z1: p1.z, height: ARCH_METRICS.RAIL_HEIGHT, side: -1 });
   }
   if (railRight) {
     const p0 = new THREE.Vector3(startX + rx * railSideOffset, startY + 0.08, startZ + rz * railSideOffset);
@@ -621,6 +636,7 @@ export function createStoneStairFlight(
       mat: effectiveRailMat,
       geos,
     });
+    recordedRails.push({ x0: p0.x, y0: p0.y, z0: p0.z, x1: p1.x, y1: p1.y, z1: p1.z, height: ARCH_METRICS.RAIL_HEIGHT, side: 1 });
   }
 
   parent.add(stairGroup);
@@ -642,6 +658,8 @@ export function createStoneStairFlight(
     slopeDeg: flight.slopeDeg,
     yaw,
     steps: recordedSteps,
+    walls: recordedWalls,
+    rails: recordedRails,
     maxBuriedBy: recordedSteps.reduce((m, s) => Math.max(m, s.buriedBy), 0),
   });
   return { group: stairGroup, stepCount: count, stepRise: absStepRise, stepRun, slopeDeg: flight.slopeDeg, yaw, cosY, sinY };
