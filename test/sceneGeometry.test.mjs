@@ -438,6 +438,13 @@ test('every pad-anchored flight endpoint sits on its pad face (<= 0.05m off) wit
   // The whitelist is exact: the off-face (> 0.05m) pad anchors are precisely the whitelisted endpoints, each
   // tagged with the stage that owns it. Fixing one without deleting its entry fails here, as does relaxing a
   // new endpoint without listing it.
+  // The relaxed flags used in the source are exactly the whitelisted endpoints (no relaxed endpoint without a
+  // whitelist entry, no entry without a relaxed flag).
+  assert.deepEqual(
+    [...getSceneGeometryLog().relaxedAnchors].sort(),
+    Object.keys(OFF_FACE_EXEMPTIONS).sort(),
+    'relaxed pad anchors in the source must match OFF_FACE_EXEMPTIONS one-to-one',
+  );
   const anchored = padAnchoredEndpoints();
   const openJoints = anchored.filter((a) => a.open).map((a) => a.key).sort();
   assert.deepEqual(

@@ -15,6 +15,9 @@ const sceneGeometryLog = {
   railings: [],
   props: [],
   structures: [],
+  // "<stair>/<start|end>" of every endpoint that was resolved with the relaxed (push-outward) behaviour, so
+  // scene tests can match the flags used in the source against the stage-tagged whitelist one-to-one.
+  relaxedAnchors: new Set(),
 };
 
 export function resetSceneGeometryLog() {
@@ -23,6 +26,7 @@ export function resetSceneGeometryLog() {
   sceneGeometryLog.railings.length = 0;
   sceneGeometryLog.props.length = 0;
   sceneGeometryLog.structures.length = 0;
+  sceneGeometryLog.relaxedAnchors.clear();
 }
 
 export function getSceneGeometryLog() {
@@ -275,6 +279,9 @@ export function resolvePadAnchoredEndpoints(aSpec, bSpec, stairWidth, { margin =
   // Relaxed flights keep the legacy behaviour bit-for-bit: their layout belongs to a later stage and must not
   // be re-shaped as a side effect of this one.
   if (states.some((st) => st && st.relaxed)) {
+    states.forEach((st, i) => {
+      if (st && st.relaxed) sceneGeometryLog.relaxedAnchors.add(`${name}/${i === 0 ? 'start' : 'end'}`);
+    });
     let a = states[0] ? padPointAt(states[0], states[0].nominal, yOf(0)) : { x: aSpec.x, z: aSpec.z, y: yOf(0) };
     let b = states[1] ? padPointAt(states[1], states[1].nominal, yOf(1)) : { x: bSpec.x, z: bSpec.z, y: yOf(1) };
     for (let iter = 0; iter < 12; iter += 1) {
