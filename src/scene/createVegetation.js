@@ -9,11 +9,13 @@ import {
   getCreekProximity,
   getIslandHeight,
   getSeaArchInfo,
+  getSurfaceZone,
   isInsideClearZone,
   lerp,
 } from '../data/islandMath.js';
 import { createStratifiedRockGeometry, sampleFootprintElevation } from './createLandforms.js';
 import { createContactShadowDecals, enhanceMaterial } from './textureForge.js';
+import { createLeafCardAtlasTexture, LEAF_CARD_CELLS } from './createProceduralTextures.js';
 import { getWindState, createWindStateBuffer } from '../data/wind.js';
 
 /**
@@ -38,7 +40,7 @@ function createWindUniforms() {
  * neighbouring plants ripple organically instead of moving in lockstep.
  * Zero CPU per-vertex overhead.
  */
-function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, heightScale = 1.0 } = {}) {
+function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, heightScale = 1.0, instanceAmpAttribute = null } = {}) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uTime;
     shader.uniforms.uWindDir = windUniforms.uWindDir;
@@ -60,6 +62,7 @@ function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, height
         uniform float uWindAmp;
         uniform float uWindFreq;
         uniform float uWindHeightScale;
+        ${instanceAmpAttribute ? `attribute float ${instanceAmpAttribute};` : ''}
         `,
       )
       .replace(
@@ -67,6 +70,7 @@ function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, height
         /* glsl */ `
         #include <begin_vertex>
         float windMask = clamp(max(position.y, position.z * 0.45) * uWindHeightScale, 0.0, 1.5);
+        ${instanceAmpAttribute ? `float instAmp = ${instanceAmpAttribute};` : 'float instAmp = 1.0;'}
         vec3 instOrigin = vec3(0.0);
         #ifdef USE_INSTANCING
           instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
@@ -76,19 +80,19 @@ function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, height
         float waveCoord = dot(instOrigin.xz, uWindDir) * 0.42 + position.x * 0.6 + position.z * 0.5;
         float travel = uWindTime * uWindFreq * (0.85 + uWindStrength * 0.9);
         float gustWave = sin(waveCoord - travel) * 0.62 + 0.38 * sin(waveCoord * 1.83 - travel * 2.13 + 1.1);
-        float sway = uWindAmp * uWindStrength * (0.58 + 0.6 * uWindGust) * (0.5 + 0.5 * gustWave);
+        float sway = uWindAmp * instAmp * uWindStrength * (0.58 + 0.6 * uWindGust) * (0.5 + 0.5 * gustWave);
         transformed.x += uWindDir.x * sway * windMask;
         transformed.z += uWindDir.y * sway * windMask;
-        transformed.y -= abs(gustWave) * uWindAmp * 0.13 * uWindStrength * windMask;
+        transformed.y -= abs(gustWave) * uWindAmp * instAmp * 0.13 * uWindStrength * windMask;
         // High-frequency leaf flutter, gated by gust energy.
         float flutter = sin(uWindTime * (6.5 + uWindStrength * 3.5) + waveCoord * 2.7)
-          * uWindAmp * 0.2 * uWindStrength * (0.35 + uWindGust) * windMask;
+          * uWindAmp * instAmp * 0.2 * uWindStrength * (0.35 + uWindGust) * windMask;
         transformed.x += flutter * 0.6;
         transformed.z -= flutter * 0.45;
         `,
       );
   };
-  material.customProgramCacheKey = () => `tideisle-wind-${amp}-${freq}-${heightScale}`;
+  material.customProgramCacheKey = () => `tideisle-wind-${amp}-${freq}-${heightScale}-${instanceAmpAttribute || 'u'}`;
 }
 
 /**
@@ -547,6 +551,43 @@ function createGullWingSegmentGeo(span, rootChord, tipChord, sweepBack, droopY) 
  * Orchestrates all upgraded Sprint 2 vegetation, tropical ecology, hanging vines,
  * grounded boulders, articulated seagulls, daytime butterflies/dragonflies & night fireflies.
  */
+/**
+ * Builds the shared crossed-quad card geometry for instanced foliage cards.
+ * Base sits at y=0, 1×1 world units (instances scale it). UVs span the full
+ * atlas; the per-instance `aCardCell` attribute remaps them in the vertex shader.
+ * Normals point up (ground-like lighting) so cards shade softly like the terrain.
+ */
+function createFoliageCardGeometry() {
+  const geo = new THREE.BufferGeometry();
+  const quads = [
+    // (x0, z0, x1, z1, normal) — two crossed quads
+    [-0.5, 0, 0.5, 0, [0, 0, 1]],
+    [0, -0.5, 0, 0.5, [1, 0, 0]],
+  ];
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  let v = 0;
+  for (const [x0, z0, x1, z1, n] of quads) {
+    positions.push(
+      x0, 0, z0,
+      x1, 0, z1,
+      x1, 1, z1,
+      x0, 1, z0,
+    );
+    for (let i = 0; i < 4; i += 1) normals.push(n[0], n[1], n[2]);
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+    indices.push(v, v + 1, v + 2, v, v + 2, v + 3);
+    v += 4;
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
 export function createVegetationAndEcology(textures, disposables) {
   const group = new THREE.Group();
   group.name = 'IslandEcology';
@@ -981,25 +1022,8 @@ export function createVegetationAndEcology(textures, disposables) {
     group.add(shrubInst);
   }
 
-  if (blossomPlacements.length > 0) {
-    const blossomGeo = new THREE.IcosahedronGeometry(1.0, 0);
-    const blossomMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
-    const blossomInst = new THREE.InstancedMesh(blossomGeo, blossomMat, blossomPlacements.length);
-    const flowerPalette = ['#e56e5c', '#f7ecd1', '#f0a663'];
-    blossomPlacements.forEach((bp, idx) => {
-      dummy.position.set(bp.x, bp.y, bp.z);
-      dummy.rotation.set(rngVeg(), rngVeg(), rngVeg());
-      dummy.scale.set(bp.s, bp.s * 0.72, bp.s);
-      dummy.updateMatrix();
-      blossomInst.setMatrixAt(idx, dummy.matrix);
-      colorTmp.set(flowerPalette[bp.tone]);
-      blossomInst.setColorAt(idx, colorTmp);
-    });
-    blossomInst.instanceMatrix.needsUpdate = true;
-    if (blossomInst.instanceColor) blossomInst.instanceColor.needsUpdate = true;
-    group.add(blossomInst);
-    disposables.push(blossomGeo, blossomMat);
-  }
+  // Blossom rendering moved to the FoliageDetailCards batch (section 3G):
+  // atlas alpha-card flowers instead of icosahedron blobs, same single draw call.
 
   // ---- 3D. Wind-Swayed Multi-Blade Coastal Grass Clumps + Creek Reeds ----
   const grassGeo = createGrassClumpGeometry();
@@ -1071,6 +1095,202 @@ export function createVegetationAndEcology(textures, disposables) {
     reedInst.instanceMatrix.needsUpdate = true;
     if (reedInst.instanceColor) reedInst.instanceColor.needsUpdate = true;
     group.add(reedInst);
+  }
+
+  // ---- 3G. Instanced Foliage Detail Cards (leaf-atlas alphaTest batch, 1 draw call) ----
+  // Ecological density zoning: meadow grass patches (cluster-noise suitability),
+  // dune/beach grass on the coastal sand band, broadleaf sprigs & fern fronds filling
+  // out existing shrubs/ferns, atlas flower cards, coastal palm ground cover and
+  // 5-10% dry straw tufts — all sharing ONE atlas material (alphaTest, opaque queue).
+  const cardAtlas = textures?.leafCards || createLeafCardAtlasTexture(1024, 4);
+  const cardGeo = createFoliageCardGeometry();
+  const cardMat = new THREE.MeshStandardMaterial({
+    map: cardAtlas,
+    alphaTest: 0.45,
+    side: THREE.DoubleSide,
+    roughness: 0.68,
+    metalness: 0.0,
+  });
+  attachWindSway(cardMat, windUniforms, { amp: 0.26, freq: 2.0, heightScale: 1.0, instanceAmpAttribute: 'aSwayAmp' });
+  disposables.push(cardGeo, cardMat);
+  if (!textures?.leafCards) disposables.push(cardAtlas);
+
+  const cardPlacements = [];
+  const pushCard = (x, y, z, s, cell, sway, tintHex) => {
+    cardPlacements.push({ x, y, z, s, cell, sway, tintHex });
+  };
+
+  const cardRng = createRng(4477);
+  let duneCardCount = 0;
+  let meadowCardCount = 0;
+  const tintOf = (hBase, sBase, lBase, hJitter, sJitter, lJitter) => {
+    colorTmp.setHSL(
+      hBase + (cardRng() - 0.5) * hJitter,
+      clamp(sBase + (cardRng() - 0.5) * sJitter, 0.05, 0.85),
+      clamp(lBase + (cardRng() - 0.5) * lJitter, 0.2, 0.85),
+      THREE.SRGBColorSpace,
+    );
+    return `#${colorTmp.getHexString(THREE.SRGBColorSpace)}`;
+  };
+
+  // (a) Coastal dune & beach grass on the sand band (dense at the dune line, sparse near wet sand)
+  for (let i = 0; i < 3000 && duneCardCount < 190; i += 1) {
+    const x = lerp(-34, 30, cardRng());
+    const z = lerp(-26, 26, cardRng());
+    const zone = getSurfaceZone(x, z);
+    if (zone.zone !== 'drySand' && zone.zone !== 'wetSand') continue;
+    if (zone.height < 0.32 || zone.slope > 0.24) continue;
+    if (zone.pathMask > 0.32) continue;
+    const duneNoise = fbm2D(x * 0.21 + 3.7, z * 0.21 - 1.9, 3);
+    if (cardRng() > clamp(0.62 + duneNoise * 1.1, 0.06, 0.95)) continue;
+    const cell = zone.height < 0.85 && cardRng() < 0.3 ? LEAF_CARD_CELLS.GROUND_COVER : LEAF_CARD_CELLS.DUNE_GRASS;
+    if (cell === LEAF_CARD_CELLS.DUNE_GRASS) duneCardCount += 1;
+    pushCard(
+      x, zone.height - 0.04, z,
+      lerp(0.5, 1.05, cardRng()),
+      cell,
+      lerp(0.75, 1.1, cardRng()),
+      tintOf(0.2, 0.26, 0.84, 0.03, 0.1, 0.08),
+    );
+  }
+
+  // (b) Meadow grass cards on inland grass/moss zones, patchy via cluster noise
+  for (let i = 0; i < 3200 && meadowCardCount < 520; i += 1) {
+    const x = lerp(-32, 28, cardRng());
+    const z = lerp(-24, 24, cardRng());
+    const zone = getSurfaceZone(x, z);
+    if (zone.zone !== 'grass' && zone.zone !== 'moss') continue;
+    if (zone.height < 2.2 || zone.height > 14.6 || zone.slope > 0.3) continue;
+    if (zone.pathMask > 0.38) continue;
+    if (isInsideClearZone(x, z, -0.45)) continue;
+    // Cluster suitability: dense drifts with bare patches, denser on lower mossy slopes
+    const cluster = fbm2D(x * 0.15 + 7.3, z * 0.15 - 3.1, 3);
+    const suitability = clamp(0.62 + cluster * 1.1 + (zone.zone === 'moss' ? 0.14 : 0), 0.06, 0.95);
+    if (cardRng() > suitability) continue;
+    // 5-10% dry straw tufts (枯黄抽穗) for seasonal variety
+    const cell = cardRng() < 0.08 ? LEAF_CARD_CELLS.DRY_GRASS : LEAF_CARD_CELLS.MEADOW_GRASS;
+    meadowCardCount += 1;
+    pushCard(
+      x, zone.height - 0.05, z,
+      lerp(0.55, 1.2, cardRng()),
+      cell,
+      lerp(0.85, 1.2, cardRng()),
+      tintOf(0.22, 0.24, 0.86, 0.04, 0.1, 0.08),
+    );
+  }
+
+  // (c) Broadleaf sprig cards filling out existing shrub silhouettes (variety across species)
+  for (const p of shrubPlacements) {
+    if (cardRng() > 0.62) continue;
+    const nCards = cardRng() < 0.4 ? 2 : 1;
+    for (let c = 0; c < nCards; c += 1) {
+      const a = cardRng() * Math.PI * 2;
+      const r = p.s * lerp(0.1, 0.45, cardRng());
+      pushCard(
+        p.x + Math.cos(a) * r, p.y + p.s * lerp(0.12, 0.5, cardRng()), p.z + Math.sin(a) * r,
+        p.s * lerp(0.85, 1.3, cardRng()),
+        LEAF_CARD_CELLS.BROADLEAF_SPRIG,
+        lerp(0.4, 0.6, cardRng()),
+        tintOf(0.25, 0.26, 0.8, 0.03, 0.1, 0.07),
+      );
+    }
+  }
+
+  // (d) Fern frond cards hugging the existing fern rosettes (creek & gorge wet zones)
+  for (const p of fernPlacements) {
+    if (cardRng() > 0.5) continue;
+    const a = cardRng() * Math.PI * 2;
+    const r = p.s * lerp(0.15, 0.4, cardRng());
+    pushCard(
+      p.x + Math.cos(a) * r, p.y - 0.02, p.z + Math.sin(a) * r,
+      p.s * lerp(0.7, 1.0, cardRng()),
+      LEAF_CARD_CELLS.FERN_FROND,
+      lerp(0.5, 0.75, cardRng()),
+      tintOf(0.24, 0.28, 0.8, 0.03, 0.1, 0.07),
+    );
+  }
+
+  // (e) Atlas flower cards replacing the old icosahedron blossoms (5-petal hibiscus/plumeria)
+  for (const bp of blossomPlacements) {
+    pushCard(
+      bp.x, bp.y - bp.s * 0.4, bp.z,
+      bp.s * lerp(2.4, 3.2, cardRng()),
+      bp.tone === 1 ? LEAF_CARD_CELLS.PLUMERIA : LEAF_CARD_CELLS.HIBISCUS,
+      lerp(0.3, 0.45, cardRng()),
+      '#ffffff',
+    );
+  }
+
+  // (f) Coastal ground-cover sprigs at palm trunk bases (ties the grove to the sand)
+  for (const [px, pz] of palmPlaced) {
+    if (cardRng() > 0.75) continue;
+    const a = cardRng() * Math.PI * 2;
+    const r = lerp(0.5, 1.3, cardRng());
+    const gx = px + Math.cos(a) * r;
+    const gz = pz + Math.sin(a) * r;
+    const gh = getIslandHeight(gx, gz);
+    if (gh < 0.4) continue;
+    pushCard(
+      gx, gh - 0.03, gz,
+      lerp(0.55, 0.95, cardRng()),
+      LEAF_CARD_CELLS.GROUND_COVER,
+      lerp(0.7, 1.0, cardRng()),
+      tintOf(0.22, 0.26, 0.82, 0.03, 0.1, 0.07),
+    );
+  }
+
+  if (cardPlacements.length > 0) {
+    const cardInst = new THREE.InstancedMesh(cardGeo, cardMat, cardPlacements.length);
+    cardInst.name = 'FoliageDetailCards';
+    cardInst.castShadow = false; // grass/fern/shrub/flower cards never cast (perf plan P0-07 ⑥)
+    cardInst.receiveShadow = true;
+    const cellAttr = new Float32Array(cardPlacements.length);
+    const swayAttr = new Float32Array(cardPlacements.length);
+    cardPlacements.forEach((p, idx) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, cardRng() * Math.PI * 2, 0);
+      dummy.scale.set(p.s, p.s * lerp(0.9, 1.25, cardRng()), p.s);
+      dummy.updateMatrix();
+      cardInst.setMatrixAt(idx, dummy.matrix);
+      colorTmp.set(p.tintHex);
+      cardInst.setColorAt(idx, colorTmp);
+      cellAttr[idx] = p.cell;
+      swayAttr[idx] = p.sway;
+    });
+    cardInst.instanceMatrix.needsUpdate = true;
+    if (cardInst.instanceColor) cardInst.instanceColor.needsUpdate = true;
+    cardInst.geometry.setAttribute('aCardCell', new THREE.InstancedBufferAttribute(cellAttr, 1));
+    cardInst.geometry.setAttribute('aSwayAmp', new THREE.InstancedBufferAttribute(swayAttr, 1));
+    // Remap full-atlas card UVs into the 4x2 cell selected by aCardCell (vertex stage).
+    const prevOnBeforeCompile = cardMat.onBeforeCompile;
+    cardMat.onBeforeCompile = (shader, renderer) => {
+      prevOnBeforeCompile(shader, renderer);
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          attribute float aCardCell;
+          `,
+        )
+        .replace(
+          '#include <uv_vertex>',
+          /* glsl */ `
+          #include <uv_vertex>
+          #ifdef USE_MAP
+            #ifdef USE_INSTANCING
+              float cardCol = mod(aCardCell, 4.0);
+              float cardRow = floor(aCardCell / 4.0);
+              // flipY=false atlas: canvas rows map straight to v; flip v inside the
+              // cell so card base (v=0) samples the canvas cell bottom (blade roots).
+              vMapUv = (vec2(cardCol, cardRow) + vec2(vMapUv.x, 1.0 - vMapUv.y)) * vec2(0.25, 0.5);
+            #endif
+          #endif
+          `,
+        );
+    };
+    cardMat.customProgramCacheKey = () => 'tideisle-foliage-card-v1';
+    group.add(cardInst);
   }
 
   // ---- 3E. Floating Water Lilies & Blossoms on the Plunge Pool Margin ----

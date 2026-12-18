@@ -406,6 +406,324 @@ function createPalmBarkTextures(size = 128) {
 }
 
 /**
+ * Leaf-card atlas for instanced vegetation cards (plan P0-07 ①):
+ * a 4×2 cell sheet of alpha-cut plant silhouettes drawn with soft antialiased
+ * canvas gradients — meadow grass, dune grass with seed heads, broadleaf sprig,
+ * fern frond, hibiscus & plumeria blossoms, dry straw tuft and coastal ground cover.
+ * Cards are alphaTest-cut (opaque queue, no transparency sorting) with clean cell
+ * padding so mip bleeding stays inside each cell.
+ */
+export const LEAF_CARD_CELLS = Object.freeze({
+  MEADOW_GRASS: 0,
+  DUNE_GRASS: 1,
+  BROADLEAF_SPRIG: 2,
+  FERN_FROND: 3,
+  HIBISCUS: 4,
+  PLUMERIA: 5,
+  DRY_GRASS: 6,
+  GROUND_COVER: 7,
+});
+
+export function createLeafCardAtlasTexture(size = 1024, anisotropy = 4) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size / 2;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const cellW = size / 4;
+  const cellH = size / 4;
+  const rng = createRng(24018);
+
+  // Base anchor for a cell: horizontal centre of the cell, bottom edge (canvas y
+  // grows downward, so plant bases sit on the cell's bottom line and grow upward).
+  const cellRect = (cell) => ({
+    x: ((cell % 4) + 0.5) * cellW,
+    y: (Math.floor(cell / 4) + 1) * cellH,
+  });
+
+  // Draws a tapered curved blade along a quadratic spine (base -> tip), the workhorse
+  // for grass/fern/straw shapes. Crisp AA edges + base-to-tip luminance gradient.
+  function drawBlade(cx, cy, baseX, baseY, ctrlX, ctrlY, tipX, tipY, wBase, wTip, colBase, colTip, leanAlpha = 1) {
+    const grad = ctx.createLinearGradient(baseX, baseY, tipX, tipY);
+    grad.addColorStop(0, colBase);
+    grad.addColorStop(1, colTip);
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = leanAlpha;
+
+    const steps = 10;
+    const left = [];
+    const right = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const mt = 1 - t;
+      const px = mt * mt * baseX + 2 * mt * t * ctrlX + t * t * tipX;
+      const py = mt * mt * baseY + 2 * mt * t * ctrlY + t * t * tipY;
+      const dx = 2 * mt * (ctrlX - baseX) + 2 * t * (tipX - ctrlX);
+      const dy = 2 * mt * (ctrlY - baseY) + 2 * t * (tipY - ctrlY);
+      const len = Math.hypot(dx, dy) || 1;
+      const w = (wBase + (wTip - wBase) * t) * 0.5;
+      left.push([px - (dy / len) * w, py + (dx / len) * w]);
+      right.push([px + (dy / len) * w, py - (dx / len) * w]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(left[0][0], left[0][1]);
+    for (let i = 1; i <= steps; i += 1) ctx.lineTo(left[i][0], left[i][1]);
+    for (let i = steps; i >= 0; i -= 1) ctx.lineTo(right[i][0], right[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawOvalLeaf(cx, cy, x, y, len, wid, angleDeg, colBase, colEdge, veinCol) {
+    ctx.save();
+    ctx.translate(cx + x, cy + y);
+    ctx.rotate((angleDeg * Math.PI) / 180);
+    const grad = ctx.createLinearGradient(0, -len / 2, 0, len / 2);
+    grad.addColorStop(0, colBase);
+    grad.addColorStop(1, colEdge);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, wid * 0.5, len * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = veinCol;
+    ctx.lineWidth = Math.max(0.8, wid * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(0, -len * 0.42);
+    ctx.lineTo(0, len * 0.42);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSeedHead(cx, cy, x, y, len, col) {
+    ctx.save();
+    ctx.translate(cx + x, cy + y);
+    ctx.fillStyle = col;
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2 + 0.4;
+      const r = len * 0.32;
+      ctx.beginPath();
+      ctx.ellipse(Math.cos(a) * r * 0.6, -len * 0.5 + Math.sin(a) * r * 0.6, len * 0.16, len * 0.22, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawFlower(cx, cy, petalCount, petalLen, colOuter, colInner, colCore, baseAngle = 0) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let p = 0; p < petalCount; p += 1) {
+      const a = baseAngle + (p / petalCount) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      const grad = ctx.createLinearGradient(0, 0, 0, -petalLen);
+      grad.addColorStop(0, colInner);
+      grad.addColorStop(0.55, colOuter);
+      grad.addColorStop(1, colOuter);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(0, -petalLen * 0.52, petalLen * 0.34, petalLen * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = colCore;
+    ctx.beginPath();
+    ctx.arc(0, 0, petalLen * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- Cell 0: lush meadow grass tuft (thin fanned blades, dark base -> lime tips)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.MEADOW_GRASS);
+    const n = 11;
+    for (let i = 0; i < n; i += 1) {
+      const t = i / (n - 1);
+      const spread = (t - 0.5) * cellW * 0.62;
+      const h = cellH * lerp(0.52, 0.94, rng());
+      const bend = spread * lerp(0.55, 1.15, rng());
+      const shade = lerp(0.85, 1.12, rng());
+      drawBlade(
+        cx, cy,
+        cx + spread * 0.22, cy - 2,
+        cx + spread * 0.55 + bend * 0.35, cy - h * 0.55,
+        cx + spread + bend * 0.5, cy - h,
+        cellW * 0.052, 0.8,
+        `rgb(${Math.round(46 * shade)},${Math.round(84 * shade)},${Math.round(38 * shade)})`,
+        `rgb(${Math.round(138 * shade)},${Math.round(178 * shade)},${Math.round(74 * shade)})`,
+      );
+    }
+  }
+
+  // ---- Cell 1: silvery dune grass with tan seed heads (wider blades, sage-blue cast)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.DUNE_GRASS);
+    for (let i = 0; i < 8; i += 1) {
+      const t = i / 7;
+      const spread = (t - 0.5) * cellW * 0.6;
+      const h = cellH * lerp(0.55, 0.92, rng());
+      drawBlade(
+        cx, cy,
+        cx + spread * 0.2, cy - 2,
+        cx + spread * 0.6, cy - h * 0.6,
+        cx + spread * 1.25, cy - h,
+        cellW * 0.07, 1.1,
+        'rgb(96,124,88)',
+        'rgb(176,196,142)',
+      );
+      if (i % 3 === 1) {
+        drawBlade(cx, cy, cx + spread * 0.5, cy - 2, cx + spread * 0.9, cy - h * 0.8, cx + spread * 1.1, cy - h, cellW * 0.045, 0.9, 'rgb(140,140,96)', 'rgb(196,186,132)');
+        drawSeedHead(cx, cy, spread * 1.1, -h, cellH * 0.2, 'rgb(206,192,138)');
+      }
+    }
+  }
+
+  // ---- Cell 2: broadleaf shrub sprig (stem + veined oval leaves)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.BROADLEAF_SPRIG);
+    ctx.strokeStyle = 'rgb(78,64,42)';
+    ctx.lineWidth = cellW * 0.05;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.quadraticCurveTo(cx + cellW * 0.06, cy - cellH * 0.42, cx - cellW * 0.04, cy - cellH * 0.72);
+    ctx.stroke();
+    const leaves = [
+      [-cellW * 0.26, -cellH * 0.30, -58],
+      [cellW * 0.24, -cellH * 0.36, 54],
+      [-cellW * 0.30, -cellH * 0.52, -64],
+      [cellW * 0.28, -cellH * 0.56, 62],
+      [-cellW * 0.16, -cellH * 0.72, -48],
+      [cellW * 0.15, -cellH * 0.76, 45],
+      [0, -cellH * 0.88, -4],
+    ];
+    for (const [lx, ly, ang] of leaves) {
+      const tone = lerp(0.82, 1.16, rng());
+      drawOvalLeaf(cx, cy, lx, ly, cellH * lerp(0.2, 0.3, rng()), cellW * lerp(0.16, 0.22, rng()), ang,
+        `rgb(${Math.round(42 * tone)},${Math.round(92 * tone)},${Math.round(40 * tone)})`,
+        `rgb(${Math.round(96 * tone)},${Math.round(150 * tone)},${Math.round(62 * tone)})`,
+        'rgba(24,52,22,0.7)');
+    }
+  }
+
+  // ---- Cell 3: fern frond (arched rachis with paired tapered pinnae)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.FERN_FROND);
+    const rachisSegs = 9;
+    const rachis = [];
+    for (let i = 0; i <= rachisSegs; i += 1) {
+      const t = i / rachisSegs;
+      const px = cx + (t - 0.5) * cellW * 0.72 + Math.sin(t * 2.6) * cellW * 0.1;
+      const py = cy - Math.sin(t * Math.PI * 0.82) * cellH * 0.85;
+      rachis.push([px, py]);
+    }
+    ctx.strokeStyle = 'rgb(64,96,48)';
+    ctx.lineWidth = cellW * 0.035;
+    ctx.beginPath();
+    ctx.moveTo(rachis[0][0], rachis[0][1]);
+    for (const [px, py] of rachis) ctx.lineTo(px, py);
+    ctx.stroke();
+    for (let i = 1; i < rachisSegs; i += 1) {
+      const t = i / rachisSegs;
+      const [px, py] = rachis[i];
+      const pinLen = cellH * lerp(0.3, 0.1, t);
+      const tone = lerp(0.85, 1.1, rng());
+      for (const side of [-1, 1]) {
+        drawBlade(cx, cy,
+          px, py,
+          px + side * pinLen * 0.5, py - pinLen * 0.28,
+          px + side * pinLen * 0.85, py + pinLen * 0.24,
+          cellW * 0.055, 0.8,
+          `rgb(${Math.round(52 * tone)},${Math.round(104 * tone)},${Math.round(46 * tone)})`,
+          `rgb(${Math.round(120 * tone)},${Math.round(170 * tone)},${Math.round(80 * tone)})`,
+        );
+      }
+    }
+  }
+
+  // ---- Cell 4: coral hibiscus (5 petals + stamen column)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.HIBISCUS);
+    drawFlower(cx, cy - cellH * 0.55, 5, cellH * 0.44, '#d85546', '#f0825e', '#f7d9a0', 0.35);
+    ctx.strokeStyle = '#f7d9a0';
+    ctx.lineWidth = cellW * 0.03;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + cellW * 0.16, cy - cellH * 0.75);
+    ctx.stroke();
+  }
+
+  // ---- Cell 5: cream plumeria (pinwheel petals, yellow throat)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.PLUMERIA);
+    drawFlower(cx, cy - cellH * 0.55, 5, cellH * 0.42, '#f4ecd8', '#fbf7ea', '#e8b84c', -0.3);
+  }
+
+  // ---- Cell 6: dry straw grass (pale tan blades + seed spikes, 5-10% of cards)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.DRY_GRASS);
+    for (let i = 0; i < 9; i += 1) {
+      const t = i / 8;
+      const spread = (t - 0.5) * cellW * 0.6;
+      const h = cellH * lerp(0.5, 0.9, rng());
+      const dry = lerp(0.86, 1.08, rng());
+      drawBlade(cx, cy,
+        cx + spread * 0.2, cy - 2,
+        cx + spread * 0.7, cy - h * 0.55,
+        cx + spread * 1.4, cy - h,
+        cellW * 0.045, 0.7,
+        `rgb(${Math.round(158 * dry)},${Math.round(142 * dry)},${Math.round(88 * dry)})`,
+        `rgb(${Math.round(212 * dry)},${Math.round(198 * dry)},${Math.round(140 * dry)})`,
+      );
+      if (i % 4 === 2) drawSeedHead(cx, cy, spread * 1.35, -h, cellH * 0.18, 'rgb(216,200,150)');
+    }
+  }
+
+  // ---- Cell 7: coastal ground-cover sprig (three short palm-like pinnate leaflets)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.GROUND_COVER);
+    for (let f = 0; f < 3; f += 1) {
+      const a = (f - 1) * 0.85;
+      const tipX = cx + Math.sin(a) * cellW * 0.4;
+      const tipY = cy - cellH * (0.62 + f * 0.08) * (1 - Math.abs(a) * 0.12);
+      ctx.strokeStyle = 'rgb(88,110,58)';
+      ctx.lineWidth = cellW * 0.04;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.quadraticCurveTo(cx + Math.sin(a) * cellW * 0.16, cy - cellH * 0.4, tipX, tipY);
+      ctx.stroke();
+      const pairs = 5;
+      for (let i = 1; i <= pairs; i += 1) {
+        const t = i / (pairs + 1);
+        const px = cx + (tipX - cx) * t;
+        const py = cy + (tipY - cy) * t - Math.sin(t * Math.PI) * cellH * 0.08;
+        const pinLen = cellW * lerp(0.24, 0.14, t);
+        const tone = lerp(0.88, 1.12, rng());
+        for (const side of [-1, 1]) {
+          drawBlade(cx, cy, px, py, px + side * pinLen * 0.6, py - pinLen * 0.3, px + side * pinLen, py + pinLen * 0.1,
+            cellW * 0.05, 0.7,
+            `rgb(${Math.round(60 * tone)},${Math.round(112 * tone)},${Math.round(50 * tone)})`,
+            `rgb(${Math.round(132 * tone)},${Math.round(180 * tone)},${Math.round(88 * tone)})`);
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // Atlas: flipY off so cell rows map directly to canvas rows (v = y/height),
+  // and clamp so card UVs can never bleed across cells. Mipmaps reduce shimmer.
+  tex.flipY = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Generates subtle coastal woven canvas striped awning texture (zero external image).
  */
 function createAwningTexture(size = 128) {
@@ -478,6 +796,8 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
   const awning = createAwningTexture(256);
   const fishingNet = createFishingNetTexture(256);
   const mistSprite = createSoftMistTexture(96);
+  const leafCardSize = quality?.tier === 'high' ? 1024 : 512;
+  const leafCards = createLeafCardAtlasTexture(leafCardSize, forge.anisotropy);
 
   if (forge.anisotropy > 1) {
     palmBark.map.anisotropy = forge.anisotropy;
@@ -492,6 +812,7 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
     awning.dispose();
     fishingNet.dispose();
     mistSprite.dispose();
+    leafCards.dispose();
   }
 
   return {
@@ -509,6 +830,7 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
     awning,
     fishingNet,
     mistSprite,
+    leafCards,
     getForgeStatus: () => ({
       ...forge.getStatus(),
       // Include the remaining Canvas/procedural textures in total GPU estimate where known
@@ -516,7 +838,8 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
         (palmBark.map.image?.width || 0) * (palmBark.map.image?.height || 0) * 4 +
         (palmBark.normalMap.image?.width || 0) * (palmBark.normalMap.image?.height || 0) * 4 +
         256 * 256 * 4 * 2 +
-        96 * 96 * 4,
+        96 * 96 * 4 +
+        leafCards.image?.width * leafCards.image?.height * 4 || 0,
     }),
     dispose,
   };
