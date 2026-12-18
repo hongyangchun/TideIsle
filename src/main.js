@@ -13,6 +13,7 @@ import { createWindStateBuffer, getWindState } from './data/wind.js';
 import { LANDMARKS } from './data/islandMath.js';
 import { computeProximityPan } from './data/audioParams.js';
 import { createReflectionGovernor, getReflectionConfig, REFLECTION_RAY_MARCH_STEPS } from './data/reflection.js';
+import { createCloudShadowGovernor, getCloudShadowConfig } from './data/cloudShadow.js';
 import {
   computeEffectiveDpr,
   computeRenderPixelRatio,
@@ -23,6 +24,7 @@ import {
 import {
   createProceduralEnvironments,
   createProceduralTextureLibrary,
+  getSharedCloudNoiseTexture,
 } from './scene/createProceduralTextures.js';
 import { createTerrain } from './scene/createTerrain.js';
 import { createLandforms } from './scene/createLandforms.js';
@@ -38,6 +40,7 @@ import {
   registerStaticReflectionLayers,
 } from './scene/createReflections.js';
 import { createShadowSystem } from './scene/createShadowSystem.js';
+import { createCloudShadows } from './scene/createCloudShadows.js';
 import { CSM_CASCADE_RANGES, computeCascadeBreaks, getShadowQualityConfig } from './data/shadow.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
@@ -220,6 +223,19 @@ function initApp() {
     pcssEnabled: shadowParams.get('pcss') !== '0',
   });
   registerStaticReflectionLayers(shadowSystem.getLights());
+
+  // ---- F2c cloud shadows: project the shared M2-3 cloud sheet onto ground/buildings ----
+  // Patches existing lit materials only (no extra pass, no extra light). High refreshes
+  // every frame, Medium every other frame, Low is off; ?cloudshadow=0|1 forces an A/B.
+  const cloudShadowParam = new URLSearchParams(window.location.search).get('cloudshadow');
+  const cloudShadows = createCloudShadows({
+    roots: [terrain.mesh, landforms.group, architectureGroup].filter(Boolean),
+    quality,
+    cloudTexture: getSharedCloudNoiseTexture(),
+    enabled: cloudShadowParam === '0' ? false : cloudShadowParam === '1' ? true : null,
+  });
+  const cloudShadowGovernor = createCloudShadowGovernor(getCloudShadowConfig(quality.tier));
+  const skyCloudState = sky.getCloudState();
   const initDurationMs = Number((performance.now() - initStartMs).toFixed(1));
 
   // ---- Application State ----
@@ -457,6 +473,13 @@ function initApp() {
     applyCelestialLighting(celestialState);
 
     sky.update(elapsedTime, dt, celestialState);
+    // F2c: cloud shadows ride the same drift offsets as the sky cloud sheet.
+    cloudShadows.update({
+      sunDir: celestialState.sunDir,
+      dayFactor: celestialState.dayFactor,
+      cloudOffset: skyCloudState.offset,
+      coverage: skyCloudState.coverage,
+    });
     terrain.update(elapsedTime, celestialState, tideState.level);
     landforms.update(elapsedTime, celestialState, tideState.level);
     ocean.update(elapsedTime, celestialState, tideState.level);
@@ -498,11 +521,18 @@ function initApp() {
       fpsFrameCount = 0;
       fpsWindowStart = nowMs;
 
-      // Reflections give way first (plan order ③), then the legacy DPR/bloom controller.
+      // Degradation order: reflections first (plan order ③), then cloud shadows,
+      // only then the legacy DPR/bloom controller.
       const reflectionDecision = reflectionGovernor.evaluate(measuredFps);
+      let cloudDecision = null;
+      if (reflectionGovernor.isExhausted() || cloudShadowGovernor.getLevel() > 0) {
+        cloudDecision = cloudShadowGovernor.evaluate(measuredFps);
+      }
       const decision = adaptiveQuality.evaluate(measuredFps);
       if (reflectionDecision.changed) {
         applyReflectionConfig(reflectionDecision.config);
+      } else if (cloudDecision && cloudDecision.changed) {
+        cloudShadows.setDegradationLevel(cloudDecision.level);
       } else if (decision.changed) {
         postProcessing.setBloomEnabled(decision.bloomActive);
         applyRendererSize(decision.dprScale);
@@ -611,6 +641,8 @@ function initApp() {
       forge: textures.getForgeStatus ? textures.getForgeStatus() : null,
     }),
     getShadowState: () => shadowSystem.getState(),
+    getCloudShadowState: () => cloudShadows.getState(),
+    setCloudShadowDebug: (opts = {}) => cloudShadows.setDebug(opts),
     resetPerfMetrics: () => {
       frameHistoryIdx = 0;
       frameHistoryCount = 0;
@@ -720,6 +752,7 @@ function initApp() {
     planarTide.dispose();
     planarPlunge.dispose();
     shadowSystem.dispose();
+    cloudShadows.dispose();
     if (environments) environments.dispose();
     textures.dispose();
     renderer.dispose();

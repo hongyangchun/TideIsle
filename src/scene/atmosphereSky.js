@@ -118,12 +118,13 @@ export const ATMOSPHERE_SKY_GLSL = /* glsl */ `
 `;
 
 /**
- * Shared 2D procedural cloud layer (M2-3 / plan P0-06 ②).
- * One implementation projected by BOTH the sky dome and the ocean reflection.
+ * Shared cloud-sheet density field (M2-3). Single source used by the sky dome,
+ * the ocean reflection AND the F2c cloud shadows, so the shadow footprint is
+ * the very same cloud that is drawn overhead.
  * Needs `uniform sampler2D uCloudTex` declared by the embedding shader, passed
- * in as `cloudTex`; drift offsets come from cloudDrift.js (unified wind field).
+ * in as `cloudTex`.
  */
-export const CLOUD_LAYER_GLSL = /* glsl */ `
+export const CLOUD_DENSITY_GLSL = /* glsl */ `
   // Density = coverage-eroded broad field x detail/erosion channels.
   // Texture channels: R broad Perlin field, G mid detail, B high-freq erosion,
   // A inverted Worley (cirrus breakup).
@@ -134,6 +135,16 @@ export const CLOUD_LAYER_GLSL = /* glsl */ `
     // detail carves soft edges; cores stay solid so blobs read puffy, not shredded
     return clamp(max(base * (0.40 + 0.60 * detail), base * base * 0.85), 0.0, 1.0);
   }
+`;
+
+/**
+ * Shared 2D procedural cloud layer (M2-3 / plan P0-06 ②).
+ * One implementation projected by BOTH the sky dome and the ocean reflection.
+ * Needs `uniform sampler2D uCloudTex` declared by the embedding shader, passed
+ * in as `cloudTex`; drift offsets come from cloudDrift.js (unified wind field).
+ */
+export const CLOUD_LAYER_GLSL = /* glsl */ `
+  ${CLOUD_DENSITY_GLSL}
 
   vec4 atmosphereCloudLayer(
     vec3 dir,

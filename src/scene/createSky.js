@@ -257,6 +257,12 @@ export function createSky() {
   return {
     group,
     update,
+    // F2c: live cloud-sheet state so ground cloud shadows drift with the sky.
+    getCloudState: () => ({
+      offset: cloudOffsetState,
+      cirrusOffset: cirrusOffsetState,
+      coverage: CLOUD_CONFIG.coverage,
+    }),
     dispose: () => {
       domeGeo.dispose();
       domeMat.dispose();
