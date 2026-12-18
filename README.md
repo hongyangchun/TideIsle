@@ -205,6 +205,16 @@
 | :---: | :---: |
 | ![栈桥头板缝收口](docs/screenshots/m2-jetty-head-seam-closed.png) | ![陡石板扶手与警示](docs/screenshots/m2-seg9-rails-steep-warn.png) |
 
+### F1 海面 B 批：实时反射 + 高度场 ray-march（前后对比 · 同机位同时刻 1440×900 High）
+
+低分辨率实时 `CubeCamera(128²)` 环境反射（**每 2 帧**更新，只渲染天空/地形/静态建筑与岩层层；海面自身、粒子、透明水体与生态层不入反射层），潮池/深潭平面镜像相机（High 1/2、Medium 1/4 分辨率，只渲静态层），以及沿反射方向 R 的 **5 步高度场 ray-march 岛影**（`REFLECTION_RAY_MARCH_STEPS = 5`，起点 8、步进 ×1.55）。Medium/Low 不跑 cube pass，改用预烘 PMREM 环境（6/3 档粗糙度）与解析大气混合；性能不足时按「cube 128→64 → 更新 2→4 帧 → cube 64→32 → 更新 4→6 帧 → 平面 1/2→1/4 → 关平面 → 关 cube」先于 DPR/Bloom 降级（`src/data/reflection.js` 可单测策略 + `src/scene/createReflections.js` 渲染通道）。
+
+实测（1440×900 High，`getPerfMetrics()` / `getRenderStats()`，同机位 cam1 @16:50 各 300 帧）：基线 avg 60 FPS / p95 17.7ms / 1% low 56.5 / draw calls 349 / 598,937 三角；本阶段 avg 60 FPS（0%）/ p95 18.6ms（+5.1%）/ 1% low 53.5（−5.3%）/ draw calls 349（**+0**）/ 三角不变。反射通道在主帧计数器之外（cube 每 2 帧 6 面约 252 draws / 834k 三角，平面 2×720×450），同会话内开/关反射的 p95 差仅 +0.5ms。
+
+| 海湾全景 cam1（海面远景）：前 → 后（海面映出真实天空与岛影） | 潮池近景（高潮 10:00）：前 → 后（平面镜像） | 深潭（瀑布潭，俯视）：前 → 后（平面镜像） |
+| :---: | :---: | :---: |
+| ![海面远景前](docs/screenshots/full-reflect-before-seaview.png) → ![海面远景后](docs/screenshots/full-reflect-after-seaview.png) | ![潮池前](docs/screenshots/full-reflect-before-tidepool.png) → ![潮池后](docs/screenshots/full-reflect-after-tidepool.png) | ![深潭前](docs/screenshots/full-reflect-before-plunge.png) → ![深潭后](docs/screenshots/full-reflect-after-plunge.png) |
+
 ### 响应式 HUD 实拍（桌面窄屏 1280×768 / 移动 390×844）
 
 | 桌面 1280×768 | 移动 390×844 |
