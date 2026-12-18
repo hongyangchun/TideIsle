@@ -426,15 +426,33 @@ export const TIDE_POOL_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec4 vReflectUv;
 
+  float poolHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+  float poolNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(poolHash(i), poolHash(i + vec2(1.0, 0.0)), u.x),
+      mix(poolHash(i + vec2(0.0, 1.0)), poolHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
   void main() {
     vec2 c = (vUv - 0.5) * 2.0;
     float r = length(c);
     if (r > 1.0) discard;
 
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float rip1 = sin(vWorldPos.x * 4.5 + uTime * 2.0) * 0.035;
-    float rip2 = cos(vWorldPos.z * 5.2 - uTime * 1.7) * 0.035;
-    vec3 N = normalize(vec3(rip1, 1.0, rip2));
+    // F5: two crossed noise-ripple groups drifting in opposing directions.
+    vec2 wp = vWorldPos.xz;
+    float n1 = poolNoise(wp * 2.3 + vec2(uTime * 0.22, uTime * 0.13));
+    float n2 = poolNoise(wp * 3.1 + vec2(-uTime * 0.17, uTime * 0.19) + 7.3);
+    float rip1 = (n1 - 0.5) * 2.0;
+    float rip2 = (n2 - 0.5) * 2.0;
+    vec3 N = normalize(vec3(rip1 * 0.10 + rip2 * 0.035, 1.0, rip2 * 0.10 - rip1 * 0.035));
 
     float fresnel = 0.08 + 0.92 * pow(max(1.0 - clamp(dot(N, V), 0.0, 1.0), 1e-4), 3.6);
     // High-tide pools read as deep turquoise basins; low-tide remnants read as shallow pale film.
@@ -459,7 +477,7 @@ export const TIDE_POOL_FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
-    gl_FragColor = vec4(col, edgeFade * 0.82 * uAlpha * mix(0.72, 1.0, smoothstep(0.0, 0.5, uFill)));
+    gl_FragColor = vec4(col, edgeFade * 0.72 * uAlpha * mix(0.72, 1.0, smoothstep(0.0, 0.5, uFill)));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }

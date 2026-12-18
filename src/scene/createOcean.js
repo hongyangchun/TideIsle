@@ -164,6 +164,7 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform float uMoonIntensity;
   uniform float uSunsetFactor;
   uniform float uNightFactor;
+  uniform float uMoonPhase;
 
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
@@ -377,7 +378,8 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       uSkyHorizon,
       uSunGlowColor,
       uSunsetFactor,
-      uNightFactor
+      uNightFactor,
+      uMoonPhase
     );
 
     // M2-3 ② mirror the same 2D cloud sheet the sky dome draws (one shared GLSL,
@@ -560,7 +562,8 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       uSkyHorizon,
       uSunGlowColor,
       uSunsetFactor,
-      uNightFactor
+      uNightFactor,
+      uMoonPhase
     );
     vec3 horizonTarget = mix(uFogColor, skyHorizonView, 0.72);
     color = mix(color, horizonTarget, blendHorizon);
@@ -682,6 +685,7 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uMoonIntensity: { value: 0.0 },
     uSunsetFactor: { value: 0.5 },
     uNightFactor: { value: 0.0 },
+    uMoonPhase: { value: 0.62 },
 
     uDeepColor: { value: new THREE.Color(0.03, 0.18, 0.35) },
     uShallowColor: { value: new THREE.Color(0.1, 0.55, 0.58) },
@@ -751,6 +755,7 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uniforms.uMoonIntensity.value = celestial.moonLightIntensity;
     uniforms.uSunsetFactor.value = celestial.sunsetFactor;
     uniforms.uNightFactor.value = celestial.nightFactor;
+    uniforms.uMoonPhase.value = celestial.moonPhase ?? 0.62;
 
     uniforms.uDeepColor.value.setRGB(p.oceanDeep[0], p.oceanDeep[1], p.oceanDeep[2], THREE.SRGBColorSpace);
     uniforms.uShallowColor.value.setRGB(p.oceanShallow[0], p.oceanShallow[1], p.oceanShallow[2], THREE.SRGBColorSpace);

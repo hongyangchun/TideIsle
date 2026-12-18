@@ -25,6 +25,21 @@
  * `dir`, `sunDir` and `moonDir` must be normalized by the caller.
  */
 export const ATMOSPHERE_SKY_GLSL = /* glsl */ `
+  // Cheap value-noise hash shared by the moon disc maria and the Milky Way band.
+  float atmHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+  float atmNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(atmHash(i), atmHash(i + vec2(1.0, 0.0)), u.x),
+      mix(atmHash(i + vec2(0.0, 1.0)), atmHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
   vec3 atmosphereSky(
     vec3 dir,
     vec3 sunDir,
@@ -34,7 +49,8 @@ export const ATMOSPHERE_SKY_GLSL = /* glsl */ `
     vec3 horizonColor,
     vec3 sunGlowColor,
     float sunsetFactor,
-    float nightFactor
+    float nightFactor,
+    float moonPhase
   ) {
     float up = clamp(dir.y, 0.0, 1.0);
 
@@ -99,19 +115,39 @@ export const ATMOSPHERE_SKY_GLSL = /* glsl */ `
     sky += vec3(0.30, 0.26, 0.38) * venusBelt * 0.42;
     sky += vec3(0.44, 0.34, 0.30) * venusBelt * 0.22;
 
-    // Luminous full moon disc & dreamy silver-blue night halo
+    // Luminous moon disc (phase-clipped crescent/gibbous with maria noise)
+    // & dreamy silver-blue night halo.
     float moonCos = max(dot(dir, moonDir), 1e-4);
     float moonVis = smoothstep(-0.05, 0.08, moonDir.y) * (0.28 + 0.72 * nightFactor);
     float moonHaloWide = pow(moonCos, 10.0) * 0.14;
     float moonHaloTight = pow(moonCos, 85.0) * 0.42;
-    float moonDisc = smoothstep(0.9982, 0.99905, moonCos) * 1.85;
+    float moonDiscMask = smoothstep(0.9982, 0.99905, moonCos);
+    // Local disc coordinates (unit radius ~ the 0.045 rad disc) for the terminator.
+    vec3 moonRight = normalize(cross(moonDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-5, 0.0, 0.0));
+    vec3 moonUp = cross(moonRight, moonDir);
+    vec2 mp = vec2(dot(dir, moonRight), dot(dir, moonUp)) / 0.045;
+    float phaseAngle = moonPhase * 6.2831853;
+    float termX = cos(phaseAngle) * sqrt(max(1.0 - mp.y * mp.y, 0.0));
+    float litSide = moonPhase < 0.5 ? 1.0 : -1.0;
+    float moonLit = smoothstep(termX - 0.07, termX + 0.07, mp.x * litSide);
+    float maria = 0.72 + 0.28 * atmNoise(mp * 2.6 + 11.3);
+    float moonDisc = moonDiscMask * moonLit * maria;
     sky += vec3(0.45, 0.65, 1.0) * (moonHaloWide + moonHaloTight) * moonVis;
-    sky += vec3(0.95, 0.98, 1.0) * moonDisc * moonVis;
+    sky += vec3(0.95, 0.98, 1.0) * moonDisc * moonVis * 0.9;
 
-    // Subtle Milky Way diagonal glow at deep night
+    // Milky Way: anisotropic band around the galactic great circle (mwCoord),
+    // broken by 2D fbm-ish noise with a dark dust lane; night-gated squared.
+    float moonIllum = 0.5 - 0.5 * cos(phaseAngle);
     float mwCoord = abs(dot(dir, normalize(vec3(0.42, 0.25, -0.87))));
-    float milkyWay = exp(-mwCoord * mwCoord * 16.0) * smoothstep(0.04, 0.45, up) * nightFactor;
-    sky += vec3(0.015, 0.03, 0.07) * milkyWay;
+    float mwBand = exp(-mwCoord * mwCoord * 16.0) * smoothstep(0.04, 0.45, up);
+    float mwNoise = atmNoise(dir.xz * 5.2 + dir.y * 2.7) * 0.6 + atmNoise(dir.xz * 13.1 - dir.y * 4.2) * 0.4;
+    float mwDust = smoothstep(0.42, 0.72, atmNoise(dir.xz * 8.4 + 3.1));
+    float milkyWay = mwBand * nightFactor * nightFactor;
+    sky += vec3(0.015, 0.03, 0.07) * milkyWay * (0.55 + 0.9 * mwNoise) * (1.0 - 0.55 * mwDust);
+    // Moonlit band: the same great-circle coordinate picks up cool silver light
+    // from the moon (widened, soft, scaled by illumination and moon height).
+    float moonBand = mwBand * nightFactor * smoothstep(0.0, 0.32, moonDir.y) * moonIllum;
+    sky += vec3(0.055, 0.075, 0.115) * moonBand * (0.6 + 0.5 * mwNoise);
 
     return sky;
   }

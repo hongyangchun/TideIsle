@@ -23,6 +23,28 @@ export function formatTime(hours) {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+/**
+ * Lunar phase (F5). TideIsle has a single 24h loop and no day counter, so the synodic
+ * month is compressed onto that loop (just as the 24h day is compressed into ~240s):
+ * phase advances continuously and wraps at midnight with no visible jump
+ * (phase(24) === phase(0)). The offset puts the full moon in the late evening.
+ */
+export const MOON_PHASE_PERIOD_HOURS = 24;
+export const MOON_PHASE_OFFSET = 0.62;
+
+/** Moon phase in [0,1): 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter. */
+export function getMoonPhase(hours) {
+  const h = normalizeHours(hours);
+  const phase = (h / MOON_PHASE_PERIOD_HOURS + MOON_PHASE_OFFSET) % 1;
+  return phase < 0 ? phase + 1 : phase;
+}
+
+/** Illuminated fraction in [0,1] of the moon disc for a phase in [0,1). */
+export function getMoonIllumination(phase) {
+  const p = ((phase % 1) + 1) % 1;
+  return 0.5 - 0.5 * Math.cos(p * Math.PI * 2);
+}
+
 const PHASES = Object.freeze({
   dawn: Object.freeze({ id: 'dawn', zh: '黎明', en: 'Dawn' }),
   morning: Object.freeze({ id: 'morning', zh: '清晨', en: 'Morning' }),
@@ -238,6 +260,8 @@ export function createCelestialStateBuffer() {
     moonDir: [0, -1, 0],
     sunElevation: 0,
     moonElevation: 0,
+    moonPhase: MOON_PHASE_OFFSET,
+    moonIllumination: getMoonIllumination(MOON_PHASE_OFFSET),
     dayFactor: 0,
     nightFactor: 0,
     sunsetFactor: 0,
@@ -342,6 +366,8 @@ export function computeCelestialState(hours, out = createCelestialStateBuffer())
   out.phase = getTimePhase(h);
   out.sunElevation = sunElevation;
   out.moonElevation = moonElevation;
+  out.moonPhase = getMoonPhase(h);
+  out.moonIllumination = getMoonIllumination(out.moonPhase);
   out.dayFactor = dayFactor;
   out.nightFactor = nightFactor;
   out.sunsetFactor = sunsetFactor;

@@ -64,6 +64,8 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     inspectMode = false;
     controls.minDistance = 8;
     controls.maxDistance = 165;
+    controls.maxPolarAngle = Math.PI * 0.485;
+    controls.minPolarAngle = 0.14;
 
     const { safePos, fov } = resolveResponsivePreset(preset);
     basePos.set(safePos[0], safePos[1], safePos[2]);
@@ -116,6 +118,8 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     inspectMode = false;
     controls.minDistance = 8;
     controls.maxDistance = 165;
+    controls.maxPolarAngle = Math.PI * 0.485;
+    controls.minPolarAngle = 0.14;
     transitionElapsed = 0;
 
     startPos.copy(camera.position);
@@ -146,6 +150,10 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     isTransitioning = false;
     controls.minDistance = 0.8;
     controls.maxDistance = 400;
+    // Free inspection views may look up at the sky (QA captures of moon/meteors/
+    // migration); the cinematic horizon clamp is restored when a preset is applied.
+    controls.maxPolarAngle = Math.PI * 0.98;
+    controls.minPolarAngle = 0.02;
     camera.position.set(position[0], position[1], position[2]);
     camera.fov = fov;
     camera.updateProjectionMatrix();

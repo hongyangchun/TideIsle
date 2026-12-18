@@ -642,6 +642,13 @@ function initApp() {
     }),
     getShadowState: () => shadowSystem.getState(),
     getCloudShadowState: () => cloudShadows.getState(),
+    // F5 living ambience: perched-gull anchors, migration gate, moon phase and meteor event.
+    getLife2State: () => ({
+      ...props.getLifeState(),
+      moonPhase: Number(celestialState.moonPhase.toFixed(4)),
+      moonIllumination: Number(celestialState.moonIllumination.toFixed(4)),
+      meteor: sky.getMeteorState(),
+    }),
     setCloudShadowDebug: (opts = {}) => cloudShadows.setDebug(opts),
     resetPerfMetrics: () => {
       frameHistoryIdx = 0;
