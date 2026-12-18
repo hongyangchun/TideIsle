@@ -255,6 +255,31 @@
   - 结构保证：`test/lifeAmbience.test.mjs` 断言 `LifeAmbience` 组恰好 6 个 InstancedMesh 批次（Low 同）、海豚默认不注册；天穹新增内容全为片元着色器计算（0 新 draw）；每帧更新路径全部使用预分配 scratch（无每帧分配）。
 - **计数**：新增实例批次 6（栖停鸥身体/头、候鸟 V 群、海葵、小螺、鱼群）；LOW 鱼群 20；测试 175 → **188**（新增 12 条生活氛围断言 + 1 条月相断言）。
 
+### F6 交互与彩蛋：灯塔点灯 / 镜筒视角 / 隐藏彩蛋 / 热点小物 / 季节·节日·阵雨（1440×900 High 实机）
+
+| 灯塔门内螺旋梯微景（半开门 · 暖凹室 · 楔形踏步 · 扶手） | 点灯前 → 后（cam3 深夜 21:30，仅改既有材质系数） |
+| :---: | :---: |
+| ![螺旋梯](docs/screenshots/full-story-lighthouse-stair.png) | ![熄灯](docs/screenshots/full-story-lighthouse-lamp-before.png) → ![点灯](docs/screenshots/full-story-lighthouse-lamp-after.png) |
+
+| 望远镜道具（前） → 镜筒视角 FOV 18° + CSS 圆形暗角（后） | 阵雨前 → 后（cam1 16:48，High 1500 雨丝） |
+| :---: | :---: |
+| ![望远镜前](docs/screenshots/full-story-scope-before.png) → ![镜筒后](docs/screenshots/full-story-scope-after.png) | ![雨前](docs/screenshots/full-story-rain-before.png) → ![雨后](docs/screenshots/full-story-rain-after.png) |
+
+| 礁石海豹（周期性抬头 / 拍尾 / 滑水） | 门廊橘猫（尾尖慢摆） |
+| :---: | :---: |
+| ![海豹](docs/screenshots/full-story-seal.png) | ![橘猫](docs/screenshots/full-story-cat.png) |
+
+| 海湾节日纸灯笼（默认关闭，14 盏实例化） | 秋季调色（默认关闭，调色板外层相乘） |
+| :---: | :---: |
+| ![节日灯串](docs/screenshots/full-story-festival.png) | ![秋季](docs/screenshots/full-story-season-autumn.png) |
+
+- **内容**：① 灯塔门内微景——木门改半开 35°，门洞由实心门套改为真实门框（两侧壁柱 + 过梁），门内 1 m 进深凹室含暖色背板、地面灯带、7 块楔形踏步盘旋上升 + 铁扶手；因塔基为承重实心砌体，按「微景」口径在门洞进深内做浅浮雕式螺旋，而不是掏空塔基。② 点击灯室（世界球半径 2.0）切换点灯/熄灯：只改 `beamMat`/`lensGlow` 强度系数（熄灭时 0.08 / 0.22），并合成 2 声不同音高的「咔嗒」；帮助卡新增一行说明。③ 西崖观景台望远镜镜筒视角：1.2 s 缓动到眼位、FOV 18°、缓慢有界扫视（±0.13 rad 偏航 / ±0.04 rad 俯仰），HUD 纯 CSS 圆形暗角罩；点任意处 / `Esc` / 切机位恢复，override 期间禁用 OrbitControls（`createTelescopeOverride` 纯状态机）。④ 隐藏彩蛋组：礁石海豹（26 s 周期抬头 / 拍尾 / 滑水，1 个合批网格 + 顶点着色器）、门廊橘猫（尾尖慢摆）、树洞信箱、灯塔守则牌、潮汐池黄铜潮位牌（按虚拟潮位实时重绘）。⑤ 统一 `storyHotspots` 注册表：按下/抬起位移 < 6 px 才算点击，移动端命中直径 ≥44 px、桌面 hover 才显示 pointer；门廊灯 / 船头灯 / 营火热点只拨高既有材质系数，无新光源。⑥ 季节调色与节日灯串为默认关闭的彩蛋模式（`?season=autumn|winter|spring|summer`、`?festival=1`）；季节只把既有调色板外层乘色偏，节日复用 `festoonGlow` 漂 14 盏纸灯笼（InstancedMesh，随潮位上下浮动，不加光源）。⑦ 阵雨默认关闭（`?rain=1`）：云变暗加厚、雾 ×1.55、日光 ×0.55、相机局部雨丝顶点着色器循环（High 1500 / Medium 800 / Low 关），不做 SSR 积水/闪电。
+- **性能**（1440×900 CSS、High、cam1、暂停 16:48、同浏览器同标签页 A/B，`resetPerfMetrics()` 后 6 s 窗口）：环境 rAF 上限 30 Hz（两轮相同），自适应档位稳定在 DPR 0.78；基线（彩蛋/雨全关）avg **30 FPS** / p95 33.9 ms / 1% low 28.5；全开（节日灯串 + 阵雨）avg **30 FPS（降幅 0% ≤10%）** / p95 33.5 ms / 1% low 28.6。draw calls 275 → 277（节日灯串 +1、雨丝 +1）；连同常驻彩蛋（海豹/橘猫/守则牌/潮位牌各 1）故事层合计 **+6 ≤ 6**。`pointLights` **4 = 4（0 新增）**；全开三角 377,091 → 378,211（+0.30%）。
+- **不回滚既有不变量**：LANDMARKS、几何登记与 M2 特性不动；热点命中不影响键盘 `1–6` 机位与 OrbitControls 默认事件；每帧路径复用闭包 scratch（海豹/猫动画在顶点着色器、纸灯笼实例矩阵复用 4 个 scratch、潮位牌仅在潮位变化 >0.004 m 或 2 s 节流时重绘）。
+- **计数**：新增 5 个故事热点、14 盏节日纸灯笼、雨丝 High 1500 / Medium 800 / Low 0；测试 188 → **204**（新增 12 条故事模式纯函数断言 + 4 条场景故事层断言）。
+
+
+
 ### 响应式 HUD 实拍（桌面窄屏 1280×768 / 移动 390×844）
 
 | 桌面 1280×768 | 移动 390×844 |
@@ -332,6 +357,9 @@ npm run preview   # 本地预览生产构建产物
 - `H`：隐藏 / 显示控制界面（沉浸观景模式）；≤820px 窄屏下 `⋯` 展开/收起时间与声景控制面板
 - `?`：打开 / 关闭快捷操作说明卡（`Esc` 可关闭）
 - 鼠标左键拖拽 / 滚轮缩放（触屏单指拖拽 / 双指缩放）：在当前机位基础上自由环绕观察
+- 点击灯塔灯室：点灯 / 熄灯（只改光束与透镜亮度，附两声合成「咔嗒」）；点击西崖观景台望远镜：进入 FOV 18° 镜筒视角，点任意处 / `Esc` / 切机位退出
+- 点击门廊灯 / 船头灯 / 营火：对应暖光或火焰短暂「旺一下」（仅调既有材质系数，不新增光源）
+- 彩蛋模式默认关闭，可用 URL 开启：`?season=autumn`（季节调色）、`?festival=1`（海湾纸灯笼）、`?rain=1`（阵雨，High/Medium 生效，Low 关闭）
 
 ## 技术栈与目录结构
 
