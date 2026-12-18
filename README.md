@@ -160,6 +160,6 @@ TideIsle/
 ├── test/                       # Node 内置单元测试套件（68 个单测，含真实场景 18 梯段/125 级/29 平台几何断言与零相交/净空校验）
 ├── docs/
 │   ├── ISLAND_LAYOUT.md        # 地形、建筑锚点、可达性步行网络与净空文档（与 LANDMARKS 单源同步）
-│   └── screenshots/            # 实机验证截图（11 张主视图 + 14 张 M1 可达性近景证据）
+│   └── screenshots/            # 实机验证截图（11 张主视图 + 14 张 M1 近景证据 + 2 张 M2 收口证据）
 └── .github/workflows/ci.yml    # GitHub Actions 自动化测试与构建
 ```
