@@ -965,7 +965,7 @@ export function createFoamBubbleTexture(size = 256, cells = 14, seed = 70707) {
         const d = Math.hypot(dx, dy);
         dot = (1 - smoothstep(nearest.dotR * 0.55, nearest.dotR, d)) * (nearest.tone > 0.95 ? 1 : 0.55);
       }
-      const alpha = clamp(edge * 0.72 + dot * 0.9, 0, 1);
+      const alpha = clamp(edge * 0.48 + dot * 0.6, 0, 1);
       const idx = (y * size + x) * 4;
       data[idx] = Math.round(255 * (nearest ? nearest.tone : 1));
       data[idx + 1] = Math.round(235 * alpha + 20);
