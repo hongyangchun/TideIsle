@@ -1,4 +1,4 @@
-import { CAMERA_PRESETS } from '../data/cameras.js';
+import { CAMERA_PRESETS, formatPresetHour } from '../data/cameras.js';
 
 const FORM_CONTROL_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
@@ -58,6 +58,8 @@ export function createHud(callbacks) {
   const phaseEnEl = document.getElementById('phase-en');
   const tideReadoutEl = document.getElementById('tide-readout');
   const timeSlider = document.getElementById('time-slider');
+  const matchTimeBtn = document.getElementById('match-time-btn');
+  const matchTimeLabel = document.getElementById('match-time-label');
   const playPauseBtn = document.getElementById('play-pause-btn');
   const playPauseIcon = document.getElementById('play-pause-icon');
   const audioBtn = document.getElementById('audio-btn');
@@ -69,6 +71,8 @@ export function createHud(callbacks) {
   const closeHelpBtn = document.getElementById('close-help-btn');
   const shortcutPopover = document.getElementById('shortcut-popover');
   const hideHudBtn = document.getElementById('hide-hud-btn');
+  const moreControlsBtn = document.getElementById('more-controls-btn');
+  const controlsPanel = document.getElementById('controls-panel');
   const cameraBar = document.getElementById('camera-bar');
   const cameraDescEl = document.getElementById('camera-desc');
 
@@ -91,6 +95,7 @@ export function createHud(callbacks) {
     btn.setAttribute('aria-pressed', i === 0 ? 'true' : 'false');
     btn.innerHTML = `<span class="cam-num">${preset.index}</span><span class="cam-name">${preset.name}</span>`;
     btn.addEventListener('click', () => {
+      setMobileControlsOpen(false);
       callbacks.onSelectCamera(i);
     });
     cameraBar.appendChild(btn);
@@ -98,6 +103,22 @@ export function createHud(callbacks) {
   }
 
   // On-demand shortcut help popover toggle (keeps viewport clutter-free by default)
+  function setMobileControlsOpen(open) {
+    if (!controlsPanel || !moreControlsBtn) return;
+    const expanded = Boolean(open);
+    controlsPanel.classList.toggle('is-mobile-open', expanded);
+    moreControlsBtn.setAttribute('aria-expanded', String(expanded));
+    moreControlsBtn.setAttribute('aria-label', expanded ? '收起时间与声景控制' : '展开时间与声景控制');
+    moreControlsBtn.title = expanded ? '收起时间与声景控制' : '展开时间与声景控制';
+  }
+
+  if (moreControlsBtn) {
+    moreControlsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMobileControlsOpen(!controlsPanel.classList.contains('is-mobile-open'));
+    });
+  }
+
   function setHelpOpen(open) {
     helpOpen = Boolean(open);
     if (shortcutPopover) {
@@ -107,6 +128,7 @@ export function createHud(callbacks) {
       helpBtn.classList.toggle('is-active', helpOpen);
       helpBtn.setAttribute('aria-expanded', String(helpOpen));
     }
+    if (helpOpen) setMobileControlsOpen(false);
   }
 
   if (helpBtn) {
@@ -120,6 +142,11 @@ export function createHud(callbacks) {
   }
 
   function handleDocumentClick(e) {
+    if (controlsPanel && controlsPanel.classList.contains('is-mobile-open')) {
+      if (!controlsPanel.contains(e.target) && !(moreControlsBtn && moreControlsBtn.contains(e.target))) {
+        setMobileControlsOpen(false);
+      }
+    }
     if (!helpOpen || !shortcutPopover) return;
     if (shortcutPopover.contains(e.target) || (helpBtn && helpBtn.contains(e.target))) return;
     setHelpOpen(false);
@@ -160,6 +187,12 @@ export function createHud(callbacks) {
     callbacks.onTogglePlay();
   });
 
+  if (matchTimeBtn) {
+    matchTimeBtn.addEventListener('click', () => {
+      callbacks.onMatchCameraTime();
+    });
+  }
+
   audioBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     callbacks.onToggleAudio();
@@ -175,6 +208,7 @@ export function createHud(callbacks) {
 
   function setHudHidden(hidden) {
     hudHidden = Boolean(hidden);
+    if (hudHidden) setMobileControlsOpen(false);
     if (hudHidden && helpOpen) setHelpOpen(false);
     hudRoot.classList.toggle('hud-hidden', hudHidden);
     hudRoot.setAttribute('aria-hidden', String(hudHidden));
@@ -199,6 +233,13 @@ export function createHud(callbacks) {
       e.preventDefault();
       setHelpOpen(false);
       if (helpBtn) helpBtn.focus();
+      return;
+    }
+
+    if (e.key === 'Escape' && controlsPanel && controlsPanel.classList.contains('is-mobile-open')) {
+      e.preventDefault();
+      setMobileControlsOpen(false);
+      if (moreControlsBtn) moreControlsBtn.focus();
       return;
     }
 
@@ -273,6 +314,12 @@ export function createHud(callbacks) {
     }
     if (cameraDescEl) {
       cameraDescEl.innerHTML = `<span class="caption-title">${preset.name} · ${preset.en}</span><span class="caption-sep" aria-hidden="true"> · </span><span class="caption-detail">${preset.description}</span>`;
+    }
+    if (matchTimeBtn && Number.isFinite(preset.recommendedHour)) {
+      const clock = formatPresetHour(preset.recommendedHour);
+      if (matchTimeLabel) matchTimeLabel.textContent = `匹配 ${clock}`;
+      matchTimeBtn.setAttribute('aria-label', `匹配当前机位推荐时段 ${clock}`);
+      matchTimeBtn.title = `匹配当前机位推荐时段 ${clock}（${preset.name}）`;
     }
   }
 

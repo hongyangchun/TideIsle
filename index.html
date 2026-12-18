@@ -3,10 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>TideIsle · 潮屿 3D 海岛互动体验</title>
+    <title>TideIsle · 潮屿 · 写实海岛光影之旅</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1624'/%3E%3Cpath d='M4 21c4-3 8-3 12 0s8 3 12 0' fill='none' stroke='%23f3c173' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='22' cy='10' r='3.5' fill='%23f5ecdc'/%3E%3C/svg%3E" />
     <meta
       name="description"
-      content="TideIsle 潮屿：基于 Three.js 全程序化打造的电影感微缩海岛互动沙盘，包含灯塔渔村、瀑布拱门、24小时昼夜循环、6 个电影机位与 Web Audio 合成声景。"
+      content="TideIsle 潮屿：基于 Three.js 全程序化打造的写实电影感海岛光影互动体验，包含灯塔渔村、瀑布拱门、潮汐与风场、24 小时昼夜循环、6 个摄影机位与 Web Audio 合成声景。"
     />
   </head>
   <body>
@@ -20,7 +21,7 @@
               <h1 class="brand-title">潮屿</h1>
               <span class="brand-en">TideIsle</span>
             </div>
-            <p class="brand-sub">电影感微缩沙盘 · 昼夜与潮汐之岛</p>
+            <p class="brand-sub">写实海岛光影之旅 · 昼夜与潮汐之岛</p>
           </div>
 
           <div class="controls-wrapper">
@@ -34,6 +35,16 @@
                   </span>
                   <span id="tide-readout" class="tide-readout" aria-live="off">涨潮 +0.00m</span>
                 </div>
+                <button
+                  id="match-time-btn"
+                  type="button"
+                  class="hud-btn hud-btn-match"
+                  aria-label="匹配当前机位推荐时段"
+                  title="匹配当前机位推荐时段"
+                >
+                  <span aria-hidden="true">◷</span>
+                  <span id="match-time-label" class="match-time-label">匹配时段</span>
+                </button>
                 <button
                   id="play-pause-btn"
                   type="button"
@@ -115,6 +126,17 @@
                   ✕
                 </button>
               </div>
+              <button
+                id="more-controls-btn"
+                type="button"
+                class="hud-btn hud-btn-icon more-controls-btn"
+                aria-label="展开时间与声景控制"
+                aria-expanded="false"
+                aria-controls="controls-panel"
+                title="展开时间与声景控制"
+              >
+                ⋯
+              </button>
             </div>
 
             <aside
@@ -139,6 +161,7 @@
                 <li><kbd>1</kbd>–<kbd>6</kbd><span>平滑切换 6 个电影机位</span></li>
                 <li><kbd>Space</kbd><span>暂停 / 继续昼夜流转</span></li>
                 <li><kbd>M</kbd><span>开启 / 静音三层声景（海浪 / 风叶 / 生命）</span></li>
+                <li><kbd>◷</kbd><span>匹配当前机位推荐时段（暂停并对齐时间）</span></li>
                 <li><kbd>R</kbd><span>重置当前机位构图</span></li>
                 <li><kbd>H</kbd><span>隐藏 / 显示控制界面</span></li>
                 <li><kbd>拖拽 / 滚轮</kbd><span>环绕与缩放自由观察</span></li>
@@ -149,9 +172,9 @@
 
         <footer class="hud-bottom">
           <p id="camera-desc" class="camera-caption">
-            <span class="caption-title">海湾全景 · Bay Diorama</span>
+            <span class="caption-title">海湾全景 · Bay Panorama</span>
             <span class="caption-sep" aria-hidden="true"> · </span>
-            <span class="caption-detail">俯瞰微缩潮屿全貌：双峰飞瀑、溪桥渔村、栈桥渔舟、海蚀拱门与悬崖灯塔</span>
+            <span class="caption-detail">低空掠过月牙湾：礁石棕榈压角，灯塔落于画面右三分之一</span>
           </p>
           <nav
             id="camera-bar"

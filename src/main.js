@@ -199,6 +199,17 @@ function initApp() {
   hud = createHud({
     onSelectCamera: (index) => cameraRig.transitionTo(index),
     onResetCamera: () => cameraRig.resetCurrent(),
+    onMatchCameraTime: () => {
+      const preset = CAMERA_PRESETS[cameraRig.getActiveIndex()];
+      if (!preset || !Number.isFinite(preset.recommendedHour)) return;
+      isCyclePlaying = false;
+      currentHours = normalizeHours(preset.recommendedHour);
+      computeCelestialState(currentHours, celestialState);
+      getTideState(currentHours, TIDE_CONFIG, tideState);
+      hud.updateTimeUI(celestialState, isCyclePlaying);
+      hud.updateTideUI(tideState);
+      syncSoundscape();
+    },
     onTogglePlay: () => {
       isCyclePlaying = !isCyclePlaying;
       computeCelestialState(currentHours, celestialState);

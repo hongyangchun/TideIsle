@@ -28,7 +28,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   let isTransitioning = false;
   let inspectMode = false;
   let transitionElapsed = 0;
-  const transitionDuration = 1.35;
+  const transitionDuration = 2.2;
 
   const startPos = new THREE.Vector3();
   const startTarget = new THREE.Vector3();
@@ -163,7 +163,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
 
       // Gentle upward arc during long camera flights so we soar gracefully over terrain ridges
       const chord = startPos.distanceTo(endPos);
-      const arcLift = Math.sin(rawT * Math.PI) * Math.min(10, chord * 0.12);
+      const arcLift = Math.sin(rawT * Math.PI) * Math.min(4, chord * 0.05);
 
       tmpPos.lerpVectors(startPos, endPos, t);
       tmpPos.y += arcLift;
