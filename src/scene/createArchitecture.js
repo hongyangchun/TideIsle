@@ -3624,39 +3624,6 @@ export function createArchitecture(textures, disposables) {
     recordSceneSlab('campfire-branch', sx, sz, 0.76, 0.64, st.rotation.y);
   }
 
-  // Round-4 B (P2-7): stone slab link across the unpaved gap between the main path west end
-  // (FOOTPATH_POINTS[0] (-10.82,19.31)) and the west-lookout branch foot
-  // (BRANCH_FOOTPATHS.westLookout[0] (-16.8,19.3), the westlookout-01 start) — 5.98m of bare
-  // beach with no paving. Slab centres run (-12.35,19.45) -> (-16.25,19.30) on the flat shelf
-  // (terrain 1.17-1.28); the strip stops east short of jetty-head-2's treads and west short of
-  // westlookout-01's first tread, and every candidate is tread-checked (T10 guard above).
-  {
-    const westLinkA = { x: -12.35, z: 19.45 };
-    const westLinkB = { x: -16.25, z: 19.3 };
-    const westLinkSteps = 7;
-    const westLinkYaw = Math.atan2(westLinkB.x - westLinkA.x, westLinkB.z - westLinkA.z);
-    for (let s = 0; s < westLinkSteps; s += 1) {
-      const t = (s + 0.5) / westLinkSteps;
-      const sx = lerp(westLinkA.x, westLinkB.x, t);
-      const sz = lerp(westLinkA.z, westLinkB.z, t);
-      const sy = getIslandHeight(sx, sz);
-      const w = lerp(0.95, 1.18, rngPath());
-      const d = lerp(0.46, 0.58, rngPath());
-      const slabYaw = westLinkYaw + (rngPath() - 0.5) * 0.08;
-      if (slabHitsBuiltTread(sx, sz, w, d, slabYaw)) continue;
-      const nrm = getIslandNormal(sx, sz, 0.5);
-      const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
-      slab.scale.set(w, 0.18, d);
-      slab.position.set(sx, sy - 0.05, sz);
-      slab.rotation.order = 'YXZ';
-      slab.rotation.y = slabYaw;
-      const slopePitch = Math.atan2(-(nrm[0] * Math.sin(westLinkYaw) + nrm[2] * Math.cos(westLinkYaw)), Math.max(nrm[1], 0.25));
-      slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
-      slab.receiveShadow = true;
-      group.add(slab);
-      recordSceneSlab('west-branch-link', sx, sz, w, d, slabYaw);
-    }
-  }
 
   // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline and clear of all architecture
   const trailLampSpecs = [
@@ -3772,6 +3739,93 @@ export function createArchitecture(textures, disposables) {
     geos,
     sideWalls: false,
   });
+
+  // Round-4 B (P2-7) + M2-0 (P2-1'): stone slab link across the unpaved west beach, now running the
+  // FULL route from the main-path west end (FOOTPATH_POINTS[0] (-10.82,19.31)) past the jetty-head-2
+  // flight foot (-11.417,19.530) to the westlookout-01 first tread east face (-16.80,19.30) — the
+  // round-4 strip stopped ~2.3m short of the flight foot (3 of 7 candidates skipped by the tread
+  // guard) and 0.6m short of westlookout-01. This block runs AFTER the jetty build, so the guard
+  // sees every flight (including jetty-head-2) and a pad-overlap veto keeps slabs out of the stone
+  // pads; the creek-bridge deck zone still keeps seg-0 slabs off the bridge approach (measured
+  // round-4 A2), so the beach chain terminates on the west abutment cap (top ~1.01) that carries
+  // the deck end. Measured (M2-0): the paved chain — beach slabs + abutment cap + jetty-head-2
+  // treads + bay connector treads + jetty-head pad + westlookout-01 treads — connects main path to
+  // lookout trail with worst route gap <= 0.20m (asserted in sceneGeometry.test.mjs).
+  {
+    // Explicit candidates (measured M2-0, east -> west). Sizes/yaws are tuned so each rect clears
+    // the flight bands it must abut; the guard below still vetoes any tread/pad overlap.
+    const westLinkCandidates = [
+      { x: -10.85, z: 19.35, w: 1.05, d: 0.55, yaw: -1.50 }, // bridge west-abutment cap junction
+      { x: -11.06, z: 19.40, w: 0.80, d: 0.45, yaw: -1.49 }, // east beach, ~0.05m off jetty-head-2's east tread face
+      { x: -13.75, z: 19.85, w: 1.00, d: 0.50, yaw: -1.60 }, // bay-mouth slot west of the bay connector's west end face
+      { x: -14.300, z: 19.375, w: 1.13, d: 0.53, yaw: -1.637 }, // round-4 B placed slab 1 (kept verbatim)
+      { x: -14.857, z: 19.354, w: 1.17, d: 0.47, yaw: -1.607 }, // round-4 B placed slab 2
+      { x: -15.414, z: 19.332, w: 1.09, d: 0.49, yaw: -1.614 }, // round-4 B placed slab 3
+      { x: -15.971, z: 19.311, w: 1.03, d: 0.46, yaw: -1.615 }, // round-4 B placed slab 4
+      { x: -16.50, z: 19.30, w: 1.00, d: 0.50, yaw: -1.571 }, // west extension abutting westlookout-01's first tread east face
+    ];
+    // Minimal SAT penetration depth between two convex quads (0 when separated).
+    const quadDepth2D = (a, b) => {
+      let depth = Infinity;
+      for (const P of [a, b]) {
+        for (let e = 0; e < 4; e += 1) {
+          const [x1, z1] = P[e];
+          const [x2, z2] = P[(e + 1) % 4];
+          const ex = x2 - x1;
+          const ez = z2 - z1;
+          const l = Math.hypot(ex, ez);
+          if (l < 1e-9) continue;
+          const ax = -ez / l;
+          const az = ex / l;
+          let mnA = Infinity, mxA = -Infinity, mnB = Infinity, mxB = -Infinity;
+          for (const [x, z] of a) { const p = x * ax + z * az; if (p < mnA) mnA = p; if (p > mxA) mxA = p; }
+          for (const [x, z] of b) { const p = x * ax + z * az; if (p < mnB) mnB = p; if (p > mxB) mxB = p; }
+          const ov = Math.min(mxA, mxB) - Math.max(mnA, mnB);
+          if (ov <= 0.005) return 0;
+          if (ov < depth) depth = ov;
+        }
+      }
+      return depth;
+    };
+    const slabHitsBuiltPad = (sx, sz, w, d, yaw) => {
+      const rectOf = (cx, cz, hw, hd, ry) => {
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [cx + i * hw * c + j * hd * s, cz - i * hw * s + j * hd * c]);
+      };
+      const cand = rectOf(sx, sz, w * 0.5, d * 0.5, yaw);
+      const slabTop = getIslandHeight(sx, sz) + 0.04;
+      for (const pad of getSceneGeometryLog().pads) {
+        if (Math.hypot(pad.x - sx, pad.z - sz) > 3) continue;
+        // Only veto when the pad solid actually stands at the slab's own level (a slab can sink
+        // into and be hidden by such a cap). Anchoring-envelope pads whose tops sit far above the
+        // beach (e.g. boathouse-apron top 1.98 vs slab ~1.3) never see the slab, and the round-4
+        // beach slabs under their north fringe stay placeable (measured M2-0).
+        if (Math.abs(pad.topY - slabTop) > 0.6) continue;
+        const padRect = rectOf(pad.x, pad.z, pad.width * 0.5, pad.depth * 0.5, pad.yaw);
+        const depth = quadDepth2D(cand, padRect);
+        if (depth > 0.005) return true;
+      }
+      return false;
+    };
+
+    for (const c of westLinkCandidates) {
+      const sy = getIslandHeight(c.x, c.z);
+      if (slabHitsBuiltTread(c.x, c.z, c.w, c.d, c.yaw)) continue;
+      if (slabHitsBuiltPad(c.x, c.z, c.w, c.d, c.yaw)) continue;
+      const nrm = getIslandNormal(c.x, c.z, 0.5);
+      const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+      slab.scale.set(c.w, 0.18, c.d);
+      slab.position.set(c.x, sy - 0.05, c.z);
+      slab.rotation.order = 'YXZ';
+      slab.rotation.y = c.yaw;
+      const slopePitch = Math.atan2(-(nrm[0] * Math.sin(c.yaw) + nrm[2] * Math.cos(c.yaw)), Math.max(nrm[1], 0.25));
+      slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
+      slab.receiveShadow = true;
+      group.add(slab);
+      recordSceneSlab('west-branch-link', c.x, c.z, c.w, c.d, c.yaw);
+    }
+  }
 
   // Longitudinal stringers (start at the bay end so they never cross the landing/bay steps)
   const jBeamGeo = ensureUv1(new THREE.BoxGeometry(0.18, 0.24, jLen - bayEndZ));

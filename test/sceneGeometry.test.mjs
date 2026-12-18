@@ -1560,6 +1560,50 @@ test('T10: no tread core rectangle rides on any footpath slab (round-4 A3)', () 
   }
 });
 
+test('west-branch beach chain connects main path to lookout trail (M2-0 P2-1)', () => {
+  // The full west beach route: creek-bridge west landing -> FOOTPATH_POINTS[0] beach head ->
+  // jetty-head-2 flight foot -> across the bay mouth -> round-4 B strip -> westlookout-01's first
+  // tread east face. Every sample must sit within 0.20m of recorded paving (beach slabs, the
+  // jetty-head-2 / bay-connector / westlookout-01 treads, landing pads, and the creek-bridge deck
+  // + west abutment). Measured M2-0 worst: 0.063m (jetty-head-2 east tread face).
+  const chainSlabs = slabs.filter((s) => s.name === 'west-branch-link');
+  assert.ok(chainSlabs.length >= 8, `expected the full 8-slab west-branch beach chain, got ${chainSlabs.length}`);
+  const paving = [];
+  for (const s of slabs) paving.push({ name: s.name, rect: rectCorners(s.x, s.z, s.width / 2, s.depth / 2, s.yaw || 0) });
+  for (const f of stairs) {
+    if (!/jetty-head-2|westlookout-01|boathouse-jetty-connector/.test(f.name)) continue;
+    for (const step of f.steps) paving.push({ name: f.name, rect: stepRect(step) });
+  }
+  for (const p of pads) paving.push({ name: p.name, rect: rectCorners(p.x, p.z, p.width / 2, p.depth / 2, p.yaw) });
+  for (const st of structures) {
+    if (!/creek-bridge-(deck|west-abut)/.test(st.name)) continue;
+    paving.push({ name: st.name, rect: rectCorners(st.x, st.z, st.width / 2, st.depth / 2, st.yaw) });
+  }
+  const route = [
+    [-10.67, 19.86], [-10.82, 19.31], [-11.417, 19.53], [-13.62, 19.64], [-14.3, 19.375], [-16.25, 19.3], [-16.8, 19.3],
+  ];
+  for (let leg = 0; leg < route.length - 1; leg += 1) {
+    const [ax, az] = route[leg];
+    const [bx, bz] = route[leg + 1];
+    const n = Math.max(4, Math.round(Math.hypot(bx - ax, bz - az) / 0.1));
+    for (let i = 0; i <= n; i += 1) {
+      const t = i / n;
+      const px = ax + (bx - ax) * t;
+      const pz = az + (bz - az) * t;
+      let d = Infinity;
+      let who = '';
+      for (const p of paving) {
+        const dd = pointToQuadDistance(px, pz, p.rect);
+        if (dd < d) { d = dd; who = p.name; }
+      }
+      assert.ok(
+        d <= 0.20,
+        `beach route sample (${px.toFixed(2)},${pz.toFixed(2)}) is ${d.toFixed(3)}m from the nearest paving (${who}) — west-branch chain has a bare gap`,
+      );
+    }
+  }
+});
+
 test('T11: festoon lamp post is registered as a prop and keeps >=0.30m net clearance (round-4 A3)', () => {
   const post = props.find((p) => p.name === 'festoon-post');
   assert.ok(post, 'missing festoon-post prop record (T11 registration)');
