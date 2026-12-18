@@ -47,6 +47,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
   varying float vWaterDepth;
   varying float vWaveCrest;
   varying float vFolding;
+  varying float vViewDepth;
 
   float sampleTerrainHeight(vec2 xz) {
     vec2 uv = xz / uIslandSpan + 0.5;
@@ -118,6 +119,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
     // M2-2 ⑧ receiveShadow wiring for ShaderMaterial
     vec3 transformedNormal = normalMatrix * objectNormal;
     vec4 worldPosition = vec4(worldPos, 1.0);
+    vViewDepth = -( viewMatrix * worldPosition ).z;
     #include <shadowmap_vertex>
 
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
@@ -149,6 +151,8 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform float uPmremRoughness;
   uniform float uPmremLevels;            // 6 on Medium, 3 on Low
   uniform float uIslandShadowStrength;   // height-field ray-march island shadow
+  uniform vec2 uCascadeBreaks;            // CSM cascade edges normalized by uShadowFar
+  uniform float uShadowFar;              // CSM shadow distance (matches createShadowSystem)
   uniform float uDebugCube;             // QA: show the raw cube probe
 
   uniform vec3 uSunDir;
@@ -186,6 +190,7 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   varying float vWaterDepth;
   varying float vWaveCrest;
   varying float vFolding;
+  varying float vViewDepth;
 
   ${ATMOSPHERE_SKY_GLSL}
 
@@ -420,14 +425,44 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float sunShadow = 1.0;
     #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
       if (receiveShadow) {
-        sunShadow = getShadow(
-          directionalShadowMap[0],
-          directionalLightShadows[0].shadowMapSize,
-          directionalLightShadows[0].shadowIntensity,
-          directionalLightShadows[0].shadowBias,
-          directionalLightShadows[0].shadowRadius,
-          vDirectionalShadowCoord[0]
-        );
+        // CSM (F2a): pick the cascade that contains this fragment so the glint
+        // occlusion matches the main shadow pass. Literal indices keep the
+        // sampler array valid on every GLSL ES version.
+        float oceanLinearDepth = vViewDepth / max( uShadowFar, 1.0 );
+        #if NUM_DIR_LIGHT_SHADOWS > 2
+          if (oceanLinearDepth >= uCascadeBreaks.y) {
+            sunShadow = getShadow(
+              directionalShadowMap[2],
+              directionalLightShadows[2].shadowMapSize,
+              directionalLightShadows[2].shadowIntensity,
+              directionalLightShadows[2].shadowBias,
+              directionalLightShadows[2].shadowRadius,
+              vDirectionalShadowCoord[2]
+            );
+          } else
+        #endif
+        #if NUM_DIR_LIGHT_SHADOWS > 1
+          if (oceanLinearDepth >= uCascadeBreaks.x) {
+            sunShadow = getShadow(
+              directionalShadowMap[1],
+              directionalLightShadows[1].shadowMapSize,
+              directionalLightShadows[1].shadowIntensity,
+              directionalLightShadows[1].shadowBias,
+              directionalLightShadows[1].shadowRadius,
+              vDirectionalShadowCoord[1]
+            );
+          } else
+        #endif
+        {
+          sunShadow = getShadow(
+            directionalShadowMap[0],
+            directionalLightShadows[0].shadowMapSize,
+            directionalLightShadows[0].shadowIntensity,
+            directionalLightShadows[0].shadowBias,
+            directionalLightShadows[0].shadowRadius,
+            vDirectionalShadowCoord[0]
+          );
+        }
       }
     #endif
     float sunUpGate = smoothstep(0.02, 0.16, Lsun.y) * clamp(uSunIntensity, 0.0, 1.0);
@@ -587,7 +622,7 @@ function createCircularOceanGeometry(maxRadius = 485, radialRings = 118, angular
   return geo;
 }
 
-export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSize = 512 } = {}) {
+export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSize = 512, cascadeBreaks = null, shadowFar = 150 } = {}) {
   const baked = bakeIslandHeightField(heightMapSize, ISLAND_WORLD_SPAN);
   const heightTex = new THREE.DataTexture(baked.data, baked.size, baked.size, THREE.RGBAFormat);
   heightTex.magFilter = THREE.LinearFilter;
@@ -626,6 +661,9 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uPmremLevels: { value: 6 },
     uIslandShadowStrength: { value: 1.0 },
     uDebugCube: { value: 0.0 },
+    // CSM cascade selection for the glint shadow lookup (F2a)
+    uCascadeBreaks: { value: new THREE.Vector2(...(cascadeBreaks || [25 / 150, 65 / 150])) },
+    uShadowFar: { value: shadowFar },
     // envmap_common_pars_fragment uniforms (PMREM CubeUV sampling)
     envMap: { value: null },
     envMapIntensity: { value: 1.0 },

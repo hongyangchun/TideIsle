@@ -29,7 +29,6 @@ export const CASCADE_LAYER_BASE = 4;
 
 const _sphere = new THREE.Sphere();
 const _center = new THREE.Vector3();
-const _fwd = new THREE.Vector3();
 
 function isLitMaterial(material) {
   if (!material || material.isShaderMaterial) return false;
@@ -83,7 +82,7 @@ export function createShadowSystem({
     mode: wantCsm ? 'csm' : 'legacy',
     tier: quality.tier,
     cascades: wantCsm ? config.cascades : 1,
-    cascadeRanges: ranges,
+    cascadeRanges: wantCsm ? ranges : [[0, config.maxFar]],
     cascadeMapSizes: wantCsm ? [...config.cascadeMapSizes] : [quality.shadowMapSize],
     pcss: Boolean(usePcss),
     updateIntervalFrames: config.updateIntervalFrames,
@@ -214,6 +213,7 @@ export function createShadowSystem({
 
   function assignCascades() {
     camera.updateMatrixWorld();
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     const counts = new Array(ranges.length).fill(0);
     for (const caster of casters) {
       _sphere.center.copy(caster.center).applyMatrix4(caster.object.matrixWorld);
@@ -251,7 +251,6 @@ export function createShadowSystem({
   let frame = 0;
   let firstUpdate = true;
   let lastFov = camera.fov;
-  let lastAspect = camera.aspect;
   let lastAspectRatio = camera.aspect;
   const sunDir = new THREE.Vector3();
 
@@ -299,7 +298,6 @@ export function createShadowSystem({
       }
     }
     firstUpdate = false;
-    _fwd.copy(sunDir);
   }
 
   return {

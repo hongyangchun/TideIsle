@@ -38,6 +38,7 @@ import {
   registerStaticReflectionLayers,
 } from './scene/createReflections.js';
 import { createShadowSystem } from './scene/createShadowSystem.js';
+import { CSM_CASCADE_RANGES, computeCascadeBreaks, getShadowQualityConfig } from './data/shadow.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
 
@@ -115,6 +116,11 @@ function initApp() {
     radialRings: quality.oceanRings,
     angularSegs: quality.oceanAngular,
     heightMapSize: quality.heightMapSize,
+    cascadeBreaks: computeCascadeBreaks(
+      CSM_CASCADE_RANGES[quality.tier] || CSM_CASCADE_RANGES.high,
+      getShadowQualityConfig(quality.tier).maxFar,
+    ),
+    shadowFar: getShadowQualityConfig(quality.tier).maxFar,
   });
   const props = createProps({ textures });
 

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ShaderChunk } from 'three';
+import { OCEAN_FRAGMENT_SHADER, OCEAN_VERTEX_SHADER } from '../src/scene/createOcean.js';
 import {
   CSM_CASCADE_RANGES,
   PCSS_DEFAULTS,
@@ -136,6 +137,18 @@ test('PCSS chunk renames the stock sampler and emits the configured tap counts',
 
   assert.equal(PCSS_DEFAULTS.blockerSearchTaps, 8);
   assert.equal(PCSS_DEFAULTS.pcfTaps, 16);
+});
+
+test('ocean glint shadow follows the CSM cascade containing the fragment', () => {
+  assert.ok(OCEAN_VERTEX_SHADER.includes('varying float vViewDepth;'));
+  assert.ok(OCEAN_VERTEX_SHADER.includes('vViewDepth = -( viewMatrix * worldPosition ).z;'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('varying float vViewDepth;'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('uniform vec2 uCascadeBreaks;'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('uniform float uShadowFar;'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('#if NUM_DIR_LIGHT_SHADOWS > 2'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('#if NUM_DIR_LIGHT_SHADOWS > 1'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('directionalShadowMap[2]'));
+  assert.ok(OCEAN_FRAGMENT_SHADER.includes('vDirectionalShadowCoord[1]'));
 });
 
 test('disk offsets are deterministic, unique and inside the unit disk', () => {
