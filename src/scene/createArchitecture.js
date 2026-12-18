@@ -3862,7 +3862,7 @@ export function createArchitecture(textures, disposables) {
       createRailingRun(group,
         { x: A.x + railOffset.x, y: getIslandHeight(A.x + railOffset.x, A.z + railOffset.z), z: A.z + railOffset.z },
         { x: B.x + railOffset.x, y: getIslandHeight(B.x + railOffset.x, B.z + railOffset.z), z: B.z + railOffset.z },
-        { mats: mats.darkWood, geos, postSpacing: 1.2 },
+        { mat: mats.darkWood, geos, postSpacing: 1.2 },
       );
     }
     createSteepPathWarning(group, {
