@@ -738,9 +738,10 @@ export function getWaveMask(depth, radialDist) {
  * Evaluates wave surface elevation at (x, z, time) with the exact GPU mask
  * (shallow damp ^0.8 * far-field damp), so CPU buoyancy matches the visuals.
  */
-export function getWaveHeight(x, z, time, terrainHeight = null) {
+export function getWaveHeight(x, z, time, terrainHeight = null, tideLevel = 0) {
   const h = terrainHeight === null ? getIslandHeight(x, z) : terrainHeight;
-  const depth = Math.max(0, SEA_LEVEL - h);
+  const tide = Number.isFinite(tideLevel) ? tideLevel : 0;
+  const depth = Math.max(0, SEA_LEVEL + tide - h);
   const radialDist = Math.hypot(x, z);
   const mask = getWaveMask(depth, radialDist);
 
@@ -750,7 +751,7 @@ export function getWaveHeight(x, z, time, terrainHeight = null) {
     const phase = (x * w.dirX + z * w.dirZ) * w.freq + time * w.speed;
     y += Math.sin(phase) * w.amp;
   }
-  return y * mask;
+  return tide + y * mask;
 }
 
 /**

@@ -17,6 +17,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
   uniform float uIslandSpan;
   uniform float uMinH;
   uniform float uMaxH;
+  uniform float uTideLevel;              // M2-5 tidal base level added below the Gerstner fleet
   uniform vec4 uWavesA[${WAVE_COUNT}];   // xy = normalized dir, z = amp, w = wavenumber k
   uniform vec2 uWavesB[${WAVE_COUNT}];   // x = angular frequency ω, y = Gerstner steepness Q
 
@@ -38,7 +39,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
   void main() {
     vec4 baseWorld = modelMatrix * vec4(position, 1.0);
     float terrainH = sampleTerrainHeight(baseWorld.xz);
-    float depth = max(0.0, -terrainH);
+    float depth = max(0.0, uTideLevel - terrainH);
 
     // M2-2 ① wave mask: calm waterline (no beach/pier clipping) + far-field rim damp
     float radialDist = length(baseWorld.xz);
@@ -84,6 +85,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
     }
 
     vec3 worldPos = baseWorld.xyz + disp;
+    worldPos.y += uTideLevel;
     vec3 objectNormal = normalize(cross(bitangent, tangent));
 
     vWorldPos = worldPos;
@@ -526,6 +528,7 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uIslandSpan: { value: baked.worldSpan },
     uMinH: { value: baked.minH },
     uMaxH: { value: baked.maxH },
+    uTideLevel: { value: 0 },
 
     uNormalTex: { value: normalTex },
     uBubbleTex: { value: bubbleTex },
@@ -585,8 +588,9 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
   const cirrusSpeedScale = CLOUD_CONFIG.cirrusSpeed / CLOUD_CONFIG.driftSpeed;
   let lastCloudTime = -1;
 
-  function update(elapsedTime, celestial) {
+  function update(elapsedTime, celestial, tideLevel = 0) {
     uniforms.uTime.value = elapsedTime;
+    uniforms.uTideLevel.value = Number.isFinite(tideLevel) ? tideLevel : 0;
     uniforms.uSunDir.value.set(celestial.sunDir[0], celestial.sunDir[1], celestial.sunDir[2]);
     uniforms.uMoonDir.value.set(celestial.moonDir[0], celestial.moonDir[1], celestial.moonDir[2]);
 

@@ -4809,8 +4809,9 @@ export function createArchitecture(textures, disposables) {
   batchStaticArchitectureMeshes(group, disposables);
 
   // ---- Per-Frame Update ----
-  function update(elapsedTime, celestial) {
+  function update(elapsedTime, celestial, tideLevel = 0) {
     const nightAmt = celestial.nightLightsIntensity;
+    const tide = Number.isFinite(tideLevel) ? tideLevel : 0;
 
     // 1. Lighthouse rotating Fresnel lens & dual volumetric beams + 4 consolidated PointLights
     beamRig.rotation.y = elapsedTime * 0.56;
@@ -4832,10 +4833,10 @@ export function createArchitecture(textures, disposables) {
     villageGlowLight.intensity = nightAmt * 14.5;
     wharfLight.intensity = nightAmt * 13.5;
 
-    // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves + dynamic dual mooring ropes
-    const hCenter = getWaveHeight(boatPos.x, boatPos.z, elapsedTime, boatTerrainH);
-    const hFore = getWaveHeight(boatPos.x, boatPos.z + 1.5, elapsedTime, boatTerrainH);
-    const hSide = getWaveHeight(boatPos.x + 1.1, boatPos.z, elapsedTime, boatTerrainH);
+    // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves + tide level + dynamic dual mooring ropes
+    const hCenter = getWaveHeight(boatPos.x, boatPos.z, elapsedTime, boatTerrainH, tide);
+    const hFore = getWaveHeight(boatPos.x, boatPos.z + 1.5, elapsedTime, boatTerrainH, tide);
+    const hSide = getWaveHeight(boatPos.x + 1.1, boatPos.z, elapsedTime, boatTerrainH, tide);
     boat.position.y = hCenter + 0.04;
     boat.rotation.x = (hCenter - hFore) * 0.28;
     boat.rotation.z = (hSide - hCenter) * 0.25;

@@ -28,6 +28,17 @@ export function shouldSyncTimeSlider({ isScrubbing, isSliderFocused, nowMs, last
  * Pure helper selecting the HUD atmospheric surface theme ('day' | 'dusk' | 'night')
  * so panels blend subtly into starlit night skies without losing contrast.
  */
+/**
+ * Formats the lightweight HUD tide readout (rising/falling/high/low + level).
+ */
+export function formatTideReadout(tide) {
+  if (!tide) return '';
+  const level = Number.isFinite(tide.level) ? tide.level : 0;
+  const meters = `${level >= 0 ? '+' : ''}${level.toFixed(2)}m`;
+  const arrows = { rising: '↑ 涨潮', falling: '↓ 退潮', high: '● 高潮', low: '○ 低潮' };
+  return `${arrows[tide.state] || '涨潮'} ${meters}`;
+}
+
 export function resolveHudAtmosphere(celestial) {
   if (!celestial) return 'day';
   if (celestial.nightFactor >= 0.52) return 'night';
@@ -45,6 +56,7 @@ export function createHud(callbacks) {
   const timeTextEl = document.getElementById('time-text');
   const phaseZhEl = document.getElementById('phase-zh');
   const phaseEnEl = document.getElementById('phase-en');
+  const tideReadoutEl = document.getElementById('tide-readout');
   const timeSlider = document.getElementById('time-slider');
   const playPauseBtn = document.getElementById('play-pause-btn');
   const playPauseIcon = document.getElementById('play-pause-icon');
@@ -264,6 +276,12 @@ export function createHud(callbacks) {
     }
   }
 
+  function updateTideUI(tideState) {
+    if (!tideReadoutEl || !tideState) return;
+    tideReadoutEl.textContent = formatTideReadout(tideState);
+    tideReadoutEl.dataset.state = tideState.state;
+  }
+
   function updateAudioUI(audioState) {
     if (!audioState.supported) {
       audioBtn.disabled = true;
@@ -275,9 +293,9 @@ export function createHud(callbacks) {
     const isPlaying = !audioState.muted && audioState.contextState === 'running';
     audioBtn.classList.toggle('is-active', isPlaying);
     audioBtn.setAttribute('aria-pressed', String(isPlaying));
-    audioBtn.setAttribute('aria-label', isPlaying ? '静音海浪与海鸥音效 (M)' : '开启海浪与海鸥音效 (M)');
+    audioBtn.setAttribute('aria-label', isPlaying ? '静音三层声景 (M)' : '开启三层声景 (M)');
     audioIcon.textContent = isPlaying ? '🔊' : '🔇';
-    audioLabel.textContent = isPlaying ? '音效开' : '已静音';
+    audioLabel.textContent = isPlaying ? '声景开' : '已静音';
     volumeSlider.value = String(audioState.volume);
   }
 
@@ -285,6 +303,7 @@ export function createHud(callbacks) {
     updateTimeUI,
     updateCameraUI,
     updateAudioUI,
+    updateTideUI,
     setHudHidden,
     setHelpOpen,
     getDebugState: () => ({ isScrubbingTime, hudHidden, helpOpen, atmosphere: lastAtmosphere }),

@@ -210,6 +210,20 @@ body {
   font-size: 10px;
 }
 
+.tide-readout {
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.tide-readout[data-state='high'],
+.tide-readout[data-state='low'] {
+  color: var(--accent);
+}
+
 /* ---- Buttons & Sliders ---- */
 .hud-btn {
   appearance: none;

@@ -12,6 +12,8 @@ import {
   smoothstep,
 } from '../data/islandMath.js';
 import { createContactShadowDecals, enhanceMaterial, ensureUv1 } from './textureForge.js';
+import { TIDE_CONFIG, getTidePoolState } from '../data/tide.js';
+import { WATERFALL_SPEC, WATERFALL_SPRAY_ORIGIN_Y, getWaterfallProfile } from '../data/waterfall.js';
 
 /**
  * Generates a chiseled stratified coastal basalt / sandstone crag geometry with horizontal
@@ -409,73 +411,94 @@ function createHeroRockFormations(textures, disposables) {
 /**
  * Builds the calm shimmering seawater discs nested inside the western rocky tide pools.
  */
+export const TIDE_POOL_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uFill;
+  uniform float uAlpha;
+  uniform vec3 uShallowColor;
+  uniform vec3 uSkyColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform float uSunIntensity;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec2 c = (vUv - 0.5) * 2.0;
+    float r = length(c);
+    if (r > 1.0) discard;
+
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float rip1 = sin(vWorldPos.x * 4.5 + uTime * 2.0) * 0.035;
+    float rip2 = cos(vWorldPos.z * 5.2 - uTime * 1.7) * 0.035;
+    vec3 N = normalize(vec3(rip1, 1.0, rip2));
+
+    float fresnel = 0.08 + 0.92 * pow(max(1.0 - clamp(dot(N, V), 0.0, 1.0), 1e-4), 3.6);
+    // High-tide pools read as deep turquoise basins; low-tide remnants read as shallow pale film.
+    vec3 deepTint = mix(uShallowColor * 0.62, uShallowColor * 0.92, smoothstep(0.0, 1.0, uFill));
+    vec3 col = mix(deepTint, uSkyColor, clamp(fresnel * mix(0.45, 0.78, uFill), 0.0, 0.85));
+
+    vec3 H = normalize(normalize(uSunDir) + V);
+    float spec = pow(max(dot(N, H), 1e-4), 160.0) * uSunIntensity * 1.4;
+    col += uSunColor * spec;
+
+    float edgeFade = 1.0 - smoothstep(0.74, 1.0, r);
+    float rimFoam = smoothstep(0.68, 0.9, r) * mix(0.42, 0.28, uFill);
+    col = mix(col, vec3(0.92, 0.96, 0.98), rimFoam);
+
+    gl_FragColor = vec4(col, edgeFade * 0.82 * uAlpha * mix(0.72, 1.0, smoothstep(0.0, 0.5, uFill)));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
 function createTidePoolWaters(disposables) {
   const group = new THREE.Group();
   group.name = 'TidePoolWaters';
 
-  const uniforms = {
-    uTime: { value: 0 },
-    uShallowColor: { value: new THREE.Color('#27948f') },
-    uSkyColor: { value: new THREE.Color('#8ec8ea') },
-    uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
-    uSunColor: { value: new THREE.Color('#ffe5b4') },
-    uSunIntensity: { value: 1.0 },
+  const entries = [];
+  const poolStateBuffer = {
+    fill: 0.5,
+    waterLevel: 0,
+    radiusScale: 1,
+    alpha: 1,
+    exposed: 0,
+    filled: false,
+    exposedDry: false,
+    bedY: 0,
+    rimY: 0,
   };
 
-  const mat = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      void main() {
-        vUv = uv;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uShallowColor;
-      uniform vec3 uSkyColor;
-      uniform vec3 uSunDir;
-      uniform vec3 uSunColor;
-      uniform float uSunIntensity;
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-
-      void main() {
-        vec2 c = (vUv - 0.5) * 2.0;
-        float r = length(c);
-        if (r > 1.0) discard;
-
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float rip1 = sin(vWorldPos.x * 4.5 + uTime * 2.0) * 0.035;
-        float rip2 = cos(vWorldPos.z * 5.2 - uTime * 1.7) * 0.035;
-        vec3 N = normalize(vec3(rip1, 1.0, rip2));
-
-        float fresnel = 0.08 + 0.92 * pow(max(1.0 - clamp(dot(N, V), 0.0, 1.0), 1e-4), 3.6);
-        vec3 col = mix(uShallowColor * 0.72, uSkyColor, clamp(fresnel * 0.78, 0.0, 0.85));
-
-        vec3 H = normalize(normalize(uSunDir) + V);
-        float spec = pow(max(dot(N, H), 1e-4), 160.0) * uSunIntensity * 1.4;
-        col += uSunColor * spec;
-
-        float edgeFade = 1.0 - smoothstep(0.76, 1.0, r);
-        float rimFoam = smoothstep(0.68, 0.9, r) * 0.28;
-        col = mix(col, vec3(0.92, 0.96, 0.98), rimFoam);
-
-        gl_FragColor = vec4(col, edgeFade * 0.82);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-  });
-  disposables.push(mat);
-
   for (const pool of TIDE_POOLS) {
+    const uniforms = {
+      uTime: { value: 0 },
+      uFill: { value: 0.5 },
+      uAlpha: { value: 1.0 },
+      uShallowColor: { value: new THREE.Color('#27948f') },
+      uSkyColor: { value: new THREE.Color('#8ec8ea') },
+      uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
+      uSunColor: { value: new THREE.Color('#ffe5b4') },
+      uSunIntensity: { value: 1.0 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: TIDE_POOL_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+    });
+    disposables.push(mat);
+
     const geo = new THREE.CircleGeometry(1.0, 28);
     geo.rotateX(-Math.PI / 2);
     geo.scale(pool.rx * 1.08, 1, pool.rz * 1.08);
@@ -484,20 +507,125 @@ function createTidePoolWaters(disposables) {
     mesh.renderOrder = 2;
     group.add(mesh);
     disposables.push(geo);
+    entries.push({ pool, mesh, uniforms, fallbackLevel: pool.waterY });
   }
 
-  function update(elapsedTime, celestial) {
-    uniforms.uTime.value = elapsedTime;
+  function update(elapsedTime, celestial, tideLevel = 0) {
     const p = celestial.palette;
-    uniforms.uShallowColor.value.setRGB(p.oceanShallow[0], p.oceanShallow[1], p.oceanShallow[2], THREE.SRGBColorSpace);
-    uniforms.uSkyColor.value.setRGB(p.skyHorizon[0], p.skyHorizon[1], p.skyHorizon[2], THREE.SRGBColorSpace);
-    uniforms.uSunDir.value.set(celestial.sunDir[0], celestial.sunDir[1], celestial.sunDir[2]);
-    uniforms.uSunColor.value.setRGB(p.sunLight[0], p.sunLight[1], p.sunLight[2], THREE.SRGBColorSpace);
-    uniforms.uSunIntensity.value = celestial.sunLightIntensity;
+    for (let i = 0; i < entries.length; i += 1) {
+      const e = entries[i];
+      const u = e.uniforms;
+      u.uTime.value = elapsedTime;
+      u.uShallowColor.value.setRGB(p.oceanShallow[0], p.oceanShallow[1], p.oceanShallow[2], THREE.SRGBColorSpace);
+      u.uSkyColor.value.setRGB(p.skyHorizon[0], p.skyHorizon[1], p.skyHorizon[2], THREE.SRGBColorSpace);
+      u.uSunDir.value.set(celestial.sunDir[0], celestial.sunDir[1], celestial.sunDir[2]);
+      u.uSunColor.value.setRGB(p.sunLight[0], p.sunLight[1], p.sunLight[2], THREE.SRGBColorSpace);
+      u.uSunIntensity.value = celestial.sunLightIntensity;
+
+      // Tide-driven pool fill / exposure (high tide fills the basin, low tide drains & shrinks it).
+      getTidePoolState(e.pool, tideLevel, TIDE_CONFIG, poolStateBuffer);
+      u.uFill.value = poolStateBuffer.fill;
+      u.uAlpha.value = poolStateBuffer.alpha;
+      e.mesh.position.y = poolStateBuffer.waterLevel;
+      e.mesh.scale.set(poolStateBuffer.radiusScale, 1, poolStateBuffer.radiusScale);
+    }
   }
 
   return { group, update };
 }
+
+export const WATERFALL_VERTEX_SHADER = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  void main() {
+    vUv = uv;
+    vec3 p = position;
+    float sway = sin(uv.y * 9.0 - uTime * 7.5 + uv.x * 5.0) * 0.07 * sin(uv.y * 3.14159);
+    p.z += sway;
+    vec4 wp = modelMatrix * vec4(p, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+export const WATERFALL_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uWaterColor;
+  uniform vec3 uFoamColor;
+  uniform vec3 uSkyColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform float uSunIntensity;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+
+  float h2(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float vn(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+
+  void main() {
+    float edge = 1.0 - abs(vUv.x - 0.5) * 2.0;
+    float t = vUv.y;
+
+    // ---- Layer A: dense aqua core (fast fall, full width) ----
+    float coreSpeed = uTime * 4.3;
+    float nCore1 = vn(vec2(vUv.x * 10.0, t * 22.0 - coreSpeed));
+    float nCore2 = vn(vec2(vUv.x * 19.0 + 3.1, t * 34.0 - coreSpeed * 1.42));
+    float coreStreak = smoothstep(0.26, 0.78, nCore1 * 0.6 + nCore2 * 0.4);
+    float coreMask = smoothstep(0.0, 0.22, edge);
+
+    // ---- Layer B: thin outer film (1.65x wider, 35% slower, noise-broken edges) ----
+    float filmSpeed = uTime * 2.8;
+    vec2 filmUv = vec2((vUv.x - 0.5) * 1.65 + 0.5, t * 0.82);
+    float nFilm1 = vn(vec2(filmUv.x * 8.0 + 7.3, filmUv.y * 15.0 - filmSpeed));
+    float nFilm2 = vn(vec2(filmUv.x * 16.0 + 1.7, filmUv.y * 25.0 - filmSpeed * 1.5));
+    float filmNoise = nFilm1 * 0.58 + nFilm2 * 0.42;
+    float filmEdge = 1.0 - abs(filmUv.x - 0.5) * 2.0;
+    float filmBreak = smoothstep(0.05, 0.58, filmEdge + (filmNoise - 0.5) * 0.55);
+    float filmMask = filmBreak * smoothstep(0.34, 0.74, filmNoise + filmEdge * 0.42);
+    float filmOnly = filmMask * (1.0 - coreMask * 0.55);
+
+    // Crest foam at the lip & splash foam where the curtain plunges into the plunge pool.
+    float crestFoam = 1.0 - smoothstep(0.0, 0.12, t);
+    float splashFoam = smoothstep(0.74, 1.0, t);
+    float foam = clamp(coreStreak * coreMask * 0.82 + filmMask * 0.24 + crestFoam * 0.55 + splashFoam * 0.88, 0.0, 1.0);
+
+    // Pseudo normal from the vertical streak gradient -> Fresnel sky sheen + sun glint.
+    float gx = (nCore2 - nCore1) * coreMask;
+    vec3 N = normalize(vec3(gx * 0.65, 0.35, 0.92));
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.0);
+    vec3 L = normalize(uSunDir);
+    vec3 H = normalize(L + V);
+    float glint = pow(max(dot(N, H), 1e-4), 48.0) * uSunIntensity * 0.55;
+    // Backlit translucency when the sun sits behind the curtain.
+    vec3 Lh = normalize(vec3(L.x, 0.25, L.z));
+    float backlit = pow(clamp(dot(V, -Lh), 0.0, 1.0), 2.0) * uSunIntensity;
+
+    vec3 coreCol = mix(uWaterColor * 0.88, uFoamColor, clamp(foam * 0.88, 0.0, 1.0));
+    vec3 filmCol = mix(uWaterColor * 1.04 + uSkyColor * 0.08, uFoamColor, clamp(foam * 0.58, 0.0, 1.0));
+    vec3 col = mix(coreCol, filmCol, clamp(filmOnly, 0.0, 1.0));
+    col += uSkyColor * fresnel * 0.26;
+    col += uSunColor * (glint + backlit * 0.22 * (coreMask + filmMask));
+    col += uSunColor * vec3(0.35, 0.45, 0.48) * backlit * coreMask * 0.18;
+
+    // Both layers stay opaque at the tucked crest & submerged foot (no cut-off fades).
+    float alpha = clamp(max(coreMask * 0.9, filmOnly * 0.52) + splashFoam * 0.25 + crestFoam * 0.2, 0.0, 0.97);
+    if (alpha < 0.02) discard;
+
+    gl_FragColor = vec4(col, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
 
 /**
  * Builds the cascading mountain waterfall, turquoise plunge pool, winding stream ribbon,
@@ -517,26 +645,29 @@ function createWaterFeatures(textures, quality, disposables) {
     uSunIntensity: { value: 1.0 },
   };
 
-  // ---- 1. Cascading Waterfall Ribbon ----
-  const wfSegsY = 24;
-  const wfSegsX = 10;
+  // ---- 1. Cascading Waterfall Curtain (M2-5 ballistic two-layer stream, single draw call) ----
+  const wfSegsY = WATERFALL_SPEC.segmentsY;
+  const wfSegsX = WATERFALL_SPEC.segmentsX;
   const wfPos = [];
   const wfUvs = [];
   const wfIndices = [];
+  const wfProfile = {};
+  const wfTopZ = LANDMARKS.waterfallTop.z - WATERFALL_SPEC.lipTuckZ;
+  const wfImpactZ = LANDMARKS.plungePool.z + WATERFALL_SPEC.impactZOffset;
 
   for (let iy = 0; iy <= wfSegsY; iy += 1) {
-    const v = iy / wfSegsY; // 0 = top crest, 1 = plunge pool splash
-    // Parabolic cascade arching cleanly off the cliff notch into the plunge pool
-    const z = lerp(LANDMARKS.waterfallTop.z, LANDMARKS.plungePool.z - 0.65, Math.pow(v, 0.88));
+    const v = iy / wfSegsY; // 0 = tucked crest inside the rock lip, 1 = submerged plunge-pool foot
+    getWaterfallProfile(v, wfProfile);
+    const z = lerp(wfTopZ, wfImpactZ, wfProfile.zProgress);
     const xCenter = lerp(LANDMARKS.waterfallTop.x, LANDMARKS.plungePool.x, v);
-    const y = lerp(13.6, 3.15, Math.pow(v, 1.38));
-    const halfW = lerp(0.82, 1.65, Math.pow(v, 0.85));
+    const y = wfProfile.y;
+    const halfW = wfProfile.halfWidth;
 
     for (let ix = 0; ix <= wfSegsX; ix += 1) {
       const u = ix / wfSegsX;
       const sx = (u - 0.5) * 2.0;
       // Gentle convex water curtain bow outward (+Z)
-      const bow = (1.0 - sx * sx) * 0.34 * Math.sin(v * Math.PI);
+      const bow = (1.0 - sx * sx) * wfProfile.bow;
       wfPos.push(xCenter + sx * halfW, y, z + bow);
       wfUvs.push(u, v);
     }
@@ -560,67 +691,8 @@ function createWaterFeatures(textures, quality, disposables) {
 
   const wfMat = new THREE.ShaderMaterial({
     uniforms: waterUniforms,
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-      void main() {
-        vUv = uv;
-        vec3 p = position;
-        float sway = sin(uv.y * 9.0 - uTime * 7.5 + uv.x * 5.0) * 0.08 * sin(uv.y * 3.14159);
-        p.z += sway;
-        vec4 wp = modelMatrix * vec4(p, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uWaterColor;
-      uniform vec3 uFoamColor;
-      uniform vec3 uSunColor;
-      uniform float uSunIntensity;
-      varying vec2 vUv;
-      varying vec3 vWorldPos;
-
-      float h2(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-      float vn(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), u.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), u.x), u.y);
-      }
-
-      void main() {
-        float edge = 1.0 - abs(vUv.x - 0.5) * 2.0;
-        float edgeMask = smoothstep(0.0, 0.24, edge);
-
-        // Dual fast-falling frothy water streaks
-        float s1 = vn(vec2(vUv.x * 11.0, vUv.y * 7.0 - uTime * 3.6));
-        float s2 = vn(vec2(vUv.x * 20.0 + 3.1, vUv.y * 12.0 - uTime * 5.2));
-        float streaks = smoothstep(0.28, 0.78, s1 * 0.62 + s2 * 0.38);
-
-        float crestFoam = 1.0 - smoothstep(0.0, 0.16, vUv.y);
-        float splashFoam = smoothstep(0.76, 1.0, vUv.y);
-        float foam = clamp(streaks * 0.85 + crestFoam * 0.65 + splashFoam * 0.85, 0.0, 1.0);
-
-        vec3 aqua = mix(uWaterColor * 0.9, uFoamColor, foam * 0.86);
-        // Subtle sunlit sparkle in falling spray
-        aqua += uSunColor * streaks * uSunIntensity * 0.16;
-
-        float topFade = smoothstep(0.0, 0.06, vUv.y);
-        float botFade = 1.0 - smoothstep(0.92, 1.0, vUv.y);
-        float alpha = edgeMask * topFade * botFade * lerp(0.58, 0.94, foam);
-        if (alpha < 0.02) discard;
-
-        gl_FragColor = vec4(aqua, alpha);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }
-    `.replace('lerp(', 'mix('),
+    vertexShader: WATERFALL_VERTEX_SHADER,
+    fragmentShader: WATERFALL_FRAGMENT_SHADER,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -683,7 +755,7 @@ function createWaterFeatures(textures, quality, disposables) {
 
   const poolMesh = new THREE.Mesh(poolGeo, poolMat);
   poolMesh.name = 'PlungePoolWater';
-  poolMesh.position.set(LANDMARKS.plungePool.x, 3.16, LANDMARKS.plungePool.z - 0.15);
+  poolMesh.position.set(LANDMARKS.plungePool.x, WATERFALL_SPEC.poolSurfaceY, LANDMARKS.plungePool.z - 0.15);
   poolMesh.renderOrder = 2;
   group.add(poolMesh);
   disposables.push(poolGeo, poolMat);
@@ -894,7 +966,7 @@ function createWaterFeatures(textures, quality, disposables) {
         const spread = rad * (0.45 + cycle * 1.15);
         const x = LANDMARKS.plungePool.x + Math.cos(ang + elapsedTime * 0.35) * spread;
         const z = LANDMARKS.plungePool.z - 0.35 + Math.sin(ang + elapsedTime * 0.3) * spread;
-        const y = 3.25 + cycle * 4.4;
+        const y = WATERFALL_SPRAY_ORIGIN_Y + cycle * 4.4;
         attr.setXYZ(i, x, y, z);
       } else {
         const pier = i % 2 === 0 ? archInfo.pierA : archInfo.pierB;
@@ -927,8 +999,8 @@ export function createLandforms({ textures, quality }) {
 
   group.add(seaArch, rocks, tidePools.group, waterFeatures.group);
 
-  function update(elapsedTime, celestial) {
-    tidePools.update(elapsedTime, celestial);
+  function update(elapsedTime, celestial, tideLevel = 0) {
+    tidePools.update(elapsedTime, celestial, tideLevel);
     waterFeatures.update(elapsedTime, celestial);
   }
 
