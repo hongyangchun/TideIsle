@@ -215,6 +215,23 @@
 | :---: | :---: | :---: |
 | ![海面远景前](docs/screenshots/full-reflect-before-seaview.png) → ![海面远景后](docs/screenshots/full-reflect-after-seaview.png) | ![潮池前](docs/screenshots/full-reflect-before-tidepool.png) → ![潮池后](docs/screenshots/full-reflect-after-tidepool.png) | ![深潭前](docs/screenshots/full-reflect-before-plunge.png) → ![深潭后](docs/screenshots/full-reflect-after-plunge.png) |
 
+### F4 生活细节：渔村工作场院 / 沙嘴营地 / 汀步 / 栈道 / 听瀑台（前后对比 · 同机位同时刻 1440×900 High）
+
+| 渔村工作场院（晒鱼架 + 修网台）前 → 后 | 沙嘴营地（帐篷 + 躺椅 + 浮标串）前 → 后 |
+| :---: | :---: |
+| ![工作场院前](docs/screenshots/full-life-yard-before.png) → ![工作场院后](docs/screenshots/full-life-yard-after.png) | ![营地前](docs/screenshots/full-life-camp-before.png) → ![营地后](docs/screenshots/full-life-camp-after.png) |
+
+| 溪口汀步前 → 后 | 沙嘴低栈道前 → 后 | 水帘听瀑台前 → 后（16:30） |
+| :---: | :---: | :---: |
+| ![汀步前](docs/screenshots/full-life-stones-before.png) → ![汀步后](docs/screenshots/full-life-stones-after.png) | ![栈道前](docs/screenshots/full-life-walk-before.png) → ![栈道后](docs/screenshots/full-life-walk-after.png) | ![听瀑台前](docs/screenshots/full-life-listen-before.png) → ![听瀑台后](docs/screenshots/full-life-listen-after.png) |
+
+- **内容**：晒鱼架 18 条 `InstancedMesh` 小鱼干（顶点轻摆，1 draw call）+ 修网台（半铺渔网/线轴/浮标罐/木凳）+ 鱼篓鱼箱盘绳与 7 块散铺石板；帆布人字帐篷 + 2 把躺椅 + 7 浮子浮标串（秋千按裁决不做）；7 块湿顶汀步石；1.1 m 宽短桩低绳栏栈道（两端 4 级/3 级登记石阶）；深潭东侧 3 级石阶 + 原木凳 + 扶手绳 + 矮石灯笼。布局单一数据源 `src/data/lifeDetails.js`，全部由 `test/sceneGeometry.test.mjs` 的 4 个 F4 用例断言（踏步高/踏面/落面、汀步坐底与顶高、栈道坡度与湾屋净空、帐篷与小艇净空）。
+- **性能**（1440×900 High、cam2 机位、`?quality=high`、暂停于 10:00、`--disable-gpu-vsync` 解除垂直同步、交错轮换各 2 轮 9 s 窗口，`getPerfMetrics()`）：
+  - 基线 `2c47c4a`（F4 前）：avg **98.1 / 96.1 FPS**（均值 97.1）、p95 19.0–19.3 ms、1% low 49.5–50.8。
+  - F4 后：avg **95.9 / 95.4 FPS**（均值 95.65，**−1.5% ≤10%**）、p95 19.5–19.7 ms、1% low 49.5–50.5。
+  - 单趟绘制调用（`renderer.info.render.calls`，逐 render 采样）：p50 **250 → 256（+6 ≤6）**、p90 422 → 434、max 879 → 900；全帧合计（含 cube 六面反射 / 平面镜 / 阴影 passes）中位 8131 → 8338。逐桶对账：F4 新增 6 个静态批次（`spit-boardwalk` 木板、矮石灯笼石座、帆布、湿顶汀步 InstancedMesh、小鱼干 InstancedMesh、修网台渔网），并吸收了 1 个原有单件批次（净 +5）；上述批次会在反射/阴影 passes 中重复绘制，故全帧合计的增量大于主相机单趟口径。
+- **计数**：梯段 18 → **21**、级数 125 → **135**、平台 29（不变）、道具 23 → **34**、石板 59 → **79**、结构记录 87（不变）、栏杆记录 42（不变）；`LANDMARKS` / `ARCHITECTURAL_FOOTPRINTS` 未改动。
+
 ### 响应式 HUD 实拍（桌面窄屏 1280×768 / 移动 390×844）
 
 | 桌面 1280×768 | 移动 390×844 |
@@ -338,7 +355,7 @@ TideIsle/
 │   │   └── hud.js              # HUD 状态联动、大气主题同步、? 帮助弹层、匹配机位时段与窄屏 ⋯ 面板、快捷键绑定
 │   └── styles/
 │       └── main.css            # 磨砂玻璃电影感样式、夜间柔和配色、<=820px 窄屏 96px 常驻 HUD 与 >=44px 触控适配
-├── test/                       # Node 内置单元测试套件（134 个单测，含真实场景 18 梯段/125 级/29 平台几何断言与零相交/净空校验、风场纯函数与植被实例注册断言、M2-4 光预算/夜景元素注册/昼夜淡入淡出断言、M2-5 潮汐周期/极值/相位/潮汐池/瀑布联动与三层声景增益/零节点分配断言、M2-6 机位元数据/视线区分度/竖屏公式断言）
+├── test/                       # Node 内置单元测试套件（175 个单测，含真实场景 21 梯段/135 级/29 平台几何断言与零相交/净空校验、风场纯函数与植被实例注册断言、M2-4 光预算/夜景元素注册/昼夜淡入淡出断言、M2-5 潮汐周期/极值/相位/潮汐池/瀑布联动与三层声景增益/零节点分配断言、M2-6 机位元数据/视线区分度/竖屏公式断言）
 ├── docs/
 │   ├── ISLAND_LAYOUT.md        # 地形、建筑锚点、可达性步行网络与净空文档（与 LANDMARKS 单源同步）
 │   └── screenshots/            # 实机验证截图（86 张：11 张主视图 + 14 张 M1 近景证据 + 61 张 M2 各阶段证据：M2-0 2 / M2-1 6 / M2-2 6 / M2-3 24 / M2-4 12 / M2-5 8 / M2-6 3）

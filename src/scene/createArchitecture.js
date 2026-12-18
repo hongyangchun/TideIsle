@@ -5523,6 +5523,16 @@ export function createArchitecture(textures, disposables, quality = null, option
       backEave.rotation.z = side * Math.atan2(halfW, peak);
       tent.add(backEave);
     }
+    // Stepped canvas strips close the back triangle (same box+canvas batch, no extra draw).
+    const backStrips = 4;
+    for (let i = 0; i < backStrips; i += 1) {
+      const t = (i + 0.5) / backStrips;
+      const stripW = LIFE_METRICS.tentWidth * (1 - t) + 0.08;
+      const strip = new THREE.Mesh(geos.unitBox, canvasMat);
+      strip.scale.set(stripW, peak / backStrips + 0.02, 0.03);
+      strip.position.set(0, (i + 0.5) * (peak / backStrips), -halfL);
+      tent.add(strip);
+    }
     const ridge = new THREE.Mesh(geos.unitCyl, mats.darkWood);
     ridge.rotation.x = Math.PI * 0.5;
     ridge.scale.set(0.035, LIFE_METRICS.tentLength + 0.3, 0.035);
