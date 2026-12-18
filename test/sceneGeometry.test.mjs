@@ -1694,14 +1694,21 @@ test('netrack platform is formally registered as a decorative, unreachable work 
       }
     }
   }
-  // The corrected measured claim: the west flank keeps a flat shelf (terrain within 0.62m of the
-  // platform top) for ~1.2m before dropping — informal beach access only.
-  const wdx = -c;
-  const wdz = -s;
-  for (const t of [0.3, 0.6, 0.9, 1.2]) {
+  // The corrected measured claim: the west flank (world -x, pad-local -z) keeps a flat shelf
+  // for ~1.2m before the bank rises back flush at ~1.4m — informal beach access only.
+  // Pin the documented M2-0 measurements point by point (review P2-5): a 0.62m-wide
+  // tolerance cannot detect shelf drift.
+  const wdx = -s;
+  const wdz = -c;
+  for (const [t, expected] of [[0.3, 0.38], [0.6, 0.25], [0.9, 0.15], [1.2, 0.06]]) {
     const drop = nr.topY - getIslandHeight(nr.x + wdx * t, nr.z + wdz * t);
-    assert.ok(drop >= 0 && drop <= 0.62, `netrack west shelf at ${t.toFixed(1)}m measures ${drop.toFixed(2)}m below the top (doc claims 0.38/0.25/0.15/0.06, shelf <=0.62)`);
+    assert.ok(
+      Math.abs(drop - expected) <= 0.05,
+      `netrack west shelf at ${t.toFixed(1)}m measures ${drop.toFixed(3)}m below the top (doc claims ${expected.toFixed(2)} +/- 0.05)`,
+    );
   }
+  const beyond = nr.topY - getIslandHeight(nr.x + wdx * 1.4, nr.z + wdz * 1.4);
+  assert.ok(beyond <= 0.1, `netrack west bank must rise back flush within ~1.4m, measured ${beyond.toFixed(2)}m below the top`);
 });
 
 test('T11: festoon lamp post is registered as a prop and keeps >=0.30m net clearance (round-4 A3)', () => {
