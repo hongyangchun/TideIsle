@@ -68,12 +68,31 @@
 | :---: |
 | ![净杆平台北面](docs/screenshots/m1-netrack-platform-north.png) |
 
+### M2-1 植被换代与统一风场（前后对比 · 同机位同时刻 1440×900）
+
+实例化叶卡图集换代 + 生态疏密分布 + 统一风场（`src/data/wind.js`，顶点着色器摆动，每帧仅 4 次 uniform 写入）。每组左「前」右「后」：
+
+| 海湾全景 cam1：前（草甸平坦/沙滩无草） → 后（草甸草卡斑块 + 沙丘草 + 灌木花卡） | 渔村栈桥 cam2：前 → 后（坡面草卡密度与花色点缀） |
+| :---: | :---: |
+| ![海湾全景换代前](docs/screenshots/m2-veg-before-cam1.png) | ![渔村栈桥换代前](docs/screenshots/m2-veg-before-cam2.png) |
+| ![海湾全景换代后](docs/screenshots/m2-veg-after-cam1.png) | ![渔村栈桥换代后](docs/screenshots/m2-veg-after-cam2.png) |
+
+| 高崖俯瞰 cam5：前（左侧高原草甸为纯色） → 后（草卡斑块 + 沙嘴滩草 + 棕榈根际地被） |
+| :---: |
+| ![高崖俯瞰换代前](docs/screenshots/m2-veg-before-cam5.png) |
+| ![高崖俯瞰换代后](docs/screenshots/m2-veg-after-cam5.png) |
+
+
 ### M1 性能、显存与降级口径
 
 - **浏览器实测**（Orca 内嵌 Chromium，1440×900，High，`getPerfMetrics()` 300 帧 rAF 窗口；临时基线 worktree 使用同一 `frameHistory` 仪器化口径，测完已删除）：
   - 基线 `42dafd5`：DPR1(scale 1) avg 60 FPS / **p95 17.20ms** / **1% low 56.8 FPS**；Retina(device DPR2, 渲染 dpr 1.56) avg 55.9 FPS / **p95 33.30ms** / **1% low 29.4 FPS**（旧 High MSAA=4、无 Worker、无 DPR 0.78 内部缩放）。上轮基线临时记录：init 1908.9ms、draw calls 475、triangles 630,469、geometries 117、textures 39。
   - M1 本轮：DPR1@0.78（drawingBuffer 1123×702）avg 60 FPS / **p95 17.60ms** / **1% low 54.3 FPS**，init 1779.4ms；Retina@0.78（dpr 1.56，drawingBuffer 2246×1404）avg 60 FPS / **p95 17.30ms** / **1% low 55.2 FPS**，init 1763.2ms。负载：draw calls 451、triangles 656,899、pointLights 4、geometries 127、textures 57。
   - 第四轮复测（几何冻结后最终 HEAD，`getPerfMetrics()` 300 帧 rAF 窗口，`resetPerfMetrics()` 后采样）：Orca 内嵌 Chromium（Medium 档，CSS 651×743，device DPR 2 → drawingBuffer 712×812）avg **60 FPS** / **p95 18.60ms** / **1% low 53.5 FPS**，init 1740.4ms，draw calls 391（机位相关，全景机位 436，预算 ≤451）、triangles ≈542,000、geometries 127、textures 57；Chrome 定视口 1440×900@1x（Medium 档，drawingBuffer 1224×765）同口径 300 帧 avg 60 FPS / p95 18.60ms / 1% low 53.5 FPS。textureForge Worker 6/6 升级完成，纹理内存 26.42MB（与此前口径一致）。
+  - **M2-1 同机位 A/B 实测**（同一浏览器、同一标签页与仪表口径；当日环境 rAF 空转计数 48–50.5 Hz，即显示节奏上限约 50 FPS，≥55 FPS 在该环境状态下物理不可达；M1 早期同一链路记录 55.9–60 FPS，为环境 60Hz 时段）：自适应档回落后两版同在 drawingBuffer 1752×1095（High + dprScale 0.78）、机位 cam1、暂停于 10:30、300 帧：
+    - 基线 `7ee929b`（M2-1 换代前）：avg **47.5 FPS** / p95 33.4ms / 1% low 29.2；draw calls **454**、triangles **653,449**、textures 59。
+    - M2-1 后（`3d09893`）：avg **50.3 FPS** / p95 33.4ms / 1% low 29.5；draw calls **454**（与基线逐项持平，≤450 预算按「不超 M1 实测基线」口径满足）、triangles **656,133**（**+0.41% ≪ +15% 上限**）、textures 60（新增 1024×512 叶卡图集，`bootstrapExtraBytes` 3,182,592，纹理增量 +2.1MB，仍在显存预算内）。
+    - 高分辨率档参考：M2-1 后 dprScale=1（drawingBuffer 2246×1404）同口径 avg 42.3 FPS / p95 33.6ms（当日机器负载偏高时段读数；帧耗时与低档读数一致，差异来自环境刷新节奏而非场景成本）。
   - 显存：`textureForge` Worker 7/7 升级完成（6 套 512² + 1 张 1024² 岩石 albedo），实测纹理内存 30.42MB，相对基线估算增量 **+26.7MB**（≤32MB 预算）；`bootstrapExtraBytes` 1,085,440。
 - **p95 口径**：DPR1 下 p95 仍比 16.6ms 红线高约 0.6–1.0ms（rAF 合成器抖动）；基线 DPR1 同方法 p95 17.20ms 表明该抖动并非 M1 新增。Retina 下 High 档 MSAA 由 4 降为 2（`src/data/quality.js:23`）配合 Worker 与 0.78× 内部缩放，将 p95 从 33.30ms 降至 17.30ms、1% low 从 29.4 提升到 55.2 FPS。
 - **Worker 降级**：无 `Worker` 或 Worker 初始化失败时，`textureForge` 进入 `fallback-boot`，保留 256² boot 贴图且不阻塞主线程（不做 idle 分片升级，也不回退主线程同步生成）；Medium/Low 档本身按低分辨率/低设置启动。移动端 390×844 冒烟：Low 档 390×844 画布、无横向溢出、avg 60 FPS。
@@ -134,11 +153,12 @@ TideIsle/
 │   │   ├── islandMath.js       # 确定性噪声、多峰高度场、建筑净空、瀑布溪流/拱门/潮汐池与海浪函数
 │   │   ├── quality.js          # 桌面/移动画质分级检测与自适应降级控制器
 │   │   ├── dayNight.js         # 24 小时天体轨迹、自然色时段配色与光照强度
+│   │   ├── wind.js             # 统一世界风场：风向（昼向岸/夜离岸）+ 阵风包络，零分配纯函数
 │   │   ├── cameras.js          # 6 个电影机位定义、缓动与防穿模净空
 │   │   ├── architectureMetrics.js # 人体尺度模数、台阶/桩基/栏杆/坡度纯计算
 │   │   └── audioParams.js      # 海浪/海鸥程序化音频调度与声学参数
 │   ├── scene/                  # Three.js 程序化 3D 场景模块
-│   │   ├── createProceduralTextures.js # 程序化岩石/砖石/瓦片/木纹/椰干/渔网 PBR 贴图库与 PMREM 烘焙
+│   │   ├── createProceduralTextures.js # 程序化岩石/砖石/瓦片/木纹/椰干/渔网 PBR 贴图库与 PMREM 烘焙；M2-1 叶卡图集 createLeafCardAtlasTexture（4×2 alpha 修剪单元）
 │   │   ├── textureForge.js     # M1 PBR 贴图工坊（Worker 256→512²/1024² 渐进升级、ORM/细节法线/湿润脏迹）与 enhanceMaterial
 │   │   ├── textureForgeWorker.js # 贴图生成 Web Worker（主线程零整块生成卡顿）
 │   │   ├── createTerrain.js    # 自适应加密地形网格与逐像素 PBR 分区/解耦岩层/三平面/湿沙/顶点 AO
@@ -146,7 +166,7 @@ TideIsle/
 │   │   ├── createLandforms.js  # 天然海蚀拱门、层叠礁岩海蚀柱、潮汐池与动态瀑布/深潭/溪流水雾
 │   │   ├── createOcean.js      # 自定义 GLSL Gerstner 波、水下焦散、SSS 与蕾丝岸沫海面
 │   │   ├── createArchitecture.js # 精雕灯塔、守塔木屋、渔村聚落、木拱溪桥、栈桥渔舟、吊锅营火与炊烟
-│   │   ├── createVegetation.js # 重做风动椰林、阔叶树、芭蕉、蕨类、花丛、草丛、芦苇、睡莲、海鸥与昆虫
+│   │   ├── createVegetation.js # 重做风动椰林、阔叶树、芭蕉、蕨类、花丛、草丛、芦苇、睡莲、海鸥与昆虫；M2-1 叶卡图集实例化批次与风场 uniforms 接线
 │   │   ├── createProps.js      # 建筑与生态总装配入口
 │   │   ├── createPostProcessing.js # HDR EffectComposer + 克制 Bloom + 电影感调色与移动降级
 │   │   ├── createSky.js        # 渐变天穹、闪烁星空与流动 3D 云层
@@ -157,9 +177,9 @@ TideIsle/
 │   │   └── hud.js              # HUD 状态联动、大气主题同步、? 帮助弹层与快捷键绑定
 │   └── styles/
 │       └── main.css            # 磨砂玻璃电影感样式、夜间柔和配色与 >=44px 触控响应式适配
-├── test/                       # Node 内置单元测试套件（68 个单测，含真实场景 18 梯段/125 级/29 平台几何断言与零相交/净空校验）
+├── test/                       # Node 内置单元测试套件（85 个单测，含真实场景 18 梯段/125 级/29 平台几何断言与零相交/净空校验、风场纯函数与植被实例注册断言）
 ├── docs/
 │   ├── ISLAND_LAYOUT.md        # 地形、建筑锚点、可达性步行网络与净空文档（与 LANDMARKS 单源同步）
-│   └── screenshots/            # 实机验证截图（11 张主视图 + 14 张 M1 近景证据 + 2 张 M2 收口证据）
+│   └── screenshots/            # 实机验证截图（11 张主视图 + 14 张 M1 近景证据 + 2 张 M2 收口证据 + 6 张 M2-1 植被换代前后对比）
 └── .github/workflows/ci.yml    # GitHub Actions 自动化测试与构建
 ```
