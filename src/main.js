@@ -44,6 +44,16 @@ import { createCloudShadows } from './scene/createCloudShadows.js';
 import { CSM_CASCADE_RANGES, computeCascadeBreaks, getShadowQualityConfig } from './data/shadow.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
+import { createRain } from './scene/createRain.js';
+import {
+  classifyPointerGesture,
+  getRainDensity,
+  getRainLighting,
+  getSeason,
+  parseStoryOptions,
+  pickStoryHotspot,
+  screenRadiusForWorldRadius,
+} from './data/storyMode.js';
 
 function initApp() {
   const initStartMs = performance.now();
@@ -63,6 +73,17 @@ function initApp() {
   });
   const initialTier = ['high', 'medium', 'low'].includes(qualityOverride) ? qualityOverride : detectedTier;
   const quality = getQualityConfig(initialTier);
+  // F6 story modes are default OFF; URL config (?season=autumn&festival=1&rain=1)
+  // only enables them for the opt-in easter-egg captures.
+  const storyOptions = parseStoryOptions(window.location.search, quality.tier);
+  let activeSeason = storyOptions.season;
+  let rainEnabled = storyOptions.rain;
+  const seasonTintColor = new THREE.Color(1, 1, 1);
+  function refreshSeasonTint() {
+    const tint = getSeason(activeSeason).tint;
+    seasonTintColor.setRGB(tint[0], tint[1], tint[2]);
+  }
+  refreshSeasonTint();
   const adaptiveQuality = createAdaptiveQualityController(quality);
   const baseResScale = quality.defaultResolutionScale ?? 1.0;
   const cappedDpr = computeEffectiveDpr(window.devicePixelRatio || 1, quality, 1.0);
@@ -129,9 +150,16 @@ function initApp() {
     shadowFar: getShadowQualityConfig(quality.tier).maxFar,
   });
   const beamModeOverride = new URLSearchParams(window.location.search).get('beam');
-  const props = createProps({ textures, quality, beamMode: beamModeOverride });
+  const props = createProps({ textures, quality, beamMode: beamModeOverride, storyModes: storyOptions });
 
   scene.add(sky.group, terrain.mesh, landforms.group, ocean.mesh, props.group);
+  sky.setRainFactor(rainEnabled ? 1 : 0);
+
+  // F6 optional rain shower (High 1500 / Medium 800 / Low off), one draw call.
+  // Built at tier density but hidden unless ?rain=1 (or a QA toggle) enables it.
+  const rain = createRain({ density: getRainDensity(quality.tier) });
+  rain.setEnabled(rainEnabled);
+  scene.add(rain.group);
 
   // ---- 海面 B 批: realtime cube + planar water reflections (P1-02) ----
   let reflectionConfig = getReflectionConfig(quality.tier);
@@ -311,8 +339,14 @@ function initApp() {
 
   // ---- HUD ----
   hud = createHud({
-    onSelectCamera: (index) => cameraRig.transitionTo(index),
-    onResetCamera: () => cameraRig.resetCurrent(),
+    onSelectCamera: (index) => {
+      hud.setScopeActive(false);
+      cameraRig.transitionTo(index);
+    },
+    onResetCamera: () => {
+      hud.setScopeActive(false);
+      cameraRig.resetCurrent();
+    },
     onMatchCameraTime: () => {
       const preset = CAMERA_PRESETS[cameraRig.getActiveIndex()];
       if (!preset || !Number.isFinite(preset.recommendedHour)) return;
@@ -358,6 +392,122 @@ function initApp() {
   hud.updateTimeUI(celestialState, isCyclePlaying);
   hud.updateTideUI(tideState);
   hud.updateAudioUI(soundEngine.getState());
+
+  // ---- F6 story hotspots: tap = press/release < 6 px, touch targets >= 44 px ----
+  // Picking happens in screen space against projected world spheres, so no
+  // extra raycast geometry and no extra draw calls are needed. OrbitControls
+  // keeps receiving every event; only a recognised tap activates a hotspot.
+  const storyHotspots = props.story ? props.story.hotspots : [];
+  const pointerDownState = { x: 0, y: 0, t: 0, active: false, touch: false };
+  const pointerPoint = { x: 0, y: 0 };
+  const pickProject = new THREE.Vector3();
+  const hotspotCandidates = storyHotspots.map((h) => ({
+    id: h.id,
+    x: 0,
+    y: 0,
+    radiusPx: 0,
+    priority: h.priority || 0,
+    enabled: false,
+  }));
+  let hoverCursor = '';
+
+  function pickHotspotAt(clientX, clientY, isTouch) {
+    const w = window.innerWidth;
+    const h = Math.max(window.innerHeight, 1);
+    for (let i = 0; i < storyHotspots.length; i += 1) {
+      const hotspot = storyHotspots[i];
+      const candidate = hotspotCandidates[i];
+      pickProject.copy(hotspot.center).project(camera);
+      const visible = pickProject.z > -1 && pickProject.z < 1;
+      candidate.enabled = visible;
+      if (!visible) continue;
+      candidate.x = (pickProject.x * 0.5 + 0.5) * w;
+      candidate.y = (-pickProject.y * 0.5 + 0.5) * h;
+      const distance = camera.position.distanceTo(hotspot.center);
+      candidate.radiusPx = screenRadiusForWorldRadius(hotspot.radius, distance, camera.fov, h);
+    }
+    pointerPoint.x = clientX;
+    pointerPoint.y = clientY;
+    return pickStoryHotspot(hotspotCandidates, pointerPoint, { isTouch });
+  }
+
+  function activateStoryHotspot(hit) {
+    const spec = storyHotspots.find((s) => s.id === hit.id);
+    if (!spec) return;
+    if (spec.kind === 'telescope') {
+      if (spec.view && cameraRig.enterTelescope({ eye: spec.view.eye, target: spec.view.target, fov: 18 })) {
+        hud.setScopeActive(true);
+      }
+      return;
+    }
+    const result = props.story.activateHotspot(spec.id);
+    if (result && result.kind === 'lamp') {
+      soundEngine.playUiClick(result.lampLit ? 'on' : 'off');
+    }
+  }
+
+  function handleStoryPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (cameraRig.isTelescopeLocked()) {
+      cameraRig.exitTelescope('tap');
+      hud.setScopeActive(false);
+      pointerDownState.active = false;
+      return;
+    }
+    pointerDownState.x = e.clientX;
+    pointerDownState.y = e.clientY;
+    pointerDownState.t = performance.now();
+    pointerDownState.touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    pointerDownState.active = true;
+  }
+
+  function handleStoryPointerUp(e) {
+    if (!pointerDownState.active) return;
+    pointerDownState.active = false;
+    if (
+      classifyPointerGesture(
+        { x: pointerDownState.x, y: pointerDownState.y, t: pointerDownState.t },
+        { x: e.clientX, y: e.clientY, t: performance.now() },
+      ) !== 'tap'
+    ) {
+      return;
+    }
+    const hit = pickHotspotAt(e.clientX, e.clientY, pointerDownState.touch);
+    if (hit) activateStoryHotspot(hit);
+  }
+
+  function handleStoryPointerMove(e) {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen' || e.buttons !== 0) {
+      if (hoverCursor) {
+        hoverCursor = '';
+        renderer.domElement.style.cursor = '';
+      }
+      return;
+    }
+    const hit = pickHotspotAt(e.clientX, e.clientY, false);
+    const next = hit ? 'pointer' : '';
+    if (next !== hoverCursor) {
+      hoverCursor = next;
+      renderer.domElement.style.cursor = next;
+    }
+  }
+
+  function handleStoryPointerCancel() {
+    pointerDownState.active = false;
+  }
+
+  function handleStoryKeyDown(e) {
+    if (e.key === 'Escape' && cameraRig.isTelescopeLocked()) {
+      cameraRig.exitTelescope('escape');
+      hud.setScopeActive(false);
+    }
+  }
+
+  renderer.domElement.addEventListener('pointerdown', handleStoryPointerDown);
+  renderer.domElement.addEventListener('pointerup', handleStoryPointerUp);
+  renderer.domElement.addEventListener('pointermove', handleStoryPointerMove);
+  renderer.domElement.addEventListener('pointercancel', handleStoryPointerCancel);
+  window.addEventListener('keydown', handleStoryKeyDown);
 
   // Push day/night, tide, shared wind field and waterfall distance/pan to the soundscape.
   function syncSoundscape() {
@@ -405,6 +555,19 @@ function initApp() {
 
     fog.color.setRGB(p.fog[0], p.fog[1], p.fog[2], THREE.SRGBColorSpace);
     fog.density = cel.fogDensity;
+
+    // F6 default-off mood layers: palette multiply only (no texture / PMREM rebuild).
+    if (activeSeason !== 'none') {
+      keyLight.color.multiply(seasonTintColor);
+      hemiLight.color.multiply(seasonTintColor);
+      fog.color.multiply(seasonTintColor);
+    }
+    if (rainEnabled) {
+      const rainLight = getRainLighting();
+      keyLight.intensity *= rainLight.sunScale;
+      hemiLight.intensity *= rainLight.hemiScale;
+      fog.density *= rainLight.fogScale;
+    }
 
     if (environments) {
       environments.update(scene, cel);
@@ -484,6 +647,7 @@ function initApp() {
     landforms.update(elapsedTime, celestialState, tideState.level);
     ocean.update(elapsedTime, celestialState, tideState.level);
     props.update(elapsedTime, celestialState, tideState.level);
+    rain.update(elapsedTime, camera);
     cameraRig.update(dt, elapsedTime);
     shadowSystem.update();
 
@@ -650,6 +814,69 @@ function initApp() {
       meteor: sky.getMeteorState(),
     }),
     setCloudShadowDebug: (opts = {}) => cloudShadows.setDebug(opts),
+    // F6 story / easter-egg QA hooks (all modes are default OFF).
+    getStoryState: () => ({
+      ...(props.story ? props.story.getState() : {}),
+      season: activeSeason,
+      rain: rainEnabled,
+      rainCount: rain.getState().count,
+      rainVisible: rain.getState().visible,
+      telescope: cameraRig.getTelescopeState(),
+      hotspots: storyHotspots.map((h) => {
+        pickProject.copy(h.center).project(camera);
+        return {
+          id: h.id,
+          label: h.label,
+          kind: h.kind,
+          worldRadius: h.radius,
+          screen: [
+            Math.round((pickProject.x * 0.5 + 0.5) * window.innerWidth),
+            Math.round((-pickProject.y * 0.5 + 0.5) * window.innerHeight),
+          ],
+        };
+      }),
+    }),
+    setStoryLamp: (lit) => {
+      if (props.story) props.story.setLampLit(lit);
+      return props.story ? props.story.isLampLit() : false;
+    },
+    toggleStoryLamp: () => {
+      const res = props.story ? props.story.activateHotspot('lighthouse-lamp') : null;
+      if (res) soundEngine.playUiClick(res.lampLit ? 'on' : 'off');
+      return res;
+    },
+    setFestivalEnabled: (on) => (props.story ? props.story.setFestivalEnabled(on) : false),
+    setSeason: (id) => {
+      activeSeason = getSeason(id).id;
+      refreshSeasonTint();
+      return activeSeason;
+    },
+    setRainEnabled: (on) => {
+      rainEnabled = Boolean(on) && rain.getState().count > 0;
+      rain.setEnabled(rainEnabled);
+      sky.setRainFactor(rainEnabled ? 1 : 0);
+      return rainEnabled;
+    },
+    setScopeView: (on) => {
+      if (on) {
+        const spec = storyHotspots.find((s) => s.kind === 'telescope');
+        if (!spec || !spec.view) return false;
+        const entered = cameraRig.enterTelescope({ eye: spec.view.eye, target: spec.view.target, fov: 18 });
+        hud.setScopeActive(entered);
+        return entered;
+      }
+      cameraRig.exitTelescope('api');
+      hud.setScopeActive(false);
+      return true;
+    },
+    activateHotspot: (id) => {
+      activateStoryHotspot({ id });
+      return id;
+    },
+    pickStoryHotspotAt: (x, y, isTouch = false) => {
+      const hit = pickHotspotAt(x, y, isTouch);
+      return hit ? hit.id : null;
+    },
     resetPerfMetrics: () => {
       frameHistoryIdx = 0;
       frameHistoryCount = 0;
@@ -745,6 +972,11 @@ function initApp() {
     stopRenderLoop();
     removeGestureListeners();
     window.removeEventListener('resize', handleResize);
+    window.removeEventListener('keydown', handleStoryKeyDown);
+    renderer.domElement.removeEventListener('pointerdown', handleStoryPointerDown);
+    renderer.domElement.removeEventListener('pointerup', handleStoryPointerUp);
+    renderer.domElement.removeEventListener('pointermove', handleStoryPointerMove);
+    renderer.domElement.removeEventListener('pointercancel', handleStoryPointerCancel);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     hud.dispose();
     cameraRig.dispose();
@@ -754,6 +986,7 @@ function initApp() {
     terrain.dispose();
     landforms.dispose();
     ocean.dispose();
+    rain.dispose();
     props.dispose();
     cubeReflection.dispose();
     planarTide.dispose();

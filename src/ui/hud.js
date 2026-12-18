@@ -75,6 +75,7 @@ export function createHud(callbacks) {
   const controlsPanel = document.getElementById('controls-panel');
   const cameraBar = document.getElementById('camera-bar');
   const cameraDescEl = document.getElementById('camera-desc');
+  const scopeOverlay = document.getElementById('scope-overlay');
 
   let isScrubbingTime = false;
   let lastManualTimeInputMs = -Infinity;
@@ -329,6 +330,12 @@ export function createHud(callbacks) {
     tideReadoutEl.dataset.state = tideState.state;
   }
 
+  // F6 telescope view: CSS-only circular vignette, zero WebGL cost.
+  function setScopeActive(active) {
+    if (!scopeOverlay) return;
+    scopeOverlay.hidden = !active;
+  }
+
   function updateAudioUI(audioState) {
     if (!audioState.supported) {
       audioBtn.disabled = true;
@@ -351,6 +358,7 @@ export function createHud(callbacks) {
     updateCameraUI,
     updateAudioUI,
     updateTideUI,
+    setScopeActive,
     setHudHidden,
     setHelpOpen,
     getDebugState: () => ({ isScrubbingTime, hudHidden, helpOpen, atmosphere: lastAtmosphere }),

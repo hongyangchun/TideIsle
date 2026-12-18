@@ -13,12 +13,12 @@ import { createLifeAmbience } from './createLifeAmbience.js';
  * - F5 living ambience (perched gulls, migratory V-flock, tide-pool anemones/snails,
  *   near-shore fish schools and the default-off dolphin pod)
  */
-export function createProps({ textures = null, quality = null, beamMode = null } = {}) {
+export function createProps({ textures = null, quality = null, beamMode = null, storyModes = null } = {}) {
   const group = new THREE.Group();
   group.name = 'IslandProps';
   const disposables = [];
 
-  const architecture = createArchitecture(textures, disposables, quality, { beamMode });
+  const architecture = createArchitecture(textures, disposables, quality, { beamMode, storyModes });
   const ecology = createVegetationAndEcology(textures, disposables);
   const life = createLifeAmbience({ quality });
 
@@ -39,5 +39,5 @@ export function createProps({ textures = null, quality = null, beamMode = null }
     }
   }
 
-  return { group, update, dispose, getLifeState: life.getLifeState };
+  return { group, update, dispose, getLifeState: life.getLifeState, story: architecture.story };
 }

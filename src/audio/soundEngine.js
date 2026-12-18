@@ -358,8 +358,38 @@ export function createSoundEngine(onStateChange, deps = {}) {
     return true;
   }
 
-  function playSeagullCall() {
-    if (!initialized || !ctx || muted || disposed || ctx.state !== 'running') return;
+  /**
+   * Two short synthetic "click" transients for the lighthouse lamp switch
+   * (F6): a bright mechanical tick when lighting, a duller one when closing.
+   * Zero nodes are created until the user actually toggles the lamp.
+   */
+  function playUiClick(kind = 'on') {
+    if (!initialized || !ctx || muted || disposed || ctx.state !== 'running') return false;
+    const now = ctx.currentTime;
+    const isOn = kind !== 'off';
+
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(isOn ? 920 : 640, now);
+    osc.frequency.exponentialRampToValueAtTime(isOn ? 230 : 150, now + 0.05);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isOn ? 2600 : 1750, now);
+    filter.Q.value = 7;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(isOn ? 0.24 : 0.18, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+
+    osc.connect(filter).connect(gain).connect(masterGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+    return true;
+  }
+
+  function playSeagullCall() {    if (!initialized || !ctx || muted || disposed || ctx.state !== 'running') return;
 
     const spec = generateSeagullCallSpec(currentDayFactor);
     const lifeGain = Math.max(0.2, mixBuffer.life.gullGain);
@@ -693,6 +723,7 @@ export function createSoundEngine(onStateChange, deps = {}) {
     setVolume,
     updateAtmosphere,
     updateSoundscape,
+    playUiClick,
     triggerSeagullNow: playSeagullCall,
     getState,
     dispose,

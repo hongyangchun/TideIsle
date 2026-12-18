@@ -6,6 +6,7 @@ import {
   easeInOutCubic,
   enforceCameraClearance,
 } from '../data/cameras.js';
+import { TELESCOPE_PHASE, createTelescopeOverride } from '../data/storyMode.js';
 import { clamp, getIslandHeight, lerp } from '../data/islandMath.js';
 
 /**
@@ -44,6 +45,84 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   const tmpTarget = new THREE.Vector3();
   const scratchArr = [0, 0, 0];
 
+  // ---- F6 telescope "eyepiece view" override -------------------------------
+  // While locked, OrbitControls is disabled and the rig drives the camera on an
+  // eased path to the scope eye position with a slow bounded sweep at FOV 18°.
+  const telescope = createTelescopeOverride({ fov: 18, enterDuration: 1.2, exitDuration: 0.7 });
+  const telescopeEye = new THREE.Vector3();
+  const telescopeLook = new THREE.Vector3();
+  const telescopeBaseDir = new THREE.Vector3();
+  const telescopeSweep = { yaw: 0, pitch: 0 };
+  const overStartPos = new THREE.Vector3();
+  const overStartTarget = new THREE.Vector3();
+  const exitStartPos = new THREE.Vector3();
+  const exitStartTarget = new THREE.Vector3();
+  const savedPos = new THREE.Vector3();
+  const savedTarget = new THREE.Vector3();
+  let telescopeBaseYaw = 0;
+  let telescopeBasePitch = 0;
+  let telescopeFov = 18;
+  let telescopeSweepTime = 0;
+  let telescopeLastPhase = TELESCOPE_PHASE.IDLE;
+  let overStartFov = 45;
+  let exitStartFov = 18;
+  let savedFov = 45;
+  let savedUserInteracted = false;
+
+  function restoreAfterTelescope() {
+    camera.position.copy(savedPos);
+    camera.fov = savedFov;
+    camera.updateProjectionMatrix();
+    controls.target.copy(savedTarget);
+    controls.enabled = true;
+    userInteracted = savedUserInteracted;
+    controls.update();
+  }
+
+  function cancelTelescope() {
+    if (!telescope.isLockingControls()) return false;
+    telescope.cancel();
+    telescopeLastPhase = TELESCOPE_PHASE.IDLE;
+    restoreAfterTelescope();
+    return true;
+  }
+
+  function enterTelescope({ eye, target, fov = 18 } = {}) {
+    if (!eye || !target || telescope.isLockingControls()) return false;
+    savedPos.copy(camera.position);
+    savedTarget.copy(controls.target);
+    savedFov = camera.fov;
+    savedUserInteracted = userInteracted;
+
+    telescopeFov = fov;
+    telescopeEye.set(eye[0], eye[1], eye[2]);
+    telescopeBaseDir.set(target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]);
+    const len = telescopeBaseDir.length() || 1;
+    telescopeBaseDir.divideScalar(len);
+    telescopeBaseYaw = Math.atan2(telescopeBaseDir.x, telescopeBaseDir.z);
+    telescopeBasePitch = Math.asin(clamp(telescopeBaseDir.y, -1, 1));
+
+    overStartPos.copy(camera.position);
+    overStartTarget.copy(controls.target);
+    overStartFov = camera.fov;
+    telescopeSweepTime = 0;
+
+    telescope.enter();
+    telescopeLastPhase = TELESCOPE_PHASE.ENTERING;
+    controls.enabled = false;
+    isTransitioning = false;
+    return true;
+  }
+
+  function exitTelescope(reason = 'user') {
+    if (!telescope.isLockingControls() || telescope.getPhase() === TELESCOPE_PHASE.EXITING) return false;
+    exitStartPos.copy(camera.position);
+    exitStartTarget.copy(controls.target);
+    exitStartFov = camera.fov;
+    telescope.requestExit(reason);
+    return true;
+  }
+
   controls.addEventListener('start', () => {
     userInteracted = true;
     isTransitioning = false;
@@ -56,6 +135,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   }
 
   function applyPresetImmediate(index, emitChange = true) {
+    cancelTelescope();
     const idx = clamp(index, 0, CAMERA_PRESETS.length - 1);
     const preset = CAMERA_PRESETS[idx];
     activeIndex = idx;
@@ -105,6 +185,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   }
 
   function transitionTo(index, immediate = false) {
+    cancelTelescope();
     const idx = clamp(index, 0, CAMERA_PRESETS.length - 1);
     if (immediate) {
       applyPresetImmediate(idx);
@@ -145,6 +226,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
 
   // QA / inspection hook: place camera at an explicit viewpoint (evidence screenshots & geometry checks)
   function setFreeView(position, target, fov = 45) {
+    cancelTelescope();
     inspectMode = true;
     userInteracted = true;
     isTransitioning = false;
@@ -164,6 +246,57 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   }
 
   function update(dt, elapsedTime) {
+    // ---- F6 telescope override drives the camera exclusively while locked ----
+    const scopeFrame = telescope.update(dt);
+    if (scopeFrame.phase !== TELESCOPE_PHASE.IDLE) {
+      if (scopeFrame.phase === TELESCOPE_PHASE.ENTERING) {
+        const t = scopeFrame.progress;
+        tmpPos.lerpVectors(overStartPos, telescopeEye, t);
+        tmpTarget.lerpVectors(overStartTarget, telescopeLook.set(
+          telescopeEye.x + telescopeBaseDir.x * 40,
+          telescopeEye.y + telescopeBaseDir.y * 40,
+          telescopeEye.z + telescopeBaseDir.z * 40,
+        ), t);
+        camera.position.copy(tmpPos);
+        camera.fov = lerp(overStartFov, telescopeFov, t);
+        camera.updateProjectionMatrix();
+        controls.target.copy(tmpTarget);
+        camera.lookAt(tmpTarget);
+      } else if (scopeFrame.phase === TELESCOPE_PHASE.ACTIVE) {
+        telescopeSweepTime += dt;
+        telescope.getSweep(telescopeSweepTime, telescopeSweep);
+        const yaw = telescopeBaseYaw + telescopeSweep.yaw;
+        const pitch = clamp(telescopeBasePitch + telescopeSweep.pitch, -1.2, 1.2);
+        const cp = Math.cos(pitch);
+        telescopeLook.set(
+          telescopeEye.x + Math.sin(yaw) * cp * 40,
+          telescopeEye.y + Math.sin(pitch) * 40,
+          telescopeEye.z + Math.cos(yaw) * cp * 40,
+        );
+        camera.position.copy(telescopeEye);
+        camera.fov = telescopeFov;
+        camera.updateProjectionMatrix();
+        controls.target.copy(telescopeLook);
+        camera.lookAt(telescopeLook);
+      } else if (scopeFrame.phase === TELESCOPE_PHASE.EXITING) {
+        const t = 1 - scopeFrame.progress;
+        tmpPos.lerpVectors(exitStartPos, savedPos, t);
+        tmpTarget.lerpVectors(exitStartTarget, savedTarget, t);
+        camera.position.copy(tmpPos);
+        camera.fov = lerp(exitStartFov, savedFov, t);
+        camera.updateProjectionMatrix();
+        controls.target.copy(tmpTarget);
+        camera.lookAt(tmpTarget);
+      }
+      telescopeLastPhase = scopeFrame.phase;
+      return;
+    }
+    if (telescopeLastPhase !== TELESCOPE_PHASE.IDLE) {
+      telescopeLastPhase = TELESCOPE_PHASE.IDLE;
+      restoreAfterTelescope();
+      return;
+    }
+
     if (isTransitioning) {
       transitionElapsed += dt;
       const rawT = clamp(transitionElapsed / transitionDuration, 0, 1);
@@ -235,6 +368,17 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     resetCurrent,
     setFreeView,
     update,
+    // F6 eyepiece view: enter locks OrbitControls and eases to the scope eye,
+    // exit eases back to the saved view; switching camera presets cancels it.
+    enterTelescope,
+    exitTelescope,
+    cancelTelescope,
+    isTelescopeLocked: () => telescope.isLockingControls(),
+    getTelescopeState: () => ({
+      phase: telescope.getPhase(),
+      reason: telescope.getReason(),
+      locked: telescope.isLockingControls(),
+    }),
     getActiveIndex: () => activeIndex,
     getActivePreset: () => CAMERA_PRESETS[activeIndex],
     dispose: () => {

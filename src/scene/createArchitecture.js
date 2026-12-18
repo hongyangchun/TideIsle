@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   BRANCH_FOOTPATHS,
   CREEK_POINTS,
@@ -38,6 +39,13 @@ import {
   computeBeamDayFade,
   getLightBeamConfig,
 } from '../data/lightBeam.js';
+import {
+  FESTIVAL_CONFIG,
+  STORY_HOTSPOT_IDS,
+  createStoryStateBuffer,
+  getLampMaterialScales,
+  toggleLampState,
+} from '../data/storyMode.js';
 import {
   createGroundedPost,
   createLandingPad,
@@ -121,6 +129,125 @@ function mergeIndexedGeometries(list) {
   merged.computeBoundingSphere();
   return merged;
 }
+
+// ============================================================================
+// F6 story helpers: merged vertex-coloured critters with in-shader idle motion
+// ============================================================================
+
+/** Paints a geometry with a flat vertex colour (one material serves every part). */
+function paintStoryGeometry(geo, hex) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const c = new THREE.Color(hex);
+  const count = g.attributes.position.count;
+  const arr = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    arr[i * 3] = c.r;
+    arr[i * 3 + 1] = c.g;
+    arr[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+
+/** Tags every vertex with a story part id (0 body, 1 head, 2 tail). */
+function tagStoryPart(geo, part) {
+  const count = geo.attributes.position.count;
+  const arr = new Float32Array(count).fill(part);
+  geo.setAttribute('aStoryPart', new THREE.BufferAttribute(arr, 1));
+  return geo;
+}
+
+/**
+ * Injects a tiny vertex-shader idle animation into a MeshStandardMaterial.
+ * Keeps lighting/fog/shadows intact and costs no extra draw call.
+ */
+function attachStoryVertexAnimation(material, uniforms, cacheKey, declares, body) {
+  material.onBeforeCompile = (shader) => {
+    for (const key of Object.keys(uniforms)) shader.uniforms[key] = uniforms[key];
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute float aStoryPart;\n${declares}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${body}`);
+  };
+  material.customProgramCacheKey = () => cacheKey;
+  return material;
+}
+
+/** Harbour seal: body + head + tail merged, each tagged for the idle shader. */
+function createSealGeometry() {
+  const parts = [];
+  const ellipsoid = (hex, sx, sy, sz, x, y, z, part, seg = 10) => {
+    const g = paintStoryGeometry(new THREE.SphereGeometry(1, seg, Math.max(6, seg - 2)), hex);
+    g.scale(sx, sy, sz);
+    g.translate(x, y, z);
+    parts.push(tagStoryPart(g, part));
+  };
+  // Plump body, wet dark-grey back.
+  ellipsoid('#5b6068', 0.30, 0.20, 0.58, 0, 0.20, 0, 0, 12);
+  ellipsoid('#7d838c', 0.22, 0.13, 0.42, 0, 0.12, 0.12, 0, 10);
+  // Head + muzzle + nose.
+  ellipsoid('#6b717a', 0.15, 0.14, 0.16, 0, 0.36, 0.47, 1, 10);
+  ellipsoid('#8d939c', 0.09, 0.07, 0.10, 0, 0.33, 0.60, 1, 8);
+  ellipsoid('#22242a', 0.035, 0.028, 0.03, 0, 0.335, 0.685, 1, 6);
+  // Front flippers.
+  ellipsoid('#4c5158', 0.13, 0.035, 0.07, -0.24, 0.11, 0.16, 0, 6);
+  ellipsoid('#4c5158', 0.13, 0.035, 0.07, 0.24, 0.11, 0.16, 0, 6);
+  // Tail fluke.
+  ellipsoid('#4c5158', 0.10, 0.028, 0.16, 0, 0.16, -0.52, 2, 6);
+  ellipsoid('#565b63', 0.20, 0.022, 0.07, 0, 0.16, -0.64, 2, 6);
+  return mergeGeometries(parts, false);
+}
+
+/** Porch cat: curled orange body, head and a slowly swaying tail. */
+function createCatGeometry() {
+  const parts = [];
+  const ellipsoid = (hex, sx, sy, sz, x, y, z, part, seg = 10) => {
+    const g = paintStoryGeometry(new THREE.SphereGeometry(1, seg, Math.max(6, seg - 2)), hex);
+    g.scale(sx, sy, sz);
+    g.translate(x, y, z);
+    parts.push(tagStoryPart(g, part));
+  };
+  ellipsoid('#d9873f', 0.20, 0.11, 0.26, 0, 0.11, 0, 0, 10);
+  ellipsoid('#e6a35c', 0.12, 0.075, 0.15, 0, 0.15, 0.16, 0, 8);
+  ellipsoid('#d9873f', 0.095, 0.085, 0.09, 0, 0.22, 0.24, 1, 9);
+  // Ears.
+  const earL = paintStoryGeometry(new THREE.ConeGeometry(0.035, 0.07, 5), '#c9762f');
+  earL.translate(-0.055, 0.30, 0.24);
+  parts.push(tagStoryPart(earL, 1));
+  const earR = paintStoryGeometry(new THREE.ConeGeometry(0.035, 0.07, 5), '#c9762f');
+  earR.translate(0.055, 0.30, 0.24);
+  parts.push(tagStoryPart(earR, 1));
+  // Tail: three tapering segments curving back and up.
+  const tailSpecs = [
+    [0.05, 0.06, 0.05, 0.05, 0.12, -0.16],
+    [0.042, 0.05, 0.042, 0.09, 0.15, -0.27],
+    [0.032, 0.045, 0.032, 0.14, 0.20, -0.36],
+    [0.022, 0.04, 0.022, 0.18, 0.26, -0.42],
+  ];
+  for (const [sx, sy, sz, x, y, z] of tailSpecs) {
+    ellipsoid('#e09a50', sx, sy, sz, x, y, z, 2, 6);
+  }
+  return mergeGeometries(parts, false);
+}
+
+/**
+ * Flat text panel texture (keeper rules / tide gauge). Returns the texture plus
+ * a redraw hook so the tide plaque can be re-rendered only when the level moves.
+ */
+function createStoryPanelTexture(width, height, draw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const redraw = (payload) => {
+    draw(ctx, canvas, payload);
+    texture.needsUpdate = true;
+  };
+  redraw(null);
+  return { texture, canvas, ctx, redraw };
+}
+
 
 /**
  * Volumetric lighthouse light-beam cone shader with smooth axial and Fresnel edge falloff.
@@ -5932,6 +6059,371 @@ export function createArchitecture(textures, disposables, quality = null, option
   const warmGlowDecals = createWarmGlowDecals(warmDecalSpecs, disposables, { name: 'WarmNightGlowPools' });
   if (warmGlowDecals) group.add(warmGlowDecals.inst);
 
+  // ============================================================================
+  // 9. F6 STORY DETAILS: lighthouse interior, hidden easter eggs and the
+  //    default-off festival lanterns. Everything static joins the existing
+  //    material batches; only four animated meshes add draws (seal, cat, sign,
+  //    tide plaque) and the festival lanterns add one instanced draw when on.
+  // ============================================================================
+  const storyModes = options.storyModes || null;
+  const storyState = createStoryStateBuffer();
+  const storyAnimUniforms = { uStoryTime: { value: 0 } };
+  let elapsedStoryTime = 0;
+  let lanternBoostUntil = -1;
+  let campfireBoostUntil = -1;
+
+  // Scratch objects (build-time only; the update loop reuses its own).
+  const storyUp = new THREE.Vector3(0, 1, 0);
+  const storyDir = new THREE.Vector3();
+  const storyMid = new THREE.Vector3();
+  const storyQuat = new THREE.Quaternion();
+  const storyM4 = new THREE.Matrix4();
+  const storyV = new THREE.Vector3();
+  const storyS = new THREE.Vector3();
+  const storyQ = new THREE.Quaternion();
+  const storyE = new THREE.Euler();
+
+  function addStoryRailSegment(parent, ax, ay, az, bx, by, bz, radius) {
+    storyMid.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    storyDir.set(bx - ax, by - ay, bz - az);
+    const len = storyDir.length() || 0.001;
+    storyDir.divideScalar(len);
+    storyQuat.setFromUnitVectors(storyUp, storyDir);
+    const rail = new THREE.Mesh(geos.unitCyl, mats.iron);
+    rail.position.copy(storyMid);
+    rail.quaternion.copy(storyQuat);
+    rail.scale.set(radius, len, radius);
+    parent.add(rail);
+  }
+
+  // ---- 9A. Lighthouse doorway: half-open door, warm alcove, spiral treads ----
+  // The original solid door-housing block becomes a real opening (jambs +
+  // header). The plinth behind it is structural solid masonry, so the spiral
+  // stair is staged as a shallow diorama inside the 1 m doorway recess: warm
+  // backlit alcove, seven wedge treads curling upward and an iron handrail.
+  doorHousing.parent?.remove(doorHousing);
+  for (const jx of [-0.64, 0.64]) {
+    const jamb = new THREE.Mesh(geos.unitBox, mats.masonry);
+    jamb.scale.set(0.34, 2.55, 0.98);
+    jamb.position.set(jx, 1.92, 2.85);
+    jamb.castShadow = true;
+    jamb.receiveShadow = true;
+    entryGroup.add(jamb);
+  }
+  const doorHeader = new THREE.Mesh(geos.unitBox, mats.masonry);
+  doorHeader.scale.set(1.62, 0.52, 0.98);
+  doorHeader.position.set(0, 2.92, 2.85);
+  doorHeader.castShadow = true;
+  entryGroup.add(doorHeader);
+
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-0.475, 0, 3.32);
+  doorPivot.rotation.y = 0.61; // ~35° half-open, swinging inward
+  entryGroup.add(doorPivot);
+  entryGroup.remove(doorPanel);
+  doorPanel.position.set(0.475, 1.8, 0);
+  doorPivot.add(doorPanel);
+  entryGroup.remove(doorHandle);
+  doorHandle.position.set(0.815, 1.72, 0.09);
+  doorPivot.add(doorHandle);
+
+  // Warm recess just inside the doorway (reuses the lighthouse lens emissive).
+  const nicheFloor = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+  nicheFloor.scale.set(1.2, 0.12, 0.98);
+  nicheFloor.position.set(0, 0.7, 2.85);
+  entryGroup.add(nicheFloor);
+  const nicheBack = new THREE.Mesh(geos.unitBox, mats.lanternGlow);
+  nicheBack.scale.set(1.12, 1.92, 0.08);
+  nicheBack.position.set(0, 1.72, 2.4);
+  entryGroup.add(nicheBack);
+  const nicheStepGlow = new THREE.Mesh(geos.unitBox, mats.lanternGlow);
+  nicheStepGlow.scale.set(0.05, 1.3, 0.05);
+  nicheStepGlow.position.set(0.42, 1.45, 2.72);
+  entryGroup.add(nicheStepGlow);
+  const nicheLintel = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+  nicheLintel.scale.set(1.32, 0.16, 1.0);
+  nicheLintel.position.set(0, 2.68, 2.82);
+  entryGroup.add(nicheLintel);
+
+  // Shallow spiral of wedge treads curling up inside the doorway recess.
+  const treadCount = 7;
+  let prevRailX = 0;
+  let prevRailY = 0;
+  let prevRailZ = 0;
+  for (let i = 0; i < treadCount; i += 1) {
+    const treadY = 0.8 + i * 0.16;
+    const treadZ = 3.12 - i * 0.1;
+    const treadX = 0.06 + Math.sin(i * 0.62) * 0.27;
+    const yaw = -i * 0.4;
+    const tread = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+    tread.scale.set(0.62, 0.12, 0.3);
+    tread.position.set(treadX, treadY, treadZ);
+    tread.rotation.y = yaw;
+    entryGroup.add(tread);
+
+    const riser = new THREE.Mesh(geos.unitBox, mats.masonry);
+    riser.scale.set(0.62, 0.16, 0.08);
+    riser.position.set(treadX, treadY - 0.14, treadZ - 0.14);
+    riser.rotation.y = yaw;
+    entryGroup.add(riser);
+
+    const railX = treadX + 0.32;
+    const railZ = treadZ - 0.02;
+    const railY = treadY + 0.62;
+    const post = new THREE.Mesh(geos.unitCyl, mats.iron);
+    post.scale.set(0.024, 0.64, 0.024);
+    post.position.set(railX, treadY + 0.32, railZ);
+    entryGroup.add(post);
+    if (i > 0) addStoryRailSegment(entryGroup, prevRailX, prevRailY, prevRailZ, railX, railY, railZ, 0.026);
+    prevRailX = railX;
+    prevRailY = railY;
+    prevRailZ = railZ;
+  }
+
+  // ---- 9B. Keeper's rules board beside the entrance ----
+  const keeperPanel = createStoryPanelTexture(512, 384, (ctx, canvas) => {
+    ctx.fillStyle = '#3b2a1b';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#d9b36a';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
+    ctx.fillStyle = '#f2e2bd';
+    ctx.font = 'bold 52px Georgia';
+    ctx.fillText('灯塔守则', 122, 92);
+    ctx.font = '24px Georgia';
+    ctx.fillText('KEEPER’S RULES', 158, 128);
+    ctx.font = '26px Georgia';
+    ctx.fillText('1. 日落点灯 · 日出熄灯', 62, 190);
+    ctx.fillText('2. 每夜擦拭透镜一次', 62, 232);
+    ctx.fillText('3. 潮位牌每日校准', 62, 274);
+    ctx.fillText('4. 陌生来客请留步门外', 62, 316);
+  });
+  const keeperMat = new THREE.MeshStandardMaterial({ map: keeperPanel.texture, roughness: 0.86 });
+  const keeperGeo = new THREE.PlaneGeometry(1.0, 0.75);
+  const keeperBoard = new THREE.Mesh(keeperGeo, keeperMat);
+  keeperBoard.position.set(1.62, 1.62, 3.44);
+  keeperBoard.rotation.y = -0.22;
+  entryGroup.add(keeperBoard);
+  for (const px of [1.28, 1.96]) {
+    const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
+    post.scale.set(0.08, 1.55, 0.08);
+    post.position.set(px, 0.78, 3.48);
+    entryGroup.add(post);
+  }
+  disposables.push(keeperMat, keeperGeo);
+
+  // ---- 9C. Tree-hollow mailbox (15.4, 8.6) ----
+  const mbX = 15.4;
+  const mbZ = 8.6;
+  const mbY = getIslandHeight(mbX, mbZ);
+  const mailbox = new THREE.Group();
+  mailbox.name = 'TreeHollowMailbox';
+  mailbox.position.set(mbX, mbY, mbZ);
+  mailbox.rotation.y = -0.9;
+  group.add(mailbox);
+  const mbTrunk = new THREE.Mesh(geos.unitCyl, mats.darkWood);
+  mbTrunk.scale.set(0.30, 2.1, 0.30);
+  mbTrunk.position.y = 1.05;
+  const mbHollow = new THREE.Mesh(geos.smallSphere, mats.iron);
+  mbHollow.scale.set(0.17, 0.2, 0.12);
+  mbHollow.position.set(0, 1.28, 0.27);
+  const mbBox = new THREE.Mesh(geos.unitBox, mats.wood);
+  mbBox.scale.set(0.42, 0.26, 0.3);
+  mbBox.position.set(0, 1.3, 0.44);
+  const mbRoof = new THREE.Mesh(geos.unitCyl, mats.copper);
+  mbRoof.scale.set(0.24, 0.3, 0.18);
+  mbRoof.rotation.z = Math.PI * 0.5;
+  mbRoof.position.set(0, 1.46, 0.44);
+  const mbSlot = new THREE.Mesh(geos.unitBox, mats.iron);
+  mbSlot.scale.set(0.26, 0.035, 0.02);
+  mbSlot.position.set(0, 1.34, 0.6);
+  const mbFlag = new THREE.Mesh(geos.unitBox, mats.lifebuoyRed);
+  mbFlag.scale.set(0.04, 0.16, 0.02);
+  mbFlag.position.set(0.24, 1.44, 0.44);
+  mailbox.add(mbTrunk, mbHollow, mbBox, mbRoof, mbSlot, mbFlag);
+
+  // ---- 9D. Brass tide gauge at the lower tide pool ----
+  const plaquePool = TIDE_POOLS[0];
+  const plaqueX = plaquePool.x + 2.0;
+  const plaqueZ = plaquePool.z + 1.35;
+  const plaqueGroundY = Math.max(getIslandHeight(plaqueX, plaqueZ), plaquePool.waterY - 0.1);
+  const tidePlaquePanel = createStoryPanelTexture(512, 256, (ctx, canvas, payload) => {
+    ctx.fillStyle = '#6d5326';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#e8c97c';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+    ctx.fillStyle = '#f7e6b5';
+    ctx.font = 'bold 40px Georgia';
+    ctx.fillText('潮位 · TIDE', 158, 88);
+    ctx.font = 'bold 46px Georgia';
+    ctx.fillText(payload ? payload.levelText : '+0.00 m', 172, 168);
+    ctx.font = '22px Georgia';
+    ctx.fillText(payload ? payload.stateText : '涨潮 · RISING', 186, 212);
+  });
+  const tidePlaqueMat = new THREE.MeshStandardMaterial({ map: tidePlaquePanel.texture, roughness: 0.42, metalness: 0.35 });
+  const tidePlaqueGeo = new THREE.PlaneGeometry(0.56, 0.28);
+  const tidePlaqueBoard = new THREE.Mesh(tidePlaqueGeo, tidePlaqueMat);
+  tidePlaqueBoard.position.set(plaqueX, plaqueGroundY + 1.02, plaqueZ + 0.09);
+  tidePlaqueBoard.rotation.y = 0.5;
+  group.add(tidePlaqueBoard);
+  const tidePlaquePost = new THREE.Mesh(geos.unitCyl, mats.darkWood);
+  tidePlaquePost.scale.set(0.06, 1.15, 0.06);
+  tidePlaquePost.position.set(plaqueX, plaqueGroundY + 0.55, plaqueZ);
+  const tidePlaqueFrame = new THREE.Mesh(geos.unitBox, mats.brass);
+  tidePlaqueFrame.scale.set(0.64, 0.36, 0.06);
+  tidePlaqueFrame.position.set(plaqueX, plaqueGroundY + 1.02, plaqueZ);
+  tidePlaqueFrame.rotation.y = 0.5;
+  group.add(tidePlaquePost, tidePlaqueFrame);
+  disposables.push(tidePlaqueMat, tidePlaqueGeo);
+  let lastPlaqueLevel = NaN;
+  let lastPlaqueTime = -10;
+
+  // ---- 9E. Reef seal (one merged mesh, idle motion in the vertex shader) ----
+  const sealX = -28.8;
+  const sealZ = 22.2;
+  const sealGroundY = Math.max(getIslandHeight(sealX, sealZ), 0.22);
+  const sealRock = new THREE.Mesh(geos.smallSphere, mats.darkStone);
+  sealRock.scale.set(0.95, 0.26, 0.82);
+  sealRock.position.set(sealX, sealGroundY + 0.06, sealZ);
+  group.add(sealRock);
+  const sealGroup = new THREE.Group();
+  sealGroup.name = 'ReefSeal';
+  sealGroup.position.set(sealX, sealGroundY + 0.52, sealZ);
+  sealGroup.rotation.y = 1.15;
+  group.add(sealGroup);
+  const sealGeo = createSealGeometry();
+  const sealMat = attachStoryVertexAnimation(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.04 }),
+    storyAnimUniforms,
+    'story-seal',
+    'uniform float uStoryTime;',
+    /* glsl */ `
+      float headMask = step(0.5, aStoryPart) * (1.0 - step(1.5, aStoryPart));
+      float tailMask = step(1.5, aStoryPart);
+      float look = smoothstep(0.35, 0.92, sin(uStoryTime * 0.42));
+      transformed.y += headMask * look * 0.06;
+      transformed.z += headMask * look * 0.02;
+      float slap = max(0.0, sin(uStoryTime * 0.9 + 1.0));
+      float tailW = clamp((-position.z - 0.1) / 0.5, 0.0, 1.0);
+      transformed.y += tailMask * slap * tailW * 0.16;
+      transformed.x += tailMask * slap * tailW * 0.07;
+    `,
+  );
+  const sealMesh = new THREE.Mesh(sealGeo, sealMat);
+  sealMesh.name = 'ReefSealBody';
+  sealMesh.userData.dynamic = true;
+  sealMesh.castShadow = true;
+  sealGroup.add(sealMesh);
+  disposables.push(sealGeo, sealMat);
+  const sealBaseY = sealGroup.position.y;
+  const sealBaseZ = sealGroup.position.z;
+
+  // ---- 9F. Porch cat on the keeper's cottage (tail tip sways slowly) ----
+  const catGroup = new THREE.Group();
+  catGroup.name = 'PorchCat';
+  catGroup.position.set(-1.92, 0.8, 2.58);
+  catGroup.rotation.y = 1.1;
+  cottage.add(catGroup);
+  const catGeo = createCatGeometry();
+  const catMat = attachStoryVertexAnimation(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }),
+    storyAnimUniforms,
+    'story-cat',
+    'uniform float uStoryTime;',
+    /* glsl */ `
+      float tailMask = step(1.5, aStoryPart);
+      float tailW = clamp((-position.z - 0.14) / 0.3, 0.0, 1.0);
+      float wag = sin(uStoryTime * 0.9) * 0.65 + sin(uStoryTime * 1.7 + 0.8) * 0.25;
+      transformed.x += tailMask * tailW * wag * 0.05;
+      transformed.y += tailMask * tailW * abs(wag) * 0.014;
+      float breathe = sin(uStoryTime * 1.6) * 0.006;
+      transformed.y += breathe * (1.0 - tailMask);
+    `,
+  );
+  const catMesh = new THREE.Mesh(catGeo, catMat);
+  catMesh.name = 'PorchCatBody';
+  catMesh.userData.dynamic = true;
+  catMesh.castShadow = true;
+  catGroup.add(catMesh);
+  disposables.push(catGeo, catMat);
+
+  // ---- 9G. Festival paper lanterns (default OFF, one instanced draw when on) ----
+  const festivalCount = FESTIVAL_CONFIG.bayLanternCount;
+  const festivalGeo = new THREE.SphereGeometry(0.17, 8, 6);
+  festivalGeo.scale(1.0, 1.3, 1.0);
+  const festivalInst = new THREE.InstancedMesh(festivalGeo, mats.festoonGlow, festivalCount);
+  festivalInst.name = 'BayFestivalLanterns';
+  festivalInst.frustumCulled = false;
+  festivalInst.visible = Boolean(storyModes && storyModes.festival);
+  festivalInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  group.add(festivalInst);
+  disposables.push(festivalGeo);
+  const festivalBases = [];
+  for (let i = 0; i < festivalCount; i += 1) {
+    const a = (i / festivalCount) * Math.PI * 2;
+    const rad = 8.5 + (i % 3) * 1.7;
+    festivalBases.push({
+      x: -6 + Math.cos(a) * rad,
+      z: 26.5 + Math.sin(a) * rad * 0.72,
+      phase: i * 1.37,
+      yaw: a * 1.7,
+    });
+  }
+
+  // ---- 9H. Hotspot registry (world-space anchors; picking is screen-space) ----
+  cottage.updateMatrixWorld(true);
+  lookout.updateMatrixWorld(true);
+  towerGroup.updateMatrixWorld(true);
+  campGroup.updateMatrixWorld(true);
+  boat.updateMatrixWorld(true);
+
+  const lighthouseHotspotCenter = new THREE.Vector3(0, deckY + 2.22, 0).applyMatrix4(towerGroup.matrixWorld);
+  const scopeHotspotCenter = new THREE.Vector3(scopeX, scopeCenterY, scopeZ).applyMatrix4(lookout.matrixWorld);
+  const scopeEyeWorld = scopeHotspotCenter.clone();
+  scopeEyeWorld.y += 0.02;
+  const scopeDirWorld = new THREE.Vector3(0.7, -0.04, 0.7).normalize().applyQuaternion(lookout.quaternion);
+  const scopeTargetWorld = scopeEyeWorld.clone().addScaledVector(scopeDirWorld, 40);
+  const scopeView = {
+    eye: [scopeEyeWorld.x, scopeEyeWorld.y, scopeEyeWorld.z],
+    target: [scopeTargetWorld.x, scopeTargetWorld.y, scopeTargetWorld.z],
+  };
+  const porchLampHotspotCenter = new THREE.Vector3(-0.45, 2.68, 2.65).applyMatrix4(cottage.matrixWorld);
+  const campfireHotspotCenter = new THREE.Vector3(0, 0.8, 0).applyMatrix4(campGroup.matrixWorld);
+  let boatBowLampMesh = null;
+  boat.traverse((obj) => {
+    if (!boatBowLampMesh && obj.isMesh && obj.material === mats.lanternGlow) boatBowLampMesh = obj;
+  });
+  const bowLampHotspotCenter = new THREE.Vector3();
+  if (boatBowLampMesh) boatBowLampMesh.getWorldPosition(bowLampHotspotCenter);
+
+  const storyHotspots = [
+    { id: STORY_HOTSPOT_IDS.LIGHTHOUSE_LAMP, label: '灯室 · 点灯 / 熄灯', kind: 'lamp', center: lighthouseHotspotCenter, radius: 2.0, priority: 3 },
+    { id: STORY_HOTSPOT_IDS.WEST_SCOPE, label: '望远镜 · 镜筒视角', kind: 'telescope', center: scopeHotspotCenter, radius: 1.05, priority: 3, view: scopeView },
+    { id: STORY_HOTSPOT_IDS.COTTAGE_PORCH_LAMP, label: '门廊灯 · 拨亮', kind: 'lantern', center: porchLampHotspotCenter, radius: 0.62, priority: 1 },
+    { id: STORY_HOTSPOT_IDS.BOAT_BOW_LAMP, label: '船头灯 · 拨亮', kind: 'lantern', center: bowLampHotspotCenter, radius: 0.62, priority: 1 },
+    { id: STORY_HOTSPOT_IDS.CAMPFIRE, label: '营火 · 拨旺', kind: 'campfire', center: campfireHotspotCenter, radius: 0.95, priority: 2 },
+  ];
+
+  function activateStoryHotspot(id) {
+    if (id === STORY_HOTSPOT_IDS.LIGHTHOUSE_LAMP) {
+      const lit = toggleLampState(storyState);
+      return { id, kind: 'lamp', lampLit: lit };
+    }
+    if (id === STORY_HOTSPOT_IDS.COTTAGE_PORCH_LAMP || id === STORY_HOTSPOT_IDS.BOAT_BOW_LAMP) {
+      lanternBoostUntil = elapsedStoryTime + 1.4;
+      return { id, kind: 'lantern' };
+    }
+    if (id === STORY_HOTSPOT_IDS.CAMPFIRE) {
+      campfireBoostUntil = elapsedStoryTime + 1.4;
+      return { id, kind: 'campfire' };
+    }
+    if (id === STORY_HOTSPOT_IDS.WEST_SCOPE) {
+      return { id, kind: 'telescope' };
+    }
+    return null;
+  }
+
   // Batch repeated static architectural meshes into InstancedMeshes for low draw-call count
   group.userData.roofTileStats = roofTileStats;
   batchStaticArchitectureMeshes(group, disposables);
@@ -5940,10 +6432,18 @@ export function createArchitecture(textures, disposables, quality = null, option
   function update(elapsedTime, celestial, tideLevel = 0) {
     const nightAmt = celestial.nightLightsIntensity;
     const tide = Number.isFinite(tideLevel) ? tideLevel : 0;
+    elapsedStoryTime = elapsedTime;
+
+    // F6 story coefficients: lamp on/off only scales existing materials; boost
+    // pulses are time-windowed so the update stays allocation-free.
+    const lampScales = getLampMaterialScales(storyState.lampLit);
+    const lanternBoost = elapsedTime < lanternBoostUntil ? 1 + 1.1 * Math.max(0, (lanternBoostUntil - elapsedTime) / 1.4) : 1;
+    const campfireBoost = elapsedTime < campfireBoostUntil ? 1 + 0.9 * Math.max(0, (campfireBoostUntil - elapsedTime) / 1.4) : 1;
+    storyAnimUniforms.uStoryTime.value = elapsedTime;
 
     // 1. Lighthouse rotating Fresnel lens & dual volumetric beams + 4 consolidated PointLights
     beamRig.rotation.y = elapsedTime * 0.56;
-    const beamIntensity = computeBeamIntensity(nightAmt, elapsedTime);
+    const beamIntensity = computeBeamIntensity(nightAmt, elapsedTime) * lampScales.beam;
     if (volumetricBeams.length) {
       const dayFade = computeBeamDayFade(celestial.dayFactor, beamConfig.dayMaxOpacity);
       for (const b of volumetricBeams) {
@@ -5958,10 +6458,10 @@ export function createArchitecture(textures, disposables, quality = null, option
     } else if (beamMat) {
       beamMat.uniforms.uIntensity.value = beamIntensity;
     }
-    mats.lensGlow.emissiveIntensity = lerp(0.6, 5.4, nightAmt);
+    mats.lensGlow.emissiveIntensity = lerp(0.6, 5.4, nightAmt) * lampScales.lens;
     mats.windowGlow.emissiveIntensity = lerp(0.08, 3.1, nightAmt);
     // M2-4: lantern breathing (3-6 Hz, ±5%) & per-window/per-bulb shader curves.
-    mats.lanternGlow.emissiveIntensity = lerp(0.45, 4.4, nightAmt) * computeLanternBreath(elapsedTime);
+    mats.lanternGlow.emissiveIntensity = lerp(0.45, 4.4, nightAmt) * computeLanternBreath(elapsedTime) * lanternBoost;
     mats.festoonGlow.emissiveIntensity = lerp(0.35, 4.2, nightAmt);
     const winUniforms = mats.windowGlow.userData.nightUniforms;
     winUniforms.uHours.value = celestial.hours;
@@ -5999,13 +6499,13 @@ export function createArchitecture(textures, disposables, quality = null, option
     }
 
     // 4. Campfire flames, flicker & rising sparks
-    const power = lerp(0.48, 1.32, nightAmt);
+    const power = lerp(0.48, 1.32, nightAmt) * campfireBoost;
     flameUniforms.uTime.value = elapsedTime;
     flameUniforms.uPower.value = power;
 
     const flicker = 0.88 + 0.12 * Math.sin(elapsedTime * 11.3) * Math.cos(elapsedTime * 7.1);
-    emberMat.emissiveIntensity = lerp(0.85, 3.6, nightAmt) * flicker;
-    fireLight.intensity = lerp(2.8, 30.0, nightAmt) * flicker;
+    emberMat.emissiveIntensity = lerp(0.85, 3.6, nightAmt) * flicker * campfireBoost;
+    fireLight.intensity = lerp(2.8, 30.0, nightAmt) * flicker * campfireBoost;
 
     const attr = sparkGeo.attributes.position;
     for (let i = 0; i < sparkCount; i += 1) {
@@ -6038,6 +6538,43 @@ export function createArchitecture(textures, disposables, quality = null, option
       }
       fishSway.inst.instanceMatrix.needsUpdate = true;
     }
+
+    // 7. F6 story life: seal slide, moving bow-lamp anchor, festival lanterns
+    //    and the live tide gauge. All branches reuse module/closure scratch.
+    const sealCycle = (elapsedTime % 26) / 26;
+    const sealSlide = sealCycle > 0.9 ? Math.sin(((sealCycle - 0.9) / 0.1) * Math.PI) : 0;
+    sealGroup.position.y = sealBaseY - sealSlide * 0.5;
+    sealGroup.position.z = sealBaseZ - sealSlide * 0.75;
+
+    if (boatBowLampMesh) boatBowLampMesh.getWorldPosition(bowLampHotspotCenter);
+
+    if (festivalInst.visible) {
+      const waterY = tide + 0.32;
+      for (let i = 0; i < festivalCount; i += 1) {
+        const b = festivalBases[i];
+        storyE.set(0, b.yaw + Math.sin(elapsedTime * 0.25 + b.phase) * 0.12, Math.sin(elapsedTime * 0.5 + b.phase) * 0.05);
+        storyQ.setFromEuler(storyE);
+        storyV.set(
+          b.x + Math.sin(elapsedTime * 0.3 + b.phase) * 0.25,
+          waterY + Math.sin(elapsedTime * 0.8 + b.phase) * 0.12,
+          b.z + Math.cos(elapsedTime * 0.24 + b.phase) * 0.2,
+        );
+        storyS.setScalar(1);
+        storyM4.compose(storyV, storyQ, storyS);
+        festivalInst.setMatrixAt(i, storyM4);
+      }
+      festivalInst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (Math.abs(tide - lastPlaqueLevel) > 0.004 || elapsedTime - lastPlaqueTime > 2) {
+      const rising = !(tide < lastPlaqueLevel - 0.0005);
+      tidePlaquePanel.redraw({
+        levelText: `${tide >= 0 ? '+' : ''}${tide.toFixed(2)} m`,
+        stateText: rising ? '涨潮 · RISING' : '退潮 · FALLING',
+      });
+      lastPlaqueLevel = tide;
+      lastPlaqueTime = elapsedTime;
+    }
   }
 
   // ---- M2-4 real-light budget guard (whole-scene PointLights <= 6; currently 4) ----
@@ -6054,6 +6591,31 @@ export function createArchitecture(textures, disposables, quality = null, option
   return {
     group,
     update,
+    // F6 story layer: world anchors for hotspot picking plus the lamp / prop
+    // toggles. The scene layer only mutates existing material coefficients.
+    story: {
+      hotspots: storyHotspots,
+      activateHotspot: activateStoryHotspot,
+      isLampLit: () => storyState.lampLit,
+      setLampLit: (lit) => {
+        storyState.lampLit = Boolean(lit);
+      },
+      setFestivalEnabled: (on) => {
+        festivalInst.visible = Boolean(on);
+        return festivalInst.visible;
+      },
+      getState: () => ({
+        lampLit: storyState.lampLit,
+        lampToggleCount: storyState.lampToggleCount,
+        modes: {
+          season: storyModes?.season || 'none',
+          festival: Boolean(storyModes?.festival),
+          rain: Boolean(storyModes?.rain),
+        },
+        festivalVisible: festivalInst.visible,
+        plaqueLevel: Number.isFinite(lastPlaqueLevel) ? Number(lastPlaqueLevel.toFixed(3)) : null,
+      }),
+    },
     nightLife: {
       windowSeeds: nightWindowRegistry,
       festoonSeeds: nightFestoonRegistry,

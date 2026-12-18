@@ -250,6 +250,8 @@ export function createSky() {
   const cirrusSpeedScale = CLOUD_CONFIG.cirrusSpeed / CLOUD_CONFIG.driftSpeed;
   // F5 meteor scheduler state (night-gated deterministic slots, reused every frame)
   const meteorState = createMeteorStateBuffer();
+  // F6 optional rain shower: darkens/thickens the cloud sheet without new textures.
+  let rainFactor = 0;
 
   function update(elapsedTime, dt, celestial) {
     const p = celestial.palette;
@@ -286,6 +288,11 @@ export function createSky() {
     // Day/night cloud tinting shares the dayNight palette with the sky & fog.
     uniforms.uCloudLit.value.setRGB(p.cloudTop[0], p.cloudTop[1], p.cloudTop[2], THREE.SRGBColorSpace);
     uniforms.uCloudShadow.value.setRGB(p.cloudBottom[0], p.cloudBottom[1], p.cloudBottom[2], THREE.SRGBColorSpace);
+    // F6 rain mood: thicker, darker cloud sheet (palette multiply only).
+    const cloudDim = 1 - 0.35 * rainFactor;
+    uniforms.uCloudLit.value.multiplyScalar(cloudDim);
+    uniforms.uCloudShadow.value.multiplyScalar(cloudDim);
+    uniforms.uCloudCoverage.value = CLOUD_CONFIG.coverage + 0.22 * rainFactor;
 
     stars.uniforms.uTime.value = elapsedTime;
     stars.uniforms.uOpacity.value = celestial.starOpacity;
@@ -308,6 +315,9 @@ export function createSky() {
       cirrusOffset: cirrusOffsetState,
       coverage: CLOUD_CONFIG.coverage,
     }),
+    setRainFactor: (f) => {
+      rainFactor = Math.max(0, Math.min(1, Number(f) || 0));
+    },
     dispose: () => {
       domeGeo.dispose();
       domeMat.dispose();

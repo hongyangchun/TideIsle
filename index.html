@@ -14,6 +14,12 @@
     <div id="app">
       <canvas id="scene-canvas" aria-label="TideIsle 3D 互动海岛场景画布"></canvas>
 
+      <div id="scope-overlay" class="scope-overlay" hidden aria-hidden="true">
+        <div class="scope-vignette"></div>
+        <div class="scope-ring"></div>
+        <div class="scope-crosshair"></div>
+      </div>
+
       <div id="hud" class="hud" data-atmosphere="dusk" role="region" aria-label="海岛控制面板">
         <header class="hud-top">
           <div class="glass-card brand-card">
@@ -165,6 +171,7 @@
                 <li><kbd>R</kbd><span>重置当前机位构图</span></li>
                 <li><kbd>H</kbd><span>隐藏 / 显示控制界面</span></li>
                 <li><kbd>拖拽 / 滚轮</kbd><span>环绕与缩放自由观察</span></li>
+                <li><kbd>灯</kbd><span>点击灯塔灯室：点灯 / 熄灯</span></li>
               </ul>
             </aside>
           </div>
