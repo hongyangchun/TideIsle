@@ -167,6 +167,7 @@ export function createShadowSystem({
   // ---- Material registration: CSM lighting + optional PCSS chunk ----
   const pcssChunk = usePcss ? buildPcssChunk(ShaderChunk.shadowmap_pars_fragment, pcssParams) : null;
   const patched = new Set();
+  const pcssCompiled = new Set();
   scene.traverse((object) => {
     if (!(object.isMesh || object.isInstancedMesh || object.isSkinnedMesh)) return;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -182,10 +183,12 @@ export function createShadowSystem({
         if (previousHook) previousHook.call(this, shader, rendererRef);
         csmHook.call(this, shader, rendererRef);
         if (pcssChunk) {
-          shader.fragmentShader = shader.fragmentShader.replace(
+          const replaced = shader.fragmentShader.replace(
             '#include <shadowmap_pars_fragment>',
             pcssChunk,
           );
+          if (replaced !== shader.fragmentShader) pcssCompiled.add(material.uuid);
+          shader.fragmentShader = replaced;
         }
       };
       // The default cache key stringifies onBeforeCompile; the wrapper above is
@@ -309,6 +312,7 @@ export function createShadowSystem({
       ...state,
       assignmentCounts: [...state.assignmentCounts],
       updates: state.updates,
+      pcssMaterialCount: pcssCompiled.size,
       policy: policy.getState(),
     }),
     dispose: () => {
