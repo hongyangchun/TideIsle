@@ -1177,6 +1177,7 @@ export function createProceduralEnvironments(renderer) {
   pmrem.dispose();
 
   let activeMode = '';
+  let activeTexture = null;
 
   function update(scene, celestial) {
     let targetMode = 'day';
@@ -1191,6 +1192,7 @@ export function createProceduralEnvironments(renderer) {
       if (targetMode === 'night') scene.environment = nightRT.texture;
       else if (targetMode === 'golden') scene.environment = goldenRT.texture;
       else scene.environment = dayRT.texture;
+      activeTexture = scene.environment;
     }
 
     // Natural photographic IBL fill: day 0.55-0.64, golden ~0.52, night 0.28-0.34 (keeps shadow contrast crisp)
@@ -1203,5 +1205,12 @@ export function createProceduralEnvironments(renderer) {
     nightRT.dispose();
   }
 
-  return { update, dispose };
+  return {
+    update,
+    dispose,
+    /** Active pre-baked PMREM CubeUV texture (also used by the ocean on Medium/Low). */
+    getActiveTexture: () => activeTexture,
+    /** All baked tiers, keyed by lighting mode. */
+    getTextures: () => ({ day: dayRT.texture, golden: goldenRT.texture, night: nightRT.texture }),
+  };
 }

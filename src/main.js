@@ -12,6 +12,7 @@ import { TIDE_CONFIG, createTideStateBuffer, getTideExtrema, getTideState } from
 import { createWindStateBuffer, getWindState } from './data/wind.js';
 import { LANDMARKS } from './data/islandMath.js';
 import { computeProximityPan } from './data/audioParams.js';
+import { createReflectionGovernor, getReflectionConfig, REFLECTION_RAY_MARCH_STEPS } from './data/reflection.js';
 import {
   computeEffectiveDpr,
   computeRenderPixelRatio,
@@ -30,6 +31,12 @@ import { createSky } from './scene/createSky.js';
 import { createProps } from './scene/createProps.js';
 import { createPostProcessing } from './scene/createPostProcessing.js';
 import { createCameraRig } from './scene/createCameraRig.js';
+import {
+  bindPlanarReflection,
+  createCubeReflection,
+  createPlanarReflection,
+  registerStaticReflectionLayers,
+} from './scene/createReflections.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
 
@@ -119,6 +126,79 @@ function initApp() {
   const props = createProps({ textures });
 
   scene.add(sky.group, terrain.mesh, landforms.group, ocean.mesh, props.group);
+
+  // ---- 海面 B 批: realtime cube + planar water reflections (P1-02) ----
+  let reflectionConfig = getReflectionConfig(quality.tier);
+  const reflectionGovernor = createReflectionGovernor(reflectionConfig);
+  const cubeReflection = createCubeReflection({
+    renderer,
+    scene,
+    camera,
+    size: reflectionConfig.cubeSize || 8,
+    updateIntervalFrames: reflectionConfig.updateIntervalFrames,
+  });
+  const planarTide = createPlanarReflection({
+    renderer,
+    scene,
+    camera,
+    width: window.innerWidth,
+    height: Math.max(window.innerHeight, 1),
+    scale: reflectionConfig.planarScale,
+    updateIntervalFrames: reflectionConfig.planarUpdateIntervalFrames,
+  });
+  const planarPlunge = createPlanarReflection({
+    renderer,
+    scene,
+    camera,
+    width: window.innerWidth,
+    height: Math.max(window.innerHeight, 1),
+    scale: reflectionConfig.planarScale,
+    updateIntervalFrames: reflectionConfig.planarUpdateIntervalFrames,
+  });
+
+  // Static reflection layer: sky, terrain, static architecture/landforms.
+  // Sea, particles, transparent overlays and the ecology layer stay off it.
+  const architectureGroup = props.group.getObjectByName('TideIsleArchitecture');
+  const reflectionLayerCount = registerStaticReflectionLayers(
+    [sky.group, terrain.mesh, landforms.group, architectureGroup].filter(Boolean),
+  );
+  registerStaticReflectionLayers([keyLight, rimLight, hemiLight]);
+
+  const tidePoolSurfaces = (landforms.reflectionSurfaces || []).filter((s) => s.kind === 'tidePool');
+  const plungePoolSurfaces = (landforms.reflectionSurfaces || []).filter((s) => s.kind === 'plungePool');
+
+  function applyReflectionConfig(nextConfig) {
+    reflectionConfig = nextConfig;
+    cubeReflection.setSize(nextConfig.cubeSize || 0);
+    cubeReflection.setUpdateInterval(nextConfig.updateIntervalFrames);
+    const hasCube =
+      nextConfig.mode === 'realtime' && nextConfig.cubeSize > 0 && nextConfig.updateIntervalFrames > 0;
+    ocean.setReflection({
+      cubeTexture: cubeReflection.texture,
+      hasCube,
+      cubeMipBias: nextConfig.cubeMipBias,
+      cubeBlend: 0.9,
+      usePmrem: nextConfig.mode === 'pmrem',
+      pmremBlend: 0.55,
+      pmremRoughness: nextConfig.pmremRoughness,
+      pmremLevels: nextConfig.pmremLevels,
+      islandShadowStrength: 1.0,
+    });
+    for (const planar of [planarTide, planarPlunge]) {
+      planar.setScale(nextConfig.planarEnabled ? nextConfig.planarScale : 0);
+      planar.setUpdateInterval(nextConfig.planarUpdateIntervalFrames);
+    }
+    bindPlanarReflection(tidePoolSurfaces, planarTide, 0.85);
+    bindPlanarReflection(plungePoolSurfaces, planarPlunge, 0.7);
+  }
+  applyReflectionConfig(reflectionConfig);
+  // Provide a PMREM texture up front so the CubeUV sampling chunk always has
+  // valid size defines, even when the High tier never samples it.
+  if (environments) {
+    ocean.setReflection({ pmremTexture: environments.getTextures().day });
+  }
+  let reflectionFrame = 0;
+  let lastPmremTexture = null;
 
   // ---- HDR Post-Processing Pipeline (Bloom + Photographic Grade + ACES OutputPass) ----
   const postProcessing = createPostProcessing(renderer, scene, camera, quality);
@@ -294,6 +374,13 @@ function initApp() {
 
     if (environments) {
       environments.update(scene, cel);
+      if (reflectionConfig.mode === 'pmrem') {
+        const envTex = environments.getActiveTexture();
+        if (envTex && envTex !== lastPmremTexture) {
+          lastPmremTexture = envTex;
+          ocean.setReflection({ pmremTexture: envTex });
+        }
+      }
     }
 
     // Photographic exposure calibration: day ~1.00, golden ~1.03, blue hour/night ~0.98 (no night boost!)
@@ -312,6 +399,8 @@ function initApp() {
     renderer.setPixelRatio(activeDpr);
     renderer.setSize(w, h, false);
     postProcessing.setSize(w, h, activeDpr);
+    planarTide.resize(w, h, reflectionConfig.planarEnabled ? reflectionConfig.planarScale : 0);
+    planarPlunge.resize(w, h, reflectionConfig.planarEnabled ? reflectionConfig.planarScale : 0);
   }
 
   function handleResize() {
@@ -367,6 +456,17 @@ function initApp() {
       syncSoundscape();
     }
 
+    // 海面 B 批 reflections: cube on its frame cadence, planar mirrors on theirs.
+    const reflectionFrameIndex = reflectionFrame;
+    reflectionFrame += 1;
+    cubeReflection.update(reflectionFrameIndex, tideState.level + 1.8);
+    if (reflectionConfig.planarEnabled) {
+      const tideY = tidePoolSurfaces.length ? tidePoolSurfaces[0].mesh.position.y : 0;
+      planarTide.update(tideY, reflectionFrameIndex);
+      const plungeY = plungePoolSurfaces.length ? plungePoolSurfaces[0].mesh.position.y : 0;
+      planarPlunge.update(plungeY, reflectionFrameIndex);
+    }
+
     renderer.info.reset();
     postProcessing.render(elapsedTime, celestialState);
     lastFullFrameCalls = renderer.info.render.calls;
@@ -379,8 +479,12 @@ function initApp() {
       fpsFrameCount = 0;
       fpsWindowStart = nowMs;
 
+      // Reflections give way first (plan order ③), then the legacy DPR/bloom controller.
+      const reflectionDecision = reflectionGovernor.evaluate(measuredFps);
       const decision = adaptiveQuality.evaluate(measuredFps);
-      if (decision.changed) {
+      if (reflectionDecision.changed) {
+        applyReflectionConfig(reflectionDecision.config);
+      } else if (decision.changed) {
         postProcessing.setBloomEnabled(decision.bloomActive);
         applyRendererSize(decision.dprScale);
       }
@@ -473,6 +577,16 @@ function initApp() {
       textureSize: quality.textureSize,
       postProcessing: postProcessing.enabled,
       bloom: postProcessing.bloomEnabled,
+      reflection: {
+        mode: reflectionConfig.mode,
+        cubeSize: cubeReflection.size,
+        cubeUpdateInterval: cubeReflection.updateInterval,
+        cubeEnabled: cubeReflection.enabled,
+        planarScale: planarTide.scale,
+        planarEnabled: planarTide.enabled,
+        degradationLevel: reflectionGovernor.getLevel(),
+        layerObjects: reflectionLayerCount,
+      },
       initDurationMs,
       forge: textures.getForgeStatus ? textures.getForgeStatus() : null,
     }),
@@ -523,6 +637,45 @@ function initApp() {
         cssHeight: window.innerHeight,
       };
     },
+    // Reflection QA: toggle individual reflection sources to isolate visual/perf cost.
+    setReflectionDebug: ({ cube = null, pmrem = null, planar = null, islandShadow = null, passes = null, debugCube = null } = {}) => {
+      if (cube !== null) ocean.setReflection({ hasCube: Boolean(cube) });
+      if (pmrem !== null) ocean.setReflection({ usePmrem: Boolean(pmrem) });
+      if (islandShadow !== null) ocean.setReflection({ islandShadowStrength: islandShadow ? 1 : 0 });
+      if (debugCube !== null) ocean.setReflection({ debugCube: Boolean(debugCube) });
+      if (planar !== null) {
+        bindPlanarReflection(tidePoolSurfaces, planarTide, planar ? 0.85 : 0);
+        bindPlanarReflection(plungePoolSurfaces, planarPlunge, planar ? 0.7 : 0);
+      }
+      if (passes !== null) {
+        cubeReflection.setUpdateInterval(passes ? reflectionConfig.updateIntervalFrames : 0);
+        const planarInterval = passes ? reflectionConfig.planarUpdateIntervalFrames : 0;
+        planarTide.setUpdateInterval(planarInterval);
+        planarPlunge.setUpdateInterval(planarInterval);
+      }
+      return {
+        cube: ocean.uniforms.uHasCubeReflection.value > 0.5,
+        pmrem: ocean.uniforms.uUsePmrem.value > 0.5,
+        planar: Boolean(planarTide.enabled && planar),
+        islandShadow: ocean.uniforms.uIslandShadowStrength.value > 0,
+        cubePassInterval: cubeReflection.updateInterval,
+        planarPassInterval: planarTide.updateInterval,
+      };
+    },
+    // Reflection QA: current tier config, cube pass cost and planar target sizes.
+    getReflectionState: () => ({
+      mode: reflectionConfig.mode,
+      cubeSize: cubeReflection.size,
+      cubeUpdateInterval: cubeReflection.updateInterval,
+      cubeEnabled: cubeReflection.enabled,
+      cubeLastStats: cubeReflection.lastStats,
+      cubeLastUpdateFrame: cubeReflection.lastUpdateFrame,
+      planarTide: { ...planarTide.size, enabled: planarTide.enabled, scale: planarTide.scale },
+      planarPlunge: { ...planarPlunge.size, enabled: planarPlunge.enabled, scale: planarPlunge.scale },
+      degradationLevel: reflectionGovernor.getLevel(),
+      layerObjects: reflectionLayerCount,
+      rayMarchSteps: REFLECTION_RAY_MARCH_STEPS,
+    }),
   };
 
   startRenderLoop();
@@ -542,6 +695,9 @@ function initApp() {
     landforms.dispose();
     ocean.dispose();
     props.dispose();
+    cubeReflection.dispose();
+    planarTide.dispose();
+    planarPlunge.dispose();
     if (environments) environments.dispose();
     textures.dispose();
     renderer.dispose();
