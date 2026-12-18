@@ -20,6 +20,11 @@ import {
   planStairFlight,
 } from '../data/architectureMetrics.js';
 import {
+  MAX_SCENE_POINT_LIGHTS,
+  computeBeamIntensity,
+  computeLanternBreath,
+} from '../data/nightLights.js';
+import {
   createGroundedPost,
   createLandingPad,
   createRailingRun,
@@ -109,6 +114,8 @@ function createLighthouseTexture() {
 
 /**
  * Volumetric lighthouse light-beam cone shader with smooth axial and Fresnel edge falloff.
+ * M2-4: adds camera-distance attenuation so the additive cone thins out with range instead
+ * of staying a constant white wedge (负分修复：光束距离衰减), plus a JS-driven shimmer uniform.
  */
 function createBeamMaterial() {
   return new THREE.ShaderMaterial({
@@ -120,9 +127,11 @@ function createBeamMaterial() {
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
+      varying float vDist;
       void main() {
         vUv = uv;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vDist = -mvPos.z;
         vNormal = normalize(normalMatrix * normal);
         vViewDir = normalize(-mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
@@ -134,10 +143,12 @@ function createBeamMaterial() {
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
+      varying float vDist;
       void main() {
         float axial = pow(max(clamp(vUv.y, 0.0, 1.0), 1e-4), 1.45) * smoothstep(0.0, 0.16, vUv.y);
         float edge = pow(max(abs(dot(normalize(vNormal), normalize(vViewDir))), 1e-4), 1.35);
-        float alpha = axial * edge * uIntensity * 0.34;
+        float distAtt = clamp(26.0 / (vDist * 0.55 + 6.0), 0.3, 1.15);
+        float alpha = axial * edge * uIntensity * 0.34 * distAtt;
         if (alpha < 0.002) discard;
         gl_FragColor = vec4(uColor, alpha);
         #include <tonemapping_fragment>
@@ -149,6 +160,74 @@ function createBeamMaterial() {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
+}
+
+/**
+ * M2-4 night-life: deterministic per-window seed sequence (golden-ratio scrambled so
+ * variant/keeper/shut-off phases distribute evenly across the village). Reset per build
+ * so repeated headless builds stay reproducible.
+ */
+let nightWindowSeedCounter = 0;
+const nightWindowRegistry = [];
+const nightFestoonRegistry = [];
+function nextNightWindowSeed() {
+  const seed = (0.6180339887 * nightWindowSeedCounter + 0.1234) % 1;
+  nightWindowSeedCounter += 1;
+  nightWindowRegistry.push(seed);
+  return seed;
+}
+
+/**
+ * GLSL emissive injections giving window panes & festoon bulbs per-instance night life
+ * from a single material (zero extra draw calls). The curves mirror src/data/nightLights.js
+ * exactly — any change there must be reflected here.
+ */
+function injectNightSeedShader(mat, withHours) {
+  const uniforms = {
+    uTime: { value: 0 },
+    uHours: { value: 17.35 },
+  };
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uHours = uniforms.uHours;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aNightSeed;\nvarying float vNightSeed;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNightSeed = aNightSeed;');
+    const fragHead = withHours
+      ? 'uniform float uTime;\nuniform float uHours;\nvarying float vNightSeed;'
+      : 'uniform float uTime;\nvarying float vNightSeed;';
+    const emissiveChunk = withHours
+      ? `
+{
+  float offH = 21.75 + fract(vNightSeed * 7.31) * 1.5;
+  float keeper = step(0.87, fract(vNightSeed * 3.17));
+  float lateNight = 1.0 - step(6.0, uHours);
+  float eveningFactor = 1.0 - smoothstep(0.0, 0.35, uHours - offH);
+  float predawnFactor = (1.0 - smoothstep(4.6, 5.4, uHours)) * keeper;
+  float winF = mix(eveningFactor, predawnFactor, lateNight);
+  float varP = fract(vNightSeed * 11.7);
+  vec3 winCol = mix(
+    mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.85, 0.62), step(0.55, varP)),
+    vec3(1.0, 0.5, 0.2),
+    step(0.85, varP)
+  );
+  totalEmissiveRadiance = winCol * emissive * winF;
+}
+`
+      : `
+{
+  float hz = 2.4 + fract(vNightSeed * 5.7) * 2.2;
+  float wobble = 0.6 + 0.4 * sin(6.2832 * 0.37 * uTime + vNightSeed * 12.9);
+  float flickerF = 1.0 + 0.1 * sin(6.2832 * hz * uTime + vNightSeed * 6.2832) * wobble;
+  totalEmissiveRadiance = emissive * flickerF;
+}
+`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${fragHead}`)
+      .replace('vec3 totalEmissiveRadiance = emissive;', emissiveChunk);
+  };
+  mat.userData.nightUniforms = uniforms;
+  return uniforms;
 }
 
 /**
@@ -177,8 +256,10 @@ function addDetailedWindow(parent, opts, mats, geos) {
   frame.scale.set(w + 0.14, h + 0.14, 0.12);
   wg.add(frame);
 
-  // Warm glowing glass pane slightly inset
-  const pane = new THREE.Mesh(geos.unitBox, mats.windowGlow);
+  // Warm glowing glass pane slightly inset — carries a per-window night seed so the
+  // shared windowGlow material can stagger variants & shut-offs in-shader (M2-4, 0 extra lights).
+  const pane = new THREE.Mesh(geos.paneBox, mats.windowGlow);
+  pane.userData.nightSeed = nextNightWindowSeed();
   pane.scale.set(w - 0.04, h - 0.04, 0.13);
   pane.position.z = 0.01;
   wg.add(pane);
@@ -330,7 +411,11 @@ function addFestoonStringLights(parent, pStart, pEnd, sag, bulbCount, mats, geos
   for (let i = 1; i <= bulbCount; i += 1) {
     const t = i / (bulbCount + 1);
     const pt = curve.getPoint(t);
-    const bulb = new THREE.Mesh(geos.smallSphere, mats.festoonGlow);
+    // Per-bulb world-position hash drives the independent ±10% flicker (M2-4, in-shader).
+    const bulbSeed = (((pt.x * 0.1031 + pt.z * 0.1137 + 0.47) % 1) + 1) % 1;
+    const bulb = new THREE.Mesh(geos.bulbSphere, mats.festoonGlow);
+    bulb.userData.nightSeed = bulbSeed;
+    nightFestoonRegistry.push(bulbSeed);
     bulb.scale.setScalar(0.085);
     bulb.position.set(pt.x, pt.y - 0.08, pt.z);
     parent.add(bulb);
@@ -606,6 +691,80 @@ function createChimneySmokeSystem(chimneyAnchors, textures, disposables) {
 }
 
 /**
+ * M2-4 night life: pre-rendered warm radial glow decals grounding lanterns, windows and the
+ * campfire with cheap additive light pools — zero real PointLights, one InstancedMesh draw call.
+ * Opacity is driven per-frame from nightLightsIntensity (invisible in daylight → no dusk残留).
+ */
+function createWarmGlowDecalTexture(disposables) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 214, 150, 1)');
+  grad.addColorStop(0.4, 'rgba(255, 164, 82, 0.55)');
+  grad.addColorStop(1, 'rgba(255, 120, 40, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  disposables.push(tex);
+  return tex;
+}
+
+function createWarmGlowDecals(placements, disposables, { name = 'WarmGlowPools' } = {}) {
+  if (!placements || placements.length === 0) return null;
+  const tex = createWarmGlowDecalTexture(disposables);
+  const geo = new THREE.PlaneGeometry(2, 2);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  disposables.push(geo, mat);
+
+  const inst = new THREE.InstancedMesh(geo, mat, placements.length);
+  disposables.push(inst);
+  inst.name = name;
+  inst.renderOrder = 2;
+
+  const up = new THREE.Vector3(0, 1, 0);
+  const normalVec = new THREE.Vector3();
+  const quatAlign = new THREE.Quaternion();
+  const quatYaw = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const mat4 = new THREE.Matrix4();
+  const tint = new THREE.Color();
+
+  for (let i = 0; i < placements.length; i += 1) {
+    const p = placements[i];
+    const groundY = getIslandHeight(p.x, p.z);
+    const n = getIslandNormal(p.x, p.z, Math.max(0.5, Math.max(p.rx, p.rz ?? p.rx) * 0.3));
+    normalVec.set(n[0], n[1], n[2]).normalize();
+    quatAlign.setFromUnitVectors(up, normalVec);
+    quatYaw.setFromAxisAngle(up, p.yaw || 0);
+    quatAlign.multiply(quatYaw);
+    const lift = (p.yOffset !== undefined ? p.yOffset : 0.075) + 0.028;
+    pos.set(p.x + normalVec.x * lift, groundY + normalVec.y * lift, p.z + normalVec.z * lift);
+    scale.set(p.rx, 1, p.rz ?? p.rx);
+    mat4.compose(pos, quatAlign, scale);
+    inst.setMatrixAt(i, mat4);
+    tint.setRGB(p.tint[0] * (p.boost || 1), p.tint[1] * (p.boost || 1), p.tint[2] * (p.boost || 1), THREE.SRGBColorSpace);
+    inst.setColorAt(i, tint);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  return { inst, mat };
+}
+
+/**
  * Collapses repeated static architectural meshes sharing (geometry, material, shadow flags)
  * into InstancedMeshes in world space — cutting hundreds of static draw calls while preserving
  * exact transforms and keeping animated subtrees (userData.dynamic = true) untouched.
@@ -645,6 +804,17 @@ function batchStaticArchitectureMeshes(root, disposables = null) {
     inst.castShadow = sample.castShadow;
     inst.receiveShadow = sample.receiveShadow;
     inst.renderOrder = sample.renderOrder;
+    // M2-4 night life: collapse per-mesh night seeds (window panes / festoon bulbs) into a
+    // per-instance attribute so one shared material keeps its staggered shut-offs & flickers.
+    if (
+      sample.geometry.userData.nightSeedExclusive &&
+      meshes.every((m) => typeof m.userData.nightSeed === 'number') &&
+      !sample.geometry.getAttribute('aNightSeed')
+    ) {
+      const seeds = new Float32Array(meshes.length);
+      for (let i = 0; i < meshes.length; i += 1) seeds[i] = meshes[i].userData.nightSeed;
+      sample.geometry.setAttribute('aNightSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    }
     for (let i = 0; i < meshes.length; i += 1) {
       inst.setMatrixAt(i, meshes[i].matrixWorld);
       if (meshes[i].parent) {
@@ -668,6 +838,9 @@ function batchStaticArchitectureMeshes(root, disposables = null) {
 export function createArchitecture(textures, disposables) {
   // Reset the dev geometry registry per build so repeated builds/tests never accumulate records.
   resetSceneGeometryLog();
+  nightWindowSeedCounter = 0;
+  nightWindowRegistry.length = 0;
+  nightFestoonRegistry.length = 0;
   const group = new THREE.Group();
   group.name = 'TideIsleArchitecture';
 
@@ -679,7 +852,14 @@ export function createArchitecture(textures, disposables) {
     smallSphere: ensureUv1(new THREE.SphereGeometry(1, 8, 6)),
     barrelBody: ensureUv1(new THREE.CylinderGeometry(0.24, 0.22, 0.66, 10)),
     barrelHoop: ensureUv1(new THREE.TorusGeometry(0.245, 0.018, 5, 12)),
+    // Dedicated geometries for night-seeded emissive instancing (M2-4): only window panes
+    // (paneBox) and festoon bulbs (bulbSphere) use these, so the batcher can safely attach
+    // the per-instance aNightSeed InstancedBufferAttribute without cross-bucket aliasing.
+    paneBox: ensureUv1(new THREE.BoxGeometry(1, 1, 1)),
+    bulbSphere: ensureUv1(new THREE.SphereGeometry(1, 8, 6)),
   };
+  geos.paneBox.userData.nightSeedExclusive = true;
+  geos.bulbSphere.userData.nightSeedExclusive = true;
   geos.barrelHoop.rotateX(Math.PI / 2);
   disposables.push(...Object.values(geos));
 
@@ -921,9 +1101,12 @@ export function createArchitecture(textures, disposables) {
       emissiveIntensity: 0.85,
       roughness: 0.18,
     }),
+    // M2-4: emissive is white; hue comes per-instance from the injected night-seed chunk
+    // (warm orange / warm white / candle variants) so one material & one draw call serve
+    // every window while still staggering shut-offs 21:45-23:15.
     windowGlow: new THREE.MeshStandardMaterial({
       color: '#4e3f32',
-      emissive: new THREE.Color('#ffad48'),
+      emissive: new THREE.Color('#ffffff'),
       emissiveIntensity: 0.2,
       roughness: 0.28,
     }),
@@ -940,6 +1123,8 @@ export function createArchitecture(textures, disposables) {
       roughness: 0.22,
     }),
   };
+  injectNightSeedShader(mats.windowGlow, true);
+  injectNightSeedShader(mats.festoonGlow, false);
   disposables.push(...Object.values(mats));
 
   const chimneyAnchors = [];
@@ -1282,7 +1467,8 @@ export function createArchitecture(textures, disposables) {
     archCap.position.set(0, 0.38, 0);
     archCap.scale.set(1.16, 1.0, 0.92);
 
-    const glassPane = new THREE.Mesh(geos.unitBox, mats.windowGlow);
+    const glassPane = new THREE.Mesh(geos.paneBox, mats.windowGlow);
+    glassPane.userData.nightSeed = nextNightWindowSeed();
     glassPane.scale.set(0.4, 0.66, 0.26);
     glassPane.position.z = 0.01;
     const archGlass = new THREE.Mesh(archHalfGeo, mats.windowGlow);
@@ -4522,6 +4708,8 @@ export function createArchitecture(textures, disposables) {
   }
 
   // ---- Shared Animated Chimney Smoke Plumes ----
+  // M2-4: campfire joins the shared smoke system (营火余烬与烟) — a low, lazy fire column.
+  chimneyAnchors.push({ x: campPos.x + 0.15, y: campY + 1.05, z: campPos.z + 0.3, height: 2.6 });
   const chimneySmoke = createChimneySmokeSystem(chimneyAnchors, textures, disposables);
   group.add(chimneySmoke.points);
 
@@ -4544,6 +4732,31 @@ export function createArchitecture(textures, disposables) {
   });
   if (archContactShadows) group.add(archContactShadows);
 
+  // ---- M2-4 Warm Night Light Pools (additive decals, 1 draw call, 0 real lights) ----
+  // Ground glow under lit window walls, porches, the campfire and jetty/bridge lanterns.
+  const localToWorldXZ = (base, yaw, lx, lz) => ({
+    x: base.x + lx * Math.cos(yaw) + lz * Math.sin(yaw),
+    z: base.z - lx * Math.sin(yaw) + lz * Math.cos(yaw),
+  });
+  const warmTint = [1.0, 0.62, 0.3];
+  const warmDecalSpecs = [];
+  const pushWarmDecal = (base, yaw, lx, lz, rx, rz, boost = 1, tint = warmTint) => {
+    const w = localToWorldXZ(base, yaw, lx, lz);
+    warmDecalSpecs.push({ x: w.x, z: w.z, rx, rz, yaw, boost, tint, yOffset: 0.05 });
+  };
+  pushWarmDecal(cotPos, cottage.rotation.y, 1.3, 2.7, 2.4, 2.0);
+  pushWarmDecal(cotPos, cottage.rotation.y, -1.3, -2.7, 2.1, 1.9);
+  pushWarmDecal(fhPos, fisherHouse.rotation.y, 0.5, 2.2, 2.1, 1.9);
+  pushWarmDecal(fhPos, fisherHouse.rotation.y, -0.6, -2.3, 1.9, 1.7);
+  pushWarmDecal(chPos, coveHouse.rotation.y, 1.0, 2.4, 2.1, 1.9);
+  pushWarmDecal(bhPos, boathouse.rotation.y, 0.0, 2.2, 2.0, 1.8);
+  pushWarmDecal(wlPos, lookout.rotation.y, 0.0, 1.6, 1.6, 1.5);
+  pushWarmDecal(campPos, 0, 0.2, 0.4, 3.4, 3.0, 1.5, [1.0, 0.5, 0.22]);
+  pushWarmDecal(LANDMARKS.jettyStart, 0.4, 0.9, 1.4, 2.2, 1.9, 1.1, [1.0, 0.68, 0.36]);
+  pushWarmDecal(LANDMARKS.creekBridge, 0, 0.0, 0.2, 1.9, 1.7, 1.0, [1.0, 0.66, 0.34]);
+  const warmGlowDecals = createWarmGlowDecals(warmDecalSpecs, disposables, { name: 'WarmNightGlowPools' });
+  if (warmGlowDecals) group.add(warmGlowDecals.inst);
+
   // Batch repeated static architectural meshes into InstancedMeshes for low draw-call count
   batchStaticArchitectureMeshes(group, disposables);
 
@@ -4553,11 +4766,19 @@ export function createArchitecture(textures, disposables) {
 
     // 1. Lighthouse rotating Fresnel lens & dual volumetric beams + 4 consolidated PointLights
     beamRig.rotation.y = elapsedTime * 0.56;
-    beamMat.uniforms.uIntensity.value = nightAmt * nightAmt * 1.15;
+    beamMat.uniforms.uIntensity.value = computeBeamIntensity(nightAmt, elapsedTime);
     mats.lensGlow.emissiveIntensity = lerp(0.6, 5.4, nightAmt);
     mats.windowGlow.emissiveIntensity = lerp(0.08, 3.1, nightAmt);
-    mats.lanternGlow.emissiveIntensity = lerp(0.45, 4.4, nightAmt);
+    // M2-4: lantern breathing (3-6 Hz, ±5%) & per-window/per-bulb shader curves.
+    mats.lanternGlow.emissiveIntensity = lerp(0.45, 4.4, nightAmt) * computeLanternBreath(elapsedTime);
     mats.festoonGlow.emissiveIntensity = lerp(0.35, 4.2, nightAmt);
+    const winUniforms = mats.windowGlow.userData.nightUniforms;
+    winUniforms.uHours.value = celestial.hours;
+    winUniforms.uTime.value = elapsedTime;
+    mats.festoonGlow.userData.nightUniforms.uTime.value = elapsedTime;
+    if (warmGlowDecals) {
+      warmGlowDecals.mat.opacity = 0.55 * nightAmt * (0.92 + 0.08 * Math.sin(elapsedTime * 8.3));
+    }
 
     beaconLight.intensity = nightAmt * 22;
     villageGlowLight.intensity = nightAmt * 14.5;
@@ -4609,5 +4830,25 @@ export function createArchitecture(textures, disposables) {
     chimneySmoke.update(elapsedTime, celestial);
   }
 
-  return { group, update };
+  // ---- M2-4 real-light budget guard (whole-scene PointLights <= 6; currently 4) ----
+  let scenePointLightCount = 0;
+  group.traverse((obj) => {
+    if (obj.isPointLight) scenePointLightCount += 1;
+  });
+  if (scenePointLightCount > MAX_SCENE_POINT_LIGHTS) {
+    console.warn(
+      `[TideIsle] PointLight budget exceeded: ${scenePointLightCount} > ${MAX_SCENE_POINT_LIGHTS}`,
+    );
+  }
+
+  return {
+    group,
+    update,
+    nightLife: {
+      windowSeeds: nightWindowRegistry,
+      festoonSeeds: nightFestoonRegistry,
+      warmDecalCount: warmDecalSpecs.length,
+      pointLightCount: scenePointLightCount,
+    },
+  };
 }
