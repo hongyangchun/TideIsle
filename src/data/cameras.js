@@ -1,7 +1,7 @@
 /**
  * Pure cinematic camera presets, portrait aspect compensation, and transition helpers for TideIsle.
- * Contains 6 distinct viewpoints showcasing the miniature diorama island, sculpted lighthouse,
- * coastal fishing village, sea arch & waterfall, high ridge overlook, and starlit campfire cove.
+ * Contains 6 distinct photographic viewpoints: low bay panorama, sea-level village pier,
+ * clifftop lighthouse, sea arch & cascade, ridge overlook, and starlit campfire cove.
  */
 
 import { clamp } from './islandMath.js';
@@ -11,12 +11,14 @@ export const CAMERA_PRESETS = Object.freeze([
     id: 'bay-panorama',
     index: 1,
     name: '海湾全景',
-    en: 'Bay Diorama',
-    description: '俯瞰微缩潮屿全貌：双峰飞瀑、溪桥渔村、栈桥渔舟、海蚀拱门与悬崖灯塔',
-    position: [-44.0, 30.0, 66.0],
-    target: [2.5, 5.6, 6.5],
-    fov: 43,
-    driftAmp: [0.9, 0.35, 0.7],
+    en: 'Bay Panorama',
+    description: '低空掠过月牙湾：礁石棕榈压角，灯塔落于画面右三分之一',
+    position: [-54.0, 16.0, 77.0],
+    target: [3.0, 6.0, 5.5],
+    fov: 40,
+    lensMm: 32,
+    recommendedHour: 16.83,
+    driftAmp: [0.63, 0.25, 0.49],
     driftSpeed: 0.17,
   },
   {
@@ -24,11 +26,13 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 2,
     name: '渔村栈桥',
     en: 'Village & Pier',
-    description: '掠过泊岸渔舟与灯串栈桥，细赏船屋、木拱溪桥、渔村炊烟与远崖灯塔',
-    position: [-40.5, 13.8, 52.5],
-    target: [-4.8, 6.2, 16.5],
-    fov: 47,
-    driftAmp: [0.42, 0.18, 0.34],
+    description: '船视高贴近泊岸渔舟与灯串栈桥，望渔村炊烟与远崖灯塔',
+    position: [-36.0, 3.0, 49.0],
+    target: [-4.5, 6.2, 15.2],
+    fov: 38,
+    lensMm: 35,
+    recommendedHour: 17.83,
+    driftAmp: [0.29, 0.13, 0.24],
     driftSpeed: 0.22,
   },
   {
@@ -36,11 +40,13 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 3,
     name: '悬崖灯塔',
     en: 'Cliff Lighthouse',
-    description: '仰望东崖红白砖石灯塔、旋转透镜光束、守塔木屋炊烟与海蚀拱门',
-    position: [57.5, 22.8, 37.5],
-    target: [21.5, 16.5, 5.5],
-    fov: 45,
-    driftAmp: [0.62, 0.3, 0.52],
+    description: '崖下仰望红白灯塔与旋转光束，守塔屋暖窗与浪花作前景',
+    position: [68.0, 13.5, 52.0],
+    target: [21.5, 18.0, 5.5],
+    fov: 38,
+    lensMm: 35,
+    recommendedHour: 18.83,
+    driftAmp: [0.43, 0.21, 0.36],
     driftSpeed: 0.19,
   },
   {
@@ -48,11 +54,13 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 4,
     name: '拱门飞瀑',
     en: 'Arch & Cascade',
-    description: '越过金沙嘴与垂藤海蚀拱门，清晰远眺山腰飞瀑、渔村木屋与悬崖灯塔',
-    position: [19.8, 15.2, 58.0],
-    target: [8.8, 11.4, 10.0],
-    fov: 48,
-    driftAmp: [0.46, 0.2, 0.36],
+    description: '借垂藤海蚀拱门框景，远眺山腰飞瀑、村舍与湿沙浪花',
+    position: [31.0, 4.2, 58.0],
+    target: [10.5, 8.6, 11.0],
+    fov: 42,
+    lensMm: 29,
+    recommendedHour: 15.67,
+    driftAmp: [0.32, 0.14, 0.25],
     driftSpeed: 0.23,
   },
   {
@@ -60,11 +68,13 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 5,
     name: '高崖俯瞰',
     en: 'Ridge Overlook',
-    description: '高空鸟瞰深潭飞瀑、溪桥渔村、海蚀拱门、红白灯塔与无垠翡翠海天',
-    position: [-24.5, 51.5, 33.5],
-    target: [7.5, 13.0, 4.0],
-    fov: 52,
-    driftAmp: [0.78, 0.28, 0.6],
+    description: '山脊草叶剪影之上俯瞰全岛，海天与晨雾各占大半',
+    position: [-27.0, 25.0, 33.5],
+    target: [10.5, 17.8, 3.5],
+    fov: 40,
+    lensMm: 32,
+    recommendedHour: 6.67,
+    driftAmp: [0.55, 0.2, 0.42],
     driftSpeed: 0.16,
   },
   {
@@ -72,11 +82,13 @@ export const CAMERA_PRESETS = Object.freeze([
     index: 6,
     name: '星月营火',
     en: 'Starlit Camp',
-    description: '越过吊锅营火与暖窗渔村灯串，共赏灯塔光束与月光流金海湾',
-    position: [-3.2, 5.6, 36.2],
-    target: [12.8, 9.6, 9.6],
-    fov: 48,
-    driftAmp: [0.34, 0.15, 0.28],
+    description: '低机位越过吊锅营火与暖窗渔村，看灯塔光束与月光海面',
+    position: [-10.0, 3.0, 48.0],
+    target: [11.0, 8.2, 9.0],
+    fov: 42,
+    lensMm: 29,
+    recommendedHour: 21.5,
+    driftAmp: [0.24, 0.11, 0.2],
     driftSpeed: 0.21,
   },
 ]);
@@ -109,8 +121,8 @@ export function computeResponsiveCameraParams(preset, aspect = 1.6) {
   }
 
   const narrow = clamp(1.0 - safeAspect, 0, 0.65);
-  const fov = clamp(preset.fov + narrow * 24, preset.fov, 62);
-  const distanceScale = clamp(1.0 + narrow * 0.72, 1.0, 1.44);
+  const fov = clamp(preset.fov + narrow * 14, preset.fov, 62);
+  const distanceScale = clamp(1.21 + narrow * 0.42, 1.21, 1.44);
 
   const tx = preset.target[0];
   const ty = preset.target[1];
@@ -179,6 +191,17 @@ export function validateCameraPresets(presets = CAMERA_PRESETS) {
   }
 
   return { valid: errors.length === 0, errors };
+}
+
+/**
+ * Formats a preset recommended hour (fractional 24h) as HH:MM for HUD hints.
+ */
+export function formatPresetHour(hours) {
+  if (!Number.isFinite(hours)) return '--:--';
+  const wrapped = ((hours % 24) + 24) % 24;
+  const hh = Math.floor(wrapped);
+  const mm = Math.round((wrapped - hh) * 60) % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 /**

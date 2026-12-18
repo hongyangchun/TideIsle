@@ -20,9 +20,15 @@ import {
   planStairFlight,
 } from '../data/architectureMetrics.js';
 import {
+  MAX_SCENE_POINT_LIGHTS,
+  computeBeamIntensity,
+  computeLanternBreath,
+} from '../data/nightLights.js';
+import {
   createGroundedPost,
   createLandingPad,
   createRailingRun,
+  createSteepPathWarning,
   createStoneStairFlight,
   createTrailLampPost,
   createWoodenSignpost,
@@ -108,6 +114,8 @@ function createLighthouseTexture() {
 
 /**
  * Volumetric lighthouse light-beam cone shader with smooth axial and Fresnel edge falloff.
+ * M2-4: adds camera-distance attenuation so the additive cone thins out with range instead
+ * of staying a constant white wedge (负分修复：光束距离衰减), plus a JS-driven shimmer uniform.
  */
 function createBeamMaterial() {
   return new THREE.ShaderMaterial({
@@ -119,9 +127,11 @@ function createBeamMaterial() {
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
+      varying float vDist;
       void main() {
         vUv = uv;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vDist = -mvPos.z;
         vNormal = normalize(normalMatrix * normal);
         vViewDir = normalize(-mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
@@ -133,10 +143,12 @@ function createBeamMaterial() {
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
+      varying float vDist;
       void main() {
         float axial = pow(max(clamp(vUv.y, 0.0, 1.0), 1e-4), 1.45) * smoothstep(0.0, 0.16, vUv.y);
         float edge = pow(max(abs(dot(normalize(vNormal), normalize(vViewDir))), 1e-4), 1.35);
-        float alpha = axial * edge * uIntensity * 0.34;
+        float distAtt = clamp(26.0 / (vDist * 0.55 + 6.0), 0.3, 1.15);
+        float alpha = axial * edge * uIntensity * 0.34 * distAtt;
         if (alpha < 0.002) discard;
         gl_FragColor = vec4(uColor, alpha);
         #include <tonemapping_fragment>
@@ -148,6 +160,71 @@ function createBeamMaterial() {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
+}
+
+/**
+ * M2-4 night-life: deterministic per-window seed sequence (golden-ratio scrambled so
+ * variant/keeper/shut-off phases distribute evenly across the village). Reset per build
+ * so repeated headless builds stay reproducible.
+ */
+let nightWindowSeedCounter = 0;
+const nightWindowRegistry = [];
+const nightFestoonRegistry = [];
+function nextNightWindowSeed() {
+  const seed = (0.6180339887 * nightWindowSeedCounter + 0.1234) % 1;
+  nightWindowSeedCounter += 1;
+  nightWindowRegistry.push(seed);
+  return seed;
+}
+
+/**
+ * GLSL emissive injections giving window panes & festoon bulbs per-instance night life
+ * from a single material (zero extra draw calls). The curves mirror src/data/nightLights.js
+ * exactly — any change there must be reflected here.
+ */
+function injectNightSeedShader(mat, withHours) {
+  const uniforms = {
+    uTime: { value: 0 },
+    uHours: { value: 17.35 },
+  };
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uHours = uniforms.uHours;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aNightSeed;\nvarying float vNightSeed;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNightSeed = aNightSeed;');
+    const fragHead = withHours
+      ? 'uniform float uTime;\nuniform float uHours;\nvarying float vNightSeed;'
+      : 'uniform float uTime;\nvarying float vNightSeed;';
+    const emissiveChunk = withHours
+      ? `
+float offH = 21.75 + fract(vNightSeed * 7.31) * 1.5;
+float keeper = step(0.87, fract(vNightSeed * 3.17));
+float lateNight = 1.0 - step(6.0, uHours);
+float eveningFactor = mix(1.0 - smoothstep(0.0, 0.35, uHours - offH), 1.0, keeper);
+float predawnFactor = (1.0 - smoothstep(4.6, 5.4, uHours)) * keeper;
+float winF = mix(eveningFactor, predawnFactor, lateNight);
+float varP = fract(vNightSeed * 11.7);
+vec3 winCol = mix(
+  mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.85, 0.62), step(0.55, varP)),
+  vec3(1.0, 0.5, 0.2),
+  step(0.85, varP)
+);
+vec3 totalEmissiveRadiance = winCol * emissive * winF;
+`
+      : `
+float hz = 2.4 + fract(vNightSeed * 5.7) * 2.2;
+float wobble = 0.6 + 0.4 * sin(6.2832 * 0.37 * uTime + vNightSeed * 12.9);
+float flickerF = 1.0 + 0.1 * sin(6.2832 * hz * uTime + vNightSeed * 6.2832) * wobble;
+vec3 totalEmissiveRadiance = emissive * flickerF;
+`;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${fragHead}`)
+      .replace('vec3 totalEmissiveRadiance = emissive;', emissiveChunk);
+  };
+  mat.userData.nightUniforms = uniforms;
+  mat.userData.nightSeedHours = Boolean(withHours);
+  return uniforms;
 }
 
 /**
@@ -176,8 +253,10 @@ function addDetailedWindow(parent, opts, mats, geos) {
   frame.scale.set(w + 0.14, h + 0.14, 0.12);
   wg.add(frame);
 
-  // Warm glowing glass pane slightly inset
-  const pane = new THREE.Mesh(geos.unitBox, mats.windowGlow);
+  // Warm glowing glass pane slightly inset — carries a per-window night seed so the
+  // shared windowGlow material can stagger variants & shut-offs in-shader (M2-4, 0 extra lights).
+  const pane = new THREE.Mesh(geos.paneBox, mats.windowGlow);
+  pane.userData.nightSeed = nextNightWindowSeed();
   pane.scale.set(w - 0.04, h - 0.04, 0.13);
   pane.position.z = 0.01;
   wg.add(pane);
@@ -329,7 +408,11 @@ function addFestoonStringLights(parent, pStart, pEnd, sag, bulbCount, mats, geos
   for (let i = 1; i <= bulbCount; i += 1) {
     const t = i / (bulbCount + 1);
     const pt = curve.getPoint(t);
-    const bulb = new THREE.Mesh(geos.smallSphere, mats.festoonGlow);
+    // Per-bulb world-position hash drives the independent ±10% flicker (M2-4, in-shader).
+    const bulbSeed = (((pt.x * 0.1031 + pt.z * 0.1137 + 0.47) % 1) + 1) % 1;
+    const bulb = new THREE.Mesh(geos.bulbSphere, mats.festoonGlow);
+    bulb.userData.nightSeed = bulbSeed;
+    nightFestoonRegistry.push(bulbSeed);
     bulb.scale.setScalar(0.085);
     bulb.position.set(pt.x, pt.y - 0.08, pt.z);
     parent.add(bulb);
@@ -605,6 +688,80 @@ function createChimneySmokeSystem(chimneyAnchors, textures, disposables) {
 }
 
 /**
+ * M2-4 night life: pre-rendered warm radial glow decals grounding lanterns, windows and the
+ * campfire with cheap additive light pools — zero real PointLights, one InstancedMesh draw call.
+ * Opacity is driven per-frame from nightLightsIntensity (invisible in daylight → no dusk残留).
+ */
+function createWarmGlowDecalTexture(disposables) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 214, 150, 1)');
+  grad.addColorStop(0.4, 'rgba(255, 164, 82, 0.55)');
+  grad.addColorStop(1, 'rgba(255, 120, 40, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  disposables.push(tex);
+  return tex;
+}
+
+function createWarmGlowDecals(placements, disposables, { name = 'WarmGlowPools' } = {}) {
+  if (!placements || placements.length === 0) return null;
+  const tex = createWarmGlowDecalTexture(disposables);
+  const geo = new THREE.PlaneGeometry(2, 2);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  disposables.push(geo, mat);
+
+  const inst = new THREE.InstancedMesh(geo, mat, placements.length);
+  disposables.push(inst);
+  inst.name = name;
+  inst.renderOrder = 2;
+
+  const up = new THREE.Vector3(0, 1, 0);
+  const normalVec = new THREE.Vector3();
+  const quatAlign = new THREE.Quaternion();
+  const quatYaw = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const mat4 = new THREE.Matrix4();
+  const tint = new THREE.Color();
+
+  for (let i = 0; i < placements.length; i += 1) {
+    const p = placements[i];
+    const groundY = getIslandHeight(p.x, p.z);
+    const n = getIslandNormal(p.x, p.z, Math.max(0.5, Math.max(p.rx, p.rz ?? p.rx) * 0.3));
+    normalVec.set(n[0], n[1], n[2]).normalize();
+    quatAlign.setFromUnitVectors(up, normalVec);
+    quatYaw.setFromAxisAngle(up, p.yaw || 0);
+    quatAlign.multiply(quatYaw);
+    const lift = (p.yOffset !== undefined ? p.yOffset : 0.075) + 0.028;
+    pos.set(p.x + normalVec.x * lift, groundY + normalVec.y * lift, p.z + normalVec.z * lift);
+    scale.set(p.rx, 1, p.rz ?? p.rx);
+    mat4.compose(pos, quatAlign, scale);
+    inst.setMatrixAt(i, mat4);
+    tint.setRGB(p.tint[0] * (p.boost || 1), p.tint[1] * (p.boost || 1), p.tint[2] * (p.boost || 1), THREE.SRGBColorSpace);
+    inst.setColorAt(i, tint);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  return { inst, mat };
+}
+
+/**
  * Collapses repeated static architectural meshes sharing (geometry, material, shadow flags)
  * into InstancedMeshes in world space — cutting hundreds of static draw calls while preserving
  * exact transforms and keeping animated subtrees (userData.dynamic = true) untouched.
@@ -644,6 +801,17 @@ function batchStaticArchitectureMeshes(root, disposables = null) {
     inst.castShadow = sample.castShadow;
     inst.receiveShadow = sample.receiveShadow;
     inst.renderOrder = sample.renderOrder;
+    // M2-4 night life: collapse per-mesh night seeds (window panes / festoon bulbs) into a
+    // per-instance attribute so one shared material keeps its staggered shut-offs & flickers.
+    if (
+      sample.geometry.userData.nightSeedExclusive &&
+      meshes.every((m) => typeof m.userData.nightSeed === 'number') &&
+      !sample.geometry.getAttribute('aNightSeed')
+    ) {
+      const seeds = new Float32Array(meshes.length);
+      for (let i = 0; i < meshes.length; i += 1) seeds[i] = meshes[i].userData.nightSeed;
+      sample.geometry.setAttribute('aNightSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    }
     for (let i = 0; i < meshes.length; i += 1) {
       inst.setMatrixAt(i, meshes[i].matrixWorld);
       if (meshes[i].parent) {
@@ -667,6 +835,9 @@ function batchStaticArchitectureMeshes(root, disposables = null) {
 export function createArchitecture(textures, disposables) {
   // Reset the dev geometry registry per build so repeated builds/tests never accumulate records.
   resetSceneGeometryLog();
+  nightWindowSeedCounter = 0;
+  nightWindowRegistry.length = 0;
+  nightFestoonRegistry.length = 0;
   const group = new THREE.Group();
   group.name = 'TideIsleArchitecture';
 
@@ -678,7 +849,14 @@ export function createArchitecture(textures, disposables) {
     smallSphere: ensureUv1(new THREE.SphereGeometry(1, 8, 6)),
     barrelBody: ensureUv1(new THREE.CylinderGeometry(0.24, 0.22, 0.66, 10)),
     barrelHoop: ensureUv1(new THREE.TorusGeometry(0.245, 0.018, 5, 12)),
+    // Dedicated geometries for night-seeded emissive instancing (M2-4): only window panes
+    // (paneBox) and festoon bulbs (bulbSphere) use these, so the batcher can safely attach
+    // the per-instance aNightSeed InstancedBufferAttribute without cross-bucket aliasing.
+    paneBox: ensureUv1(new THREE.BoxGeometry(1, 1, 1)),
+    bulbSphere: ensureUv1(new THREE.SphereGeometry(1, 8, 6)),
   };
+  geos.paneBox.userData.nightSeedExclusive = true;
+  geos.bulbSphere.userData.nightSeedExclusive = true;
   geos.barrelHoop.rotateX(Math.PI / 2);
   disposables.push(...Object.values(geos));
 
@@ -920,9 +1098,12 @@ export function createArchitecture(textures, disposables) {
       emissiveIntensity: 0.85,
       roughness: 0.18,
     }),
+    // M2-4: emissive is white; hue comes per-instance from the injected night-seed chunk
+    // (warm orange / warm white / candle variants) so one material & one draw call serve
+    // every window while still staggering shut-offs 21:45-23:15.
     windowGlow: new THREE.MeshStandardMaterial({
       color: '#4e3f32',
-      emissive: new THREE.Color('#ffad48'),
+      emissive: new THREE.Color('#ffffff'),
       emissiveIntensity: 0.2,
       roughness: 0.28,
     }),
@@ -939,6 +1120,8 @@ export function createArchitecture(textures, disposables) {
       roughness: 0.22,
     }),
   };
+  injectNightSeedShader(mats.windowGlow, true);
+  injectNightSeedShader(mats.festoonGlow, false);
   disposables.push(...Object.values(mats));
 
   const chimneyAnchors = [];
@@ -1281,7 +1464,8 @@ export function createArchitecture(textures, disposables) {
     archCap.position.set(0, 0.38, 0);
     archCap.scale.set(1.16, 1.0, 0.92);
 
-    const glassPane = new THREE.Mesh(geos.unitBox, mats.windowGlow);
+    const glassPane = new THREE.Mesh(geos.paneBox, mats.windowGlow);
+    glassPane.userData.nightSeed = nextNightWindowSeed();
     glassPane.scale.set(0.4, 0.66, 0.26);
     glassPane.position.z = 0.01;
     const archGlass = new THREE.Mesh(archHalfGeo, mats.windowGlow);
@@ -2821,6 +3005,18 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.plankLight,
     geos,
     embed: 0.75,
+    // M2-0 (known limitation 2, formal disposition — platform purpose conversion): the platform is
+    // registered as a decorative net-drying WORK PLATFORM, not a route node, and must never be
+    // claimed reachable. Measured M2-0 four-side sampling from the pad centre (terrain below the
+    // 1.017m top at 0.3/0.6/0.9/1.2m): depth- face (west, toward the jetty root) 0.38/0.25/0.15/0.06
+    // — the slope rises back to flush within ~1.4m, so no compliant flight fits (at the usable
+    // 0.56m two-tread run the total drop is 0.277m, under the 0.28m two-riser minimum; treads
+    // spanning further are buried by the rising bank); width+ face (south-east bank) dips only
+    // 0.45-0.55 then rises flush at 1.5m (same infeasibility); depth+ face (east creek) and
+    // width- face (seaward) fall 1.2-1.5m into the lagoon. Confirms the round-4 B grid search: no
+    // formal exit exists in any direction, and re-locating LANDMARKS.netRack is outside scope. The
+    // west flat shelf (~1.2m at ±0.1, reaching the jetty-root sand) remains informal beach access.
+    extra: { purpose: 'decorative-work-platform', reachable: false },
   });
   // Round-4 B (coordinator decision A): NO formal stair exit from this platform — the former
   // netrack-transition-2 flight is deleted. Grid searches (round-4 B probes) found no feasible
@@ -2833,6 +3029,8 @@ export function createArchitecture(textures, disposables) {
   // platform top (1.017) stands 0.49m above the beach at its north face base (terrain 0.527) —
   // a known dead-end limitation recorded for the round-4 re-review and the owner (moving
   // LANDMARKS.netRack is outside the coordinator's authority). See the round-4 B report.
+  // M2-0: re-measured per-side profile above; the formal disposition (decorative purpose,
+  // not-reachable) is locked by the netrack disposition test in sceneGeometry.test.mjs.
 
   const netRack = new THREE.Group();
   netRack.name = 'NetDryingRack';
@@ -3624,39 +3822,6 @@ export function createArchitecture(textures, disposables) {
     recordSceneSlab('campfire-branch', sx, sz, 0.76, 0.64, st.rotation.y);
   }
 
-  // Round-4 B (P2-7): stone slab link across the unpaved gap between the main path west end
-  // (FOOTPATH_POINTS[0] (-10.82,19.31)) and the west-lookout branch foot
-  // (BRANCH_FOOTPATHS.westLookout[0] (-16.8,19.3), the westlookout-01 start) — 5.98m of bare
-  // beach with no paving. Slab centres run (-12.35,19.45) -> (-16.25,19.30) on the flat shelf
-  // (terrain 1.17-1.28); the strip stops east short of jetty-head-2's treads and west short of
-  // westlookout-01's first tread, and every candidate is tread-checked (T10 guard above).
-  {
-    const westLinkA = { x: -12.35, z: 19.45 };
-    const westLinkB = { x: -16.25, z: 19.3 };
-    const westLinkSteps = 7;
-    const westLinkYaw = Math.atan2(westLinkB.x - westLinkA.x, westLinkB.z - westLinkA.z);
-    for (let s = 0; s < westLinkSteps; s += 1) {
-      const t = (s + 0.5) / westLinkSteps;
-      const sx = lerp(westLinkA.x, westLinkB.x, t);
-      const sz = lerp(westLinkA.z, westLinkB.z, t);
-      const sy = getIslandHeight(sx, sz);
-      const w = lerp(0.95, 1.18, rngPath());
-      const d = lerp(0.46, 0.58, rngPath());
-      const slabYaw = westLinkYaw + (rngPath() - 0.5) * 0.08;
-      if (slabHitsBuiltTread(sx, sz, w, d, slabYaw)) continue;
-      const nrm = getIslandNormal(sx, sz, 0.5);
-      const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
-      slab.scale.set(w, 0.18, d);
-      slab.position.set(sx, sy - 0.05, sz);
-      slab.rotation.order = 'YXZ';
-      slab.rotation.y = slabYaw;
-      const slopePitch = Math.atan2(-(nrm[0] * Math.sin(westLinkYaw) + nrm[2] * Math.cos(westLinkYaw)), Math.max(nrm[1], 0.25));
-      slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
-      slab.receiveShadow = true;
-      group.add(slab);
-      recordSceneSlab('west-branch-link', sx, sz, w, d, slabYaw);
-    }
-  }
 
   // 2.5m grounded timber trail lamp posts placed safely >=0.8m off path centerline and clear of all architecture
   const trailLampSpecs = [
@@ -3773,6 +3938,124 @@ export function createArchitecture(textures, disposables) {
     sideWalls: false,
   });
 
+  // Round-4 B (P2-7) + M2-0 (P2-1'): stone slab link across the unpaved west beach, now running the
+  // FULL route from the main-path west end (FOOTPATH_POINTS[0] (-10.82,19.31)) past the jetty-head-2
+  // flight foot (-11.417,19.530) to the westlookout-01 first tread east face (-16.80,19.30) — the
+  // round-4 strip stopped ~2.3m short of the flight foot (3 of 7 candidates skipped by the tread
+  // guard) and 0.6m short of westlookout-01. This block runs AFTER the jetty build, so the guard
+  // sees every flight (including jetty-head-2) and a pad-overlap veto keeps slabs out of the stone
+  // pads; the creek-bridge deck zone still keeps seg-0 slabs off the bridge approach (measured
+  // round-4 A2), so the beach chain terminates on the west abutment cap (top ~1.01) that carries
+  // the deck end. Measured (M2-0): the paved chain — beach slabs + abutment cap + jetty-head-2
+  // treads + bay connector treads + jetty-head pad + westlookout-01 treads — connects main path to
+  // lookout trail with worst route gap <= 0.20m (asserted in sceneGeometry.test.mjs).
+  {
+    // Explicit candidates (measured M2-0, east -> west). Sizes/yaws are tuned so each rect clears
+    // the flight bands it must abut; the guard below still vetoes any tread/pad overlap.
+    const westLinkCandidates = [
+      { x: -10.85, z: 19.35, w: 1.05, d: 0.55, yaw: -1.50 }, // bridge west-abutment cap junction
+      { x: -11.06, z: 19.40, w: 0.80, d: 0.45, yaw: -1.49 }, // east beach, ~0.05m off jetty-head-2's east tread face
+      { x: -13.75, z: 19.85, w: 1.00, d: 0.50, yaw: -1.60 }, // bay-mouth slot west of the bay connector's west end face
+      { x: -14.300, z: 19.375, w: 1.13, d: 0.53, yaw: -1.637 }, // round-4 B placed slab 1 (kept verbatim)
+      { x: -14.857, z: 19.354, w: 1.17, d: 0.47, yaw: -1.607 }, // round-4 B placed slab 2
+      { x: -15.414, z: 19.332, w: 1.09, d: 0.49, yaw: -1.614 }, // round-4 B placed slab 3
+      { x: -15.971, z: 19.311, w: 1.03, d: 0.46, yaw: -1.615 }, // round-4 B placed slab 4
+      { x: -16.50, z: 19.30, w: 1.00, d: 0.50, yaw: -1.571 }, // west extension abutting westlookout-01's first tread east face
+    ];
+    // Minimal SAT penetration depth between two convex quads (0 when separated).
+    const quadDepth2D = (a, b) => {
+      let depth = Infinity;
+      for (const P of [a, b]) {
+        for (let e = 0; e < 4; e += 1) {
+          const [x1, z1] = P[e];
+          const [x2, z2] = P[(e + 1) % 4];
+          const ex = x2 - x1;
+          const ez = z2 - z1;
+          const l = Math.hypot(ex, ez);
+          if (l < 1e-9) continue;
+          const ax = -ez / l;
+          const az = ex / l;
+          let mnA = Infinity, mxA = -Infinity, mnB = Infinity, mxB = -Infinity;
+          for (const [x, z] of a) { const p = x * ax + z * az; if (p < mnA) mnA = p; if (p > mxA) mxA = p; }
+          for (const [x, z] of b) { const p = x * ax + z * az; if (p < mnB) mnB = p; if (p > mxB) mxB = p; }
+          const ov = Math.min(mxA, mxB) - Math.max(mnA, mnB);
+          if (ov <= 0.005) return 0;
+          if (ov < depth) depth = ov;
+        }
+      }
+      return depth;
+    };
+    const slabHitsBuiltPad = (sx, sz, w, d, yaw) => {
+      const rectOf = (cx, cz, hw, hd, ry) => {
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [cx + i * hw * c + j * hd * s, cz - i * hw * s + j * hd * c]);
+      };
+      const cand = rectOf(sx, sz, w * 0.5, d * 0.5, yaw);
+      const slabTop = getIslandHeight(sx, sz) + 0.04;
+      for (const pad of getSceneGeometryLog().pads) {
+        if (Math.hypot(pad.x - sx, pad.z - sz) > 3) continue;
+        // Only veto when the pad solid actually stands at the slab's own level (a slab can sink
+        // into and be hidden by such a cap). Anchoring-envelope pads whose tops sit far above the
+        // beach (e.g. boathouse-apron top 1.98 vs slab ~1.3) never see the slab, and the round-4
+        // beach slabs under their north fringe stay placeable (measured M2-0).
+        if (Math.abs(pad.topY - slabTop) > 0.6) continue;
+        const padRect = rectOf(pad.x, pad.z, pad.width * 0.5, pad.depth * 0.5, pad.yaw);
+        const depth = quadDepth2D(cand, padRect);
+        if (depth > 0.005) return true;
+      }
+      return false;
+    };
+
+    for (const c of westLinkCandidates) {
+      const sy = getIslandHeight(c.x, c.z);
+      if (slabHitsBuiltTread(c.x, c.z, c.w, c.d, c.yaw)) continue;
+      if (slabHitsBuiltPad(c.x, c.z, c.w, c.d, c.yaw)) continue;
+      const nrm = getIslandNormal(c.x, c.z, 0.5);
+      const slab = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+      slab.scale.set(c.w, 0.18, c.d);
+      slab.position.set(c.x, sy - 0.05, c.z);
+      slab.rotation.order = 'YXZ';
+      slab.rotation.y = c.yaw;
+      const slopePitch = Math.atan2(-(nrm[0] * Math.sin(c.yaw) + nrm[2] * Math.cos(c.yaw)), Math.max(nrm[1], 0.25));
+      slab.rotation.x = clamp(-slopePitch, -0.32, 0.32);
+      slab.receiveShadow = true;
+      group.add(slab);
+      recordSceneSlab('west-branch-link', c.x, c.z, c.w, c.d, c.yaw);
+    }
+  }
+
+  // M2-0 (known limitation 1): the two steep slab trains (path-seg-9 mean chord 35.6deg, max hop
+  // 56deg; path-seg-16 mean chord 49.2deg) are formally exempted from the stair-grade envelope —
+  // compliant flights would need 0.28m / 0.253m risers, above the 0.19m limit at the >=0.28m tread
+  // within each train's run (measured; see STEEP_SLAB_EXEMPTIONS in sceneGeometry.test.mjs). The
+  // disposition per M1 convention: every hop gets a grounded 1.05m handrail run on the drop side
+  // (west) and a "Steep!" warning bollard stands at the south base of each climb.
+  for (const segName of ['path-seg-9', 'path-seg-16']) {
+    const train = getSceneGeometryLog().slabs.filter((s) => s.name === segName);
+    if (train.length < 2) continue;
+    const trainXs = train.map((s) => s.x);
+    const trainZs = train.map((s) => s.z);
+    const alongZ = Math.max(...trainZs) - Math.min(...trainZs) >= Math.max(...trainXs) - Math.min(...trainXs);
+    train.sort((a, b) => (alongZ ? a.z - b.z : a.x - b.x));
+    const railOffset = { x: Math.cos(train[0].yaw) * 0.78, z: -Math.sin(train[0].yaw) * 0.78 };
+    for (let i = 0; i < train.length - 1; i += 1) {
+      const A = train[i];
+      const B = train[i + 1];
+      createRailingRun(group,
+        { x: A.x + railOffset.x, y: getIslandHeight(A.x + railOffset.x, A.z + railOffset.z), z: A.z + railOffset.z },
+        { x: B.x + railOffset.x, y: getIslandHeight(B.x + railOffset.x, B.z + railOffset.z), z: B.z + railOffset.z },
+        { mat: mats.darkWood, geos, postSpacing: 1.2 },
+      );
+    }
+    createSteepPathWarning(group, {
+      x: segName === 'path-seg-9' ? 4.85 : 19.6,
+      z: segName === 'path-seg-9' ? 17.45 : 9.7,
+      mats,
+      geos,
+    });
+  }
+
   // Longitudinal stringers (start at the bay end so they never cross the landing/bay steps)
   const jBeamGeo = ensureUv1(new THREE.BoxGeometry(0.18, 0.24, jLen - bayEndZ));
   for (const bx of [-0.98, 0, 0.98]) {
@@ -3833,6 +4116,28 @@ export function createArchitecture(textures, disposables) {
     p.receiveShadow = true;
     jetty.add(p);
     recordSceneStructureFromMesh(`jetty-plank-${i}`, p, { category: 'jetty-timber' });
+  }
+
+  // M2-0 (P2-3'): threshold board closing the jetty-head-landing pad <-> first deck plank seam.
+  // Measured at the walk line (jet-lx ~0.43): the pad cap's north edge sits at jet-local z ~1.59
+  // while the first plank's south edge is at z ~1.83 — a 0.24m wide, 0.09-0.14m deep notch with the
+  // stringer top (1.32) at its bottom. A rigid pad move is impossible (the pad is yawed ~54 deg to
+  // the deck: any slide either rotates the connector flight out of the T6 deck-width rule or pierces
+  // the planks), so the seam is closed with one deck-aligned timber board: south edge under the pad
+  // cap lip (top 1.41 < cap top 1.46, embed hidden inside the stone), north edge 0.025m short of and
+  // parallel to plank-4's south edge (same jitter yaw), top flush with the plank top, bottom resting
+  // on stringers 0 / +0.98. Registered as a structure so T1 reconciles the record with the mesh.
+  {
+    const plank4Rec = getSceneGeometryLog().structures.find((st) => st.name === 'jetty-plank-4');
+    const boardLocalYaw = plank4Rec ? plank4Rec.yaw - jYaw : 0;
+    const board = new THREE.Mesh(geos.unitBox, mats.plankLight);
+    board.scale.set(1.15, 0.1, 0.46);
+    board.position.set(0.475, 1.36, 1.58);
+    board.rotation.y = boardLocalYaw;
+    board.castShadow = true;
+    board.receiveShadow = true;
+    jetty.add(board);
+    recordSceneStructureFromMesh('jetty-head-threshold-board', board, { category: 'jetty-timber' });
   }
 
   // West-side 0.12m timber toe curb along mooring edge (leaves clear gap at boarding ladder z = jLen - 3.2);
@@ -4352,9 +4657,12 @@ export function createArchitecture(textures, disposables) {
   // ============================================================================
   // 6. TIDE POOL & COVE SHORELINE MICRO-DETAILS (STARFISH & SEASHELLS)
   // ============================================================================
-  const starMat = new THREE.MeshStandardMaterial({ color: '#de6a47', roughness: 0.72 });
-  const shellMat = new THREE.MeshStandardMaterial({ color: '#efe3cf', roughness: 0.62 });
-  disposables.push(starMat, shellMat);
+  // M2-4 负分修复: starfish no longer sit on dry sand — every one lives INSIDE a tide pool,
+  // below the waterline on the wet pool bed, with darker wet-rock coloration.
+  const starMat = new THREE.MeshStandardMaterial({ color: '#9c4638', roughness: 0.8 });
+  const shellCreamMat = new THREE.MeshStandardMaterial({ color: '#efe3cf', roughness: 0.62 });
+  const shellCoralMat = new THREE.MeshStandardMaterial({ color: '#d9b294', roughness: 0.66 });
+  disposables.push(starMat, shellCreamMat, shellCoralMat);
 
   const starShape = new THREE.Shape();
   for (let i = 0; i < 10; i += 1) {
@@ -4369,37 +4677,87 @@ export function createArchitecture(textures, disposables) {
   disposables.push(starGeo);
 
   const rngShore = createRng(6623);
-  const starfishSpots = [
-    [TIDE_POOLS[0].x + 1.65, TIDE_POOLS[0].z + 1.25],
-    [TIDE_POOLS[0].x - 1.55, TIDE_POOLS[0].z - 0.85],
-    [TIDE_POOLS[1].x + 1.25, TIDE_POOLS[1].z + 0.95],
-    [13.8, 22.8],
-    [16.2, 24.0],
-    [-8.6, 20.4],
+  const starPlacements = [
+    { pool: TIDE_POOLS[0], fx: 0.42, fz: 0.38 },
+    { pool: TIDE_POOLS[0], fx: -0.5, fz: -0.3 },
+    { pool: TIDE_POOLS[0], fx: 0.1, fz: -0.55 },
+    { pool: TIDE_POOLS[1], fx: 0.35, fz: 0.3 },
+    { pool: TIDE_POOLS[1], fx: -0.45, fz: 0.12 },
+    { pool: TIDE_POOLS[1], fx: 0.05, fz: -0.42 },
   ];
-  for (const [sx, sz] of starfishSpots) {
-    const sy = getIslandHeight(sx, sz);
-    const star = new THREE.Mesh(starGeo, starMat);
-    star.position.set(sx, sy + 0.03, sz);
-    star.rotation.y = rngShore() * Math.PI * 2;
-    star.scale.setScalar(lerp(0.85, 1.25, rngShore()));
-    group.add(star);
+  const starInst = new THREE.InstancedMesh(starGeo, starMat, starPlacements.length);
+  starInst.name = 'TidePoolStarfish';
+  {
+    const starM = new THREE.Matrix4();
+    const starQ = new THREE.Quaternion();
+    const starE = new THREE.Euler();
+    const starP = new THREE.Vector3();
+    const starS = new THREE.Vector3();
+    for (let i = 0; i < starPlacements.length; i += 1) {
+      const sp = starPlacements[i];
+      starE.set(0, rngShore() * Math.PI * 2, 0);
+      starQ.setFromEuler(starE);
+      starP.set(sp.pool.x + sp.fx * sp.pool.rx, sp.pool.waterY - sp.pool.bedDepth + 0.04, sp.pool.z + sp.fz * sp.pool.rz);
+      const s = lerp(0.85, 1.25, rngShore());
+      starS.set(s, s, s);
+      starM.compose(starP, starQ, starS);
+      starInst.setMatrixAt(i, starM);
+    }
+    starInst.instanceMatrix.needsUpdate = true;
   }
+  group.add(starInst);
 
-  // Scattered cream seashells along the wet sand & sand spit
-  for (let i = 0; i < 18; i += 1) {
-    const sx = i < 10 ? lerp(8.0, 20.5, rngShore()) : lerp(-26.5, -10.5, rngShore());
-    const sz = i < 10 ? lerp(20.5, 26.2, rngShore()) : lerp(17.5, 22.2, rngShore());
+  // Wrack-line seashells: 3 shell forms (limpet cones / clam discs / tilted whelks) across
+  // 2 colourways — 3 explicit InstancedMeshes instead of 18 loose meshes (M2-4 batch).
+  const shellBandSpecs = [];
+  for (let i = 0; i < 21; i += 1) {
+    const sx = i < 12 ? lerp(8.0, 20.5, rngShore()) : lerp(-26.5, -10.5, rngShore());
+    const sz = i < 12 ? lerp(20.5, 26.2, rngShore()) : lerp(17.5, 22.2, rngShore());
     const sy = getIslandHeight(sx, sz);
     if (sy < 0.08 || sy > 1.8) continue;
-    const shell = new THREE.Mesh(geos.smallCone, shellMat);
-    shell.scale.set(0.12, 0.22, 0.08);
-    shell.position.set(sx, sy + 0.03, sz);
-    shell.rotation.set(Math.PI * 0.45, rngShore() * Math.PI * 2, 0);
-    group.add(shell);
+    shellBandSpecs.push({ sx, sy, sz, yaw: rngShore() * Math.PI * 2, s: lerp(0.8, 1.3, rngShore()) });
   }
+  const limpetGeo = geos.smallCone;
+  const clamGeo = geos.smallSphere;
+  const whelkGeo = geos.smallCone;
+  const shellBandCounts = [0, 0, 0];
+  for (let i = 0; i < shellBandSpecs.length; i += 1) shellBandCounts[i % 3] += 1;
+  const shellLimpetInst = new THREE.InstancedMesh(limpetGeo, shellCreamMat, Math.max(1, shellBandCounts[0]));
+  const shellClamInst = new THREE.InstancedMesh(clamGeo, shellCoralMat, Math.max(1, shellBandCounts[1]));
+  const shellWhelkInst = new THREE.InstancedMesh(whelkGeo, shellCreamMat, Math.max(1, shellBandCounts[2]));
+  shellLimpetInst.name = 'ShellLimpets';
+  shellClamInst.name = 'ShellClams';
+  shellWhelkInst.name = 'ShellWhelks';
+  {
+    const shellM = new THREE.Matrix4();
+    const shellQ = new THREE.Quaternion();
+    const shellE = new THREE.Euler();
+    const shellP = new THREE.Vector3();
+    const shellScl = new THREE.Vector3();
+    const cursor = [0, 0, 0];
+    for (let i = 0; i < shellBandSpecs.length; i += 1) {
+      const sp = shellBandSpecs[i];
+      const kind = i % 3;
+      shellE.set(Math.PI * 0.42, sp.yaw, 0);
+      shellQ.setFromEuler(shellE);
+      shellP.set(sp.sx, sp.sy + 0.03, sp.sz);
+      let scl;
+      if (kind === 0) scl = [0.12 * sp.s, 0.22 * sp.s, 0.1 * sp.s];
+      else if (kind === 1) scl = [0.15 * sp.s, 0.05 * sp.s, 0.13 * sp.s];
+      else scl = [0.09 * sp.s, 0.26 * sp.s, 0.09 * sp.s];
+      shellScl.set(scl[0], scl[1], scl[2]);
+      shellM.compose(shellP, shellQ, shellScl);
+      const target = kind === 0 ? shellLimpetInst : kind === 1 ? shellClamInst : shellWhelkInst;
+      target.setMatrixAt(cursor[kind], shellM);
+      cursor[kind] += 1;
+    }
+    for (const inst of [shellLimpetInst, shellClamInst, shellWhelkInst]) inst.instanceMatrix.needsUpdate = true;
+  }
+  group.add(shellLimpetInst, shellClamInst, shellWhelkInst);
 
   // ---- Shared Animated Chimney Smoke Plumes ----
+  // M2-4: campfire joins the shared smoke system (营火余烬与烟) — a low, lazy fire column.
+  chimneyAnchors.push({ x: campPos.x + 0.15, y: campY + 1.05, z: campPos.z + 0.3, height: 2.6 });
   const chimneySmoke = createChimneySmokeSystem(chimneyAnchors, textures, disposables);
   group.add(chimneySmoke.points);
 
@@ -4422,29 +4780,63 @@ export function createArchitecture(textures, disposables) {
   });
   if (archContactShadows) group.add(archContactShadows);
 
+  // ---- M2-4 Warm Night Light Pools (additive decals, 1 draw call, 0 real lights) ----
+  // Ground glow under lit window walls, porches, the campfire and jetty/bridge lanterns.
+  const localToWorldXZ = (base, yaw, lx, lz) => ({
+    x: base.x + lx * Math.cos(yaw) + lz * Math.sin(yaw),
+    z: base.z - lx * Math.sin(yaw) + lz * Math.cos(yaw),
+  });
+  const warmTint = [1.0, 0.62, 0.3];
+  const warmDecalSpecs = [];
+  const pushWarmDecal = (base, yaw, lx, lz, rx, rz, boost = 1, tint = warmTint) => {
+    const w = localToWorldXZ(base, yaw, lx, lz);
+    warmDecalSpecs.push({ x: w.x, z: w.z, rx, rz, yaw, boost, tint, yOffset: 0.05 });
+  };
+  pushWarmDecal(cotPos, cottage.rotation.y, 1.3, 2.7, 2.4, 2.0);
+  pushWarmDecal(cotPos, cottage.rotation.y, -1.3, -2.7, 2.1, 1.9);
+  pushWarmDecal(fhPos, fisherHouse.rotation.y, 0.5, 2.2, 2.1, 1.9);
+  pushWarmDecal(fhPos, fisherHouse.rotation.y, -0.6, -2.3, 1.9, 1.7);
+  pushWarmDecal(chPos, coveHouse.rotation.y, 1.0, 2.4, 2.1, 1.9);
+  pushWarmDecal(bhPos, boathouse.rotation.y, 0.0, 2.2, 2.0, 1.8);
+  pushWarmDecal(wlPos, lookout.rotation.y, 0.0, 1.6, 1.6, 1.5);
+  pushWarmDecal(campPos, 0, 0.2, 0.4, 3.4, 3.0, 1.5, [1.0, 0.5, 0.22]);
+  pushWarmDecal(LANDMARKS.jettyStart, 0.4, 0.9, 1.4, 2.2, 1.9, 1.1, [1.0, 0.68, 0.36]);
+  pushWarmDecal(LANDMARKS.creekBridge, 0, 0.0, 0.2, 1.9, 1.7, 1.0, [1.0, 0.66, 0.34]);
+  const warmGlowDecals = createWarmGlowDecals(warmDecalSpecs, disposables, { name: 'WarmNightGlowPools' });
+  if (warmGlowDecals) group.add(warmGlowDecals.inst);
+
   // Batch repeated static architectural meshes into InstancedMeshes for low draw-call count
   batchStaticArchitectureMeshes(group, disposables);
 
   // ---- Per-Frame Update ----
-  function update(elapsedTime, celestial) {
+  function update(elapsedTime, celestial, tideLevel = 0) {
     const nightAmt = celestial.nightLightsIntensity;
+    const tide = Number.isFinite(tideLevel) ? tideLevel : 0;
 
     // 1. Lighthouse rotating Fresnel lens & dual volumetric beams + 4 consolidated PointLights
     beamRig.rotation.y = elapsedTime * 0.56;
-    beamMat.uniforms.uIntensity.value = nightAmt * nightAmt * 1.15;
+    beamMat.uniforms.uIntensity.value = computeBeamIntensity(nightAmt, elapsedTime);
     mats.lensGlow.emissiveIntensity = lerp(0.6, 5.4, nightAmt);
     mats.windowGlow.emissiveIntensity = lerp(0.08, 3.1, nightAmt);
-    mats.lanternGlow.emissiveIntensity = lerp(0.45, 4.4, nightAmt);
+    // M2-4: lantern breathing (3-6 Hz, ±5%) & per-window/per-bulb shader curves.
+    mats.lanternGlow.emissiveIntensity = lerp(0.45, 4.4, nightAmt) * computeLanternBreath(elapsedTime);
     mats.festoonGlow.emissiveIntensity = lerp(0.35, 4.2, nightAmt);
+    const winUniforms = mats.windowGlow.userData.nightUniforms;
+    winUniforms.uHours.value = celestial.hours;
+    winUniforms.uTime.value = elapsedTime;
+    mats.festoonGlow.userData.nightUniforms.uTime.value = elapsedTime;
+    if (warmGlowDecals) {
+      warmGlowDecals.mat.opacity = 0.55 * nightAmt * (0.92 + 0.08 * Math.sin(elapsedTime * 8.3));
+    }
 
     beaconLight.intensity = nightAmt * 22;
     villageGlowLight.intensity = nightAmt * 14.5;
     wharfLight.intensity = nightAmt * 13.5;
 
-    // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves + dynamic dual mooring ropes
-    const hCenter = getWaveHeight(boatPos.x, boatPos.z, elapsedTime, boatTerrainH);
-    const hFore = getWaveHeight(boatPos.x, boatPos.z + 1.5, elapsedTime, boatTerrainH);
-    const hSide = getWaveHeight(boatPos.x + 1.1, boatPos.z, elapsedTime, boatTerrainH);
+    // 2. Buoyant bobbing clinker fishing boat matching ocean Gerstner waves + tide level + dynamic dual mooring ropes
+    const hCenter = getWaveHeight(boatPos.x, boatPos.z, elapsedTime, boatTerrainH, tide);
+    const hFore = getWaveHeight(boatPos.x, boatPos.z + 1.5, elapsedTime, boatTerrainH, tide);
+    const hSide = getWaveHeight(boatPos.x + 1.1, boatPos.z, elapsedTime, boatTerrainH, tide);
     boat.position.y = hCenter + 0.04;
     boat.rotation.x = (hCenter - hFore) * 0.28;
     boat.rotation.z = (hSide - hCenter) * 0.25;
@@ -4487,5 +4879,25 @@ export function createArchitecture(textures, disposables) {
     chimneySmoke.update(elapsedTime, celestial);
   }
 
-  return { group, update };
+  // ---- M2-4 real-light budget guard (whole-scene PointLights <= 6; currently 4) ----
+  let scenePointLightCount = 0;
+  group.traverse((obj) => {
+    if (obj.isPointLight) scenePointLightCount += 1;
+  });
+  if (scenePointLightCount > MAX_SCENE_POINT_LIGHTS) {
+    console.warn(
+      `[TideIsle] PointLight budget exceeded: ${scenePointLightCount} > ${MAX_SCENE_POINT_LIGHTS}`,
+    );
+  }
+
+  return {
+    group,
+    update,
+    nightLife: {
+      windowSeeds: nightWindowRegistry,
+      festoonSeeds: nightFestoonRegistry,
+      warmDecalCount: warmDecalSpecs.length,
+      pointLightCount: scenePointLightCount,
+    },
+  };
 }

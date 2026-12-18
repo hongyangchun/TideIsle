@@ -972,7 +972,7 @@ const T1_EXEMPTIONS = new Map([
   ['jetty-deck', 'design envelope incl. the plankless root bay (record carries bayEndZ for T6); plank/stringer/piling/curb components reconcile individually'],
 ]);
 test('T1: every structure record reconciles with a real mesh footprint (round-4 B)', () => {
-  assert.equal(structures.length, 86, `expected exactly 86 structure records, got ${structures.length}`);
+  assert.equal(structures.length, 87, `expected exactly 87 structure records, got ${structures.length}`);
   for (const name of [
     'cottage-retaining-north', 'cottage-retaining-west',
     'westlookout-curb-rear', 'westlookout-footing',
@@ -1169,6 +1169,82 @@ test('jetty-connected flights fit deck width per step, never under planks, and c
         );
       }
     }
+  }
+});
+
+// M2-0 (P2-3'): the jetty-head-landing pad <-> first deck plank seam on the walk line must stay
+// closed by the threshold board. Measured baseline (M2-0): pad cap north edge at walk line
+// jet-lx ~0.43 sits at jz ~1.59, first plank south edge jz ~1.83 (0.24m notch, stringer top 1.32
+// at its bottom). The board butts plank-4 (0.025m uniform gap, parallel jitter yaw), tucks under
+// the pad cap lip across the whole walk funnel (jet-lx 0.10..0.75), tops out flush with the plank
+// (1.41), and rests on stringers 0 / +0.98.
+test('jetty-head threshold board closes the pad<->plank seam on the walk line (M2-0 P2-3)', () => {
+  const deck = structures.find((st) => st.name === 'jetty-deck');
+  const pad = pads.find((p) => p.name === 'jetty-head-landing');
+  const board = structures.find((st) => st.name === 'jetty-head-threshold-board');
+  const plank4 = structures.find((st) => st.name === 'jetty-plank-4');
+  const str0 = structures.find((st) => st.name === 'jetty-stringer-0');
+  const strE = structures.find((st) => st.name === 'jetty-stringer-0.98');
+  assert.ok(deck && pad && board && plank4 && str0 && strE, 'missing deck/pad/board/plank-4/stringer records');
+  assert.equal(board.category, 'jetty-timber', 'threshold board must be registered as jetty timber');
+
+  const jLen = deck.depth;
+  const c = Math.cos(deck.yaw);
+  const s = Math.sin(deck.yaw);
+  const toJet = (x, z) => {
+    const dx = x - deck.x;
+    const dz = z - deck.z;
+    return { lx: dx * c - dz * s, jz: dx * s + dz * c + jLen / 2 };
+  };
+  const bj = toJet(board.x, board.z);
+  const p4j = toJet(plank4.x, plank4.z);
+  const boardYawL = board.yaw - deck.yaw;
+  const plankYawL = plank4.yaw - deck.yaw;
+  // Board must be deck-aligned (parallel to the planks) so the butt gap stays uniform.
+  assert.ok(Math.abs(boardYawL - plankYawL) <= 0.005, `board local yaw ${boardYawL.toFixed(4)} must match plank-4 ${plankYawL.toFixed(4)}`);
+  const boardS = (lx) => bj.jz - board.depth / 2 / Math.cos(boardYawL) + (lx - bj.lx) * Math.tan(boardYawL);
+  const boardN = (lx) => bj.jz + board.depth / 2 / Math.cos(boardYawL) + (lx - bj.lx) * Math.tan(boardYawL);
+  const plankS = (lx) => p4j.jz - plank4.depth / 2 + (lx - p4j.lx) * Math.tan(plankYawL);
+  // (i) Butt to the first plank: no piercing, uniform hairline gap on the board's whole span.
+  for (const lx of [bj.lx - board.width / 2 + 0.02, bj.lx, bj.lx + board.width / 2 - 0.02]) {
+    const gap = plankS(lx) - boardN(lx);
+    assert.ok(gap >= -0.005 && gap <= 0.04, `board->plank gap at lx ${lx.toFixed(2)} is ${gap.toFixed(3)}m (want 0..0.04 butt)`);
+  }
+  // (ii) Pad cap north boundary must reach the board's south edge across the walk funnel
+  // (butt or tuck-under; no exposed-stringer gap on the walking line).
+  const pc = Math.cos(pad.yaw);
+  const ps = Math.sin(pad.yaw);
+  const capCorners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+    const wx = pad.x + (i * pad.width / 2 + 0.04 * i) * pc + (j * pad.depth / 2 + 0.04 * j) * ps;
+    const wz = pad.z - (i * pad.width / 2 + 0.04 * i) * ps + (j * pad.depth / 2 + 0.04 * j) * pc;
+    return toJet(wx, wz);
+  });
+  const padNorthAt = (lx) => {
+    let best = -Infinity;
+    for (let e = 0; e < 4; e += 1) {
+      const A = capCorners[e];
+      const B = capCorners[(e + 1) % 4];
+      const dx = B.lx - A.lx;
+      if (Math.abs(dx) < 1e-9) continue;
+      const t = (lx - A.lx) / dx;
+      if (t < -1e-9 || t > 1 + 1e-9) continue;
+      best = Math.max(best, A.jz + t * (B.jz - A.jz));
+    }
+    return best;
+  };
+  for (let lx = 0.1; lx <= 0.751; lx += 0.05) {
+    const gap = boardS(lx) - padNorthAt(lx);
+    assert.ok(gap <= 0.03, `pad->board gap at lx ${lx.toFixed(2)} is ${gap.toFixed(3)}m (walk-line seam must stay closed)`);
+  }
+  // (iii) Surface steps: board top flush with the plank top and never above the pad cap top.
+  assert.ok(Math.abs(board.topY - plank4.topY) <= 0.02, `board top ${board.topY.toFixed(3)} must sit flush with plank top ${plank4.topY.toFixed(3)}`);
+  assert.ok(board.topY <= pad.topY - 0.02, `board top ${board.topY.toFixed(3)} must stay below the pad cap top ${pad.topY.toFixed(3)} (hidden tuck)`);
+  // (iv) Supported: bottom rests on the stringer tops, plan covers both stringer lines.
+  for (const str of [str0, strE]) {
+    const sj = toJet(str.x, str.z);
+    assert.ok(Math.abs(board.bottomY - str.topY) <= 0.02, `board bottom ${board.bottomY.toFixed(3)} must rest on stringer top ${str.topY.toFixed(3)}`);
+    const near = Math.abs(sj.lx - bj.lx) < board.width / 2 + str.width / 2;
+    assert.ok(near, `stringer at lx ${sj.lx.toFixed(2)} must pass under the board for support`);
   }
 });
 
@@ -1484,6 +1560,150 @@ test('T10: no tread core rectangle rides on any footpath slab (round-4 A3)', () 
   }
 });
 
+test('west-branch beach chain connects main path to lookout trail (M2-0 P2-1)', () => {
+  // The full west beach route: creek-bridge west landing -> FOOTPATH_POINTS[0] beach head ->
+  // jetty-head-2 flight foot -> across the bay mouth -> round-4 B strip -> westlookout-01's first
+  // tread east face. Every sample must sit within 0.20m of recorded paving (beach slabs, the
+  // jetty-head-2 / bay-connector / westlookout-01 treads, landing pads, and the creek-bridge deck
+  // + west abutment). Measured M2-0 worst: 0.063m (jetty-head-2 east tread face).
+  const chainSlabs = slabs.filter((s) => s.name === 'west-branch-link');
+  assert.ok(chainSlabs.length >= 8, `expected the full 8-slab west-branch beach chain, got ${chainSlabs.length}`);
+  const paving = [];
+  for (const s of slabs) paving.push({ name: s.name, rect: rectCorners(s.x, s.z, s.width / 2, s.depth / 2, s.yaw || 0) });
+  for (const f of stairs) {
+    if (!/jetty-head-2|westlookout-01|boathouse-jetty-connector/.test(f.name)) continue;
+    for (const step of f.steps) paving.push({ name: f.name, rect: stepRect(step) });
+  }
+  for (const p of pads) paving.push({ name: p.name, rect: rectCorners(p.x, p.z, p.width / 2, p.depth / 2, p.yaw) });
+  for (const st of structures) {
+    if (!/creek-bridge-(deck|west-abut)/.test(st.name)) continue;
+    paving.push({ name: st.name, rect: rectCorners(st.x, st.z, st.width / 2, st.depth / 2, st.yaw) });
+  }
+  const route = [
+    [-10.67, 19.86], [-10.82, 19.31], [-11.417, 19.53], [-13.62, 19.64], [-14.3, 19.375], [-16.25, 19.3], [-16.8, 19.3],
+  ];
+  for (let leg = 0; leg < route.length - 1; leg += 1) {
+    const [ax, az] = route[leg];
+    const [bx, bz] = route[leg + 1];
+    const n = Math.max(4, Math.round(Math.hypot(bx - ax, bz - az) / 0.1));
+    for (let i = 0; i <= n; i += 1) {
+      const t = i / n;
+      const px = ax + (bx - ax) * t;
+      const pz = az + (bz - az) * t;
+      let d = Infinity;
+      let who = '';
+      for (const p of paving) {
+        const dd = pointToQuadDistance(px, pz, p.rect);
+        if (dd < d) { d = dd; who = p.name; }
+      }
+      assert.ok(
+        d <= 0.20,
+        `beach route sample (${px.toFixed(2)},${pz.toFixed(2)}) is ${d.toFixed(3)}m from the nearest paving (${who}) — west-branch chain has a bare gap`,
+      );
+    }
+  }
+});
+
+test('steep slab trains are exactly the registered exemptions and carry handrail + warning marker (M2-0)', () => {
+  // M2-0 known limitation 1, formal disposition: slab trains whose mean chord exceeds 30deg cannot
+  // host a compliant flight (measured: the required riser exceeds the 0.19m limit at tread >=0.28m
+  // within each train's run), so they are exempted as warning-marked, handrailed steep paths. The
+  // registry must match the built scene exactly in both directions.
+  const STEEP_SLAB_EXEMPTIONS = new Map([
+    ['path-seg-9', 'mean chord 35.6deg, max hop 56deg; compliant flight needs riser 0.28m > 0.19m limit; 4 hop handrails on the west drop side + Steep! bollard at the south base'],
+    ['path-seg-16', 'mean chord 49.2deg; compliant flight needs riser 0.253m > 0.19m limit; 2 hop handrails on the west side + Steep! bollard at the south base'],
+  ]);
+  const terrainOf = (s) => getIslandHeight(s.x, s.z);
+  const trains = new Map();
+  for (const s of slabs) {
+    if (!s.name.startsWith('path-seg-')) continue;
+    if (!trains.has(s.name)) trains.set(s.name, []);
+    trains.get(s.name).push(s);
+  }
+  const steep = new Map();
+  for (const [name, arr] of trains) {
+    const spanX = Math.max(...arr.map((s) => s.x)) - Math.min(...arr.map((s) => s.x));
+    const spanZ = Math.max(...arr.map((s) => s.z)) - Math.min(...arr.map((s) => s.z));
+    const alongZ = spanZ >= spanX;
+    arr.sort((a, b) => (alongZ ? a.z - b.z : a.x - b.x));
+    const A = arr[0];
+    const B = arr[arr.length - 1];
+    const run = Math.hypot(B.x - A.x, B.z - A.z);
+    const rise = Math.abs(terrainOf(B) - terrainOf(A));
+    const deg = (Math.atan2(rise, run) * 180) / Math.PI;
+    if (deg > 30) steep.set(name, { arr, deg, alongZ });
+  }
+  assert.deepEqual(
+    [...steep.keys()].sort(),
+    [...STEEP_SLAB_EXEMPTIONS.keys()].sort(),
+    'steep slab trains must match STEEP_SLAB_EXEMPTIONS exactly (both directions)',
+  );
+  for (const [name, { arr, deg, alongZ }] of steep) {
+    assert.ok(STEEP_SLAB_EXEMPTIONS.get(name).length > 20, `exemption reason for ${name} must be documented`);
+    // Handrails: one railing run per hop, endpoints beside the train on the drop side.
+    const hopRails = railings.filter((r) => r.start && arr.some((s) => Math.hypot(r.start.x - s.x, r.start.z - s.z) < 1.0));
+    assert.ok(
+      hopRails.length >= arr.length - 1,
+      `${name} (${deg.toFixed(1)}deg) must carry one handrail run per hop (found ${hopRails.length}, need >=${arr.length - 1})`,
+    );
+    // Posts grounded: each rail endpoint y must match the terrain there (no floating rails).
+    for (const r of hopRails) {
+      const dyS = Math.abs(r.start.y - getIslandHeight(r.start.x, r.start.z));
+      const dyE = Math.abs(r.end.y - getIslandHeight(r.end.x, r.end.z));
+      assert.ok(dyS <= 0.05 && dyE <= 0.05, `${name} handrail endpoint off terrain by ${Math.max(dyS, dyE).toFixed(3)}m`);
+    }
+    // Warning bollard at the south base of the climb.
+    const south = arr[alongZ ? arr.length - 1 : 0];
+    const warn = props.find((p) => p.name === 'steep-warn' && Math.hypot(p.x - south.x, p.z - south.z) < 1.6);
+    assert.ok(warn, `${name} must have a Steep! warning bollard within 1.6m of its south base (${south.x.toFixed(2)},${south.z.toFixed(2)})`);
+  }
+  assert.equal(props.filter((p) => p.name === 'steep-warn').length, 2, 'exactly two steep-path warning bollards expected');
+});
+
+test('netrack platform is formally registered as a decorative, unreachable work platform (M2-0 limitation 2)', () => {
+  // M2-0 known limitation 2, formal disposition = platform purpose conversion. Measured M2-0
+  // four-side sampling (terrain below the 1.017m top at 0.3/0.6/0.9/1.2m from the centre):
+  // west (depth- face, toward the jetty root) 0.38/0.25/0.15/0.06 — the bank rises back to flush
+  // within ~1.4m, so the usable 0.56m two-tread run only offers a 0.277m drop (< the 0.28m
+  // two-riser minimum) and longer treads are buried; the south-east bank dips just 0.45-0.55
+  // before rising flush at 1.5m; the east creek and seaward faces fall 1.2-1.5m into the lagoon.
+  // No compliant exit exists in any direction (confirms round-4 B), so the platform is registered
+  // as a decorative work platform that must never be claimed reachable.
+  const nr = pads.find((p) => p.name === 'netrack-platform');
+  assert.ok(nr, 'missing netrack-platform pad record');
+  assert.equal(nr.purpose, 'decorative-work-platform', 'netrack platform must be registered with its decorative purpose');
+  assert.equal(nr.reachable, false, 'netrack platform must be registered as not reachable');
+  assert.ok(Math.abs(nr.topY - 1.017) <= 0.01, `netrack platform top ${nr.topY.toFixed(3)} must stay 1.017 (M2-0 measured)`);
+  assert.ok(Math.abs(nr.width - 2.0) <= 0.01 && Math.abs(nr.depth - 1.25) <= 0.01, 'netrack platform must stay 2.00x1.25m');
+  // No formal exit: no flight endpoint (or tread) may sit on or beside any of its faces.
+  const facePts = [];
+  const c = Math.cos(nr.yaw);
+  const s = Math.sin(nr.yaw);
+  for (const [sx, sz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    facePts.push({ x: nr.x + sx * (nr.width / 2) * c + sz * (nr.depth / 2) * s, z: nr.z - sx * (nr.width / 2) * s + sz * (nr.depth / 2) * c });
+  }
+  for (const f of stairs) {
+    for (const end of [[f.startX, f.startZ], [f.endX, f.endZ]]) {
+      if (end[0] == null) continue;
+      for (const fp of facePts) {
+        const d = Math.hypot(end[0] - fp.x, end[1] - fp.z);
+        assert.ok(
+          d >= 0.30,
+          `flight ${f.name} endpoint sits ${d.toFixed(2)}m from the netrack platform face — a formal exit must not exist while the platform is unreachable`,
+        );
+      }
+    }
+  }
+  // The corrected measured claim: the west flank keeps a flat shelf (terrain within 0.62m of the
+  // platform top) for ~1.2m before dropping — informal beach access only.
+  const wdx = -c;
+  const wdz = -s;
+  for (const t of [0.3, 0.6, 0.9, 1.2]) {
+    const drop = nr.topY - getIslandHeight(nr.x + wdx * t, nr.z + wdz * t);
+    assert.ok(drop >= 0 && drop <= 0.62, `netrack west shelf at ${t.toFixed(1)}m measures ${drop.toFixed(2)}m below the top (doc claims 0.38/0.25/0.15/0.06, shelf <=0.62)`);
+  }
+});
+
 test('T11: festoon lamp post is registered as a prop and keeps >=0.30m net clearance (round-4 A3)', () => {
   const post = props.find((p) => p.name === 'festoon-post');
   assert.ok(post, 'missing festoon-post prop record (T11 registration)');
@@ -1604,14 +1824,14 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 18, pads: 29, props: 21 });
+  assert.deepEqual(before, { stairs: 18, pads: 29, props: 23 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
   assert.equal(rebuilt.stairs.length, 18);
   assert.equal(rebuilt.pads.length, 29);
-  assert.equal(rebuilt.props.length, 21);
+  assert.equal(rebuilt.props.length, 23);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
   assert.equal(getSceneGeometryLog().stairs.length, 18);

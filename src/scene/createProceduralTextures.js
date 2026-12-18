@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, createRng, fbm2D, lerp } from '../data/islandMath.js';
+import { clamp, createRng, fbm2D, lerp, smoothstep } from '../data/islandMath.js';
 import { createTextureForge } from './textureForge.js';
 
 /**
@@ -406,6 +406,324 @@ function createPalmBarkTextures(size = 128) {
 }
 
 /**
+ * Leaf-card atlas for instanced vegetation cards (plan P0-07 ①):
+ * a 4×2 cell sheet of alpha-cut plant silhouettes drawn with soft antialiased
+ * canvas gradients — meadow grass, dune grass with seed heads, broadleaf sprig,
+ * fern frond, hibiscus & plumeria blossoms, dry straw tuft and coastal ground cover.
+ * Cards are alphaTest-cut (opaque queue, no transparency sorting) with clean cell
+ * padding so mip bleeding stays inside each cell.
+ */
+export const LEAF_CARD_CELLS = Object.freeze({
+  MEADOW_GRASS: 0,
+  DUNE_GRASS: 1,
+  BROADLEAF_SPRIG: 2,
+  FERN_FROND: 3,
+  HIBISCUS: 4,
+  PLUMERIA: 5,
+  DRY_GRASS: 6,
+  GROUND_COVER: 7,
+});
+
+export function createLeafCardAtlasTexture(size = 1024, anisotropy = 4) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size / 2;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const cellW = size / 4;
+  const cellH = size / 4;
+  const rng = createRng(24018);
+
+  // Base anchor for a cell: horizontal centre of the cell, bottom edge (canvas y
+  // grows downward, so plant bases sit on the cell's bottom line and grow upward).
+  const cellRect = (cell) => ({
+    x: ((cell % 4) + 0.5) * cellW,
+    y: (Math.floor(cell / 4) + 1) * cellH,
+  });
+
+  // Draws a tapered curved blade along a quadratic spine (base -> tip), the workhorse
+  // for grass/fern/straw shapes. Crisp AA edges + base-to-tip luminance gradient.
+  function drawBlade(cx, cy, baseX, baseY, ctrlX, ctrlY, tipX, tipY, wBase, wTip, colBase, colTip, leanAlpha = 1) {
+    const grad = ctx.createLinearGradient(baseX, baseY, tipX, tipY);
+    grad.addColorStop(0, colBase);
+    grad.addColorStop(1, colTip);
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = leanAlpha;
+
+    const steps = 10;
+    const left = [];
+    const right = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const mt = 1 - t;
+      const px = mt * mt * baseX + 2 * mt * t * ctrlX + t * t * tipX;
+      const py = mt * mt * baseY + 2 * mt * t * ctrlY + t * t * tipY;
+      const dx = 2 * mt * (ctrlX - baseX) + 2 * t * (tipX - ctrlX);
+      const dy = 2 * mt * (ctrlY - baseY) + 2 * t * (tipY - ctrlY);
+      const len = Math.hypot(dx, dy) || 1;
+      const w = (wBase + (wTip - wBase) * t) * 0.5;
+      left.push([px - (dy / len) * w, py + (dx / len) * w]);
+      right.push([px + (dy / len) * w, py - (dx / len) * w]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(left[0][0], left[0][1]);
+    for (let i = 1; i <= steps; i += 1) ctx.lineTo(left[i][0], left[i][1]);
+    for (let i = steps; i >= 0; i -= 1) ctx.lineTo(right[i][0], right[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawOvalLeaf(cx, cy, x, y, len, wid, angleDeg, colBase, colEdge, veinCol) {
+    ctx.save();
+    ctx.translate(cx + x, cy + y);
+    ctx.rotate((angleDeg * Math.PI) / 180);
+    const grad = ctx.createLinearGradient(0, -len / 2, 0, len / 2);
+    grad.addColorStop(0, colBase);
+    grad.addColorStop(1, colEdge);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, wid * 0.5, len * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = veinCol;
+    ctx.lineWidth = Math.max(0.8, wid * 0.09);
+    ctx.beginPath();
+    ctx.moveTo(0, -len * 0.42);
+    ctx.lineTo(0, len * 0.42);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSeedHead(cx, cy, x, y, len, col) {
+    ctx.save();
+    ctx.translate(cx + x, cy + y);
+    ctx.fillStyle = col;
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i / 7) * Math.PI * 2 + 0.4;
+      const r = len * 0.32;
+      ctx.beginPath();
+      ctx.ellipse(Math.cos(a) * r * 0.6, -len * 0.5 + Math.sin(a) * r * 0.6, len * 0.16, len * 0.22, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawFlower(cx, cy, petalCount, petalLen, colOuter, colInner, colCore, baseAngle = 0) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let p = 0; p < petalCount; p += 1) {
+      const a = baseAngle + (p / petalCount) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      const grad = ctx.createLinearGradient(0, 0, 0, -petalLen);
+      grad.addColorStop(0, colInner);
+      grad.addColorStop(0.55, colOuter);
+      grad.addColorStop(1, colOuter);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(0, -petalLen * 0.52, petalLen * 0.34, petalLen * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = colCore;
+    ctx.beginPath();
+    ctx.arc(0, 0, petalLen * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- Cell 0: lush meadow grass tuft (thin fanned blades, dark base -> lime tips)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.MEADOW_GRASS);
+    const n = 11;
+    for (let i = 0; i < n; i += 1) {
+      const t = i / (n - 1);
+      const spread = (t - 0.5) * cellW * 0.62;
+      const h = cellH * lerp(0.52, 0.94, rng());
+      const bend = spread * lerp(0.55, 1.15, rng());
+      const shade = lerp(0.85, 1.12, rng());
+      drawBlade(
+        cx, cy,
+        cx + spread * 0.22, cy - 2,
+        cx + spread * 0.55 + bend * 0.35, cy - h * 0.55,
+        cx + spread + bend * 0.5, cy - h,
+        cellW * 0.052, 0.8,
+        `rgb(${Math.round(46 * shade)},${Math.round(84 * shade)},${Math.round(38 * shade)})`,
+        `rgb(${Math.round(138 * shade)},${Math.round(178 * shade)},${Math.round(74 * shade)})`,
+      );
+    }
+  }
+
+  // ---- Cell 1: silvery dune grass with tan seed heads (wider blades, sage-blue cast)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.DUNE_GRASS);
+    for (let i = 0; i < 8; i += 1) {
+      const t = i / 7;
+      const spread = (t - 0.5) * cellW * 0.6;
+      const h = cellH * lerp(0.55, 0.92, rng());
+      drawBlade(
+        cx, cy,
+        cx + spread * 0.2, cy - 2,
+        cx + spread * 0.6, cy - h * 0.6,
+        cx + spread * 1.25, cy - h,
+        cellW * 0.07, 1.1,
+        'rgb(96,124,88)',
+        'rgb(176,196,142)',
+      );
+      if (i % 3 === 1) {
+        drawBlade(cx, cy, cx + spread * 0.5, cy - 2, cx + spread * 0.9, cy - h * 0.8, cx + spread * 1.1, cy - h, cellW * 0.045, 0.9, 'rgb(140,140,96)', 'rgb(196,186,132)');
+        drawSeedHead(cx, cy, spread * 1.1, -h, cellH * 0.2, 'rgb(206,192,138)');
+      }
+    }
+  }
+
+  // ---- Cell 2: broadleaf shrub sprig (stem + veined oval leaves)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.BROADLEAF_SPRIG);
+    ctx.strokeStyle = 'rgb(78,64,42)';
+    ctx.lineWidth = cellW * 0.05;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.quadraticCurveTo(cx + cellW * 0.06, cy - cellH * 0.42, cx - cellW * 0.04, cy - cellH * 0.72);
+    ctx.stroke();
+    const leaves = [
+      [-cellW * 0.26, -cellH * 0.30, -58],
+      [cellW * 0.24, -cellH * 0.36, 54],
+      [-cellW * 0.30, -cellH * 0.52, -64],
+      [cellW * 0.28, -cellH * 0.56, 62],
+      [-cellW * 0.16, -cellH * 0.72, -48],
+      [cellW * 0.15, -cellH * 0.76, 45],
+      [0, -cellH * 0.88, -4],
+    ];
+    for (const [lx, ly, ang] of leaves) {
+      const tone = lerp(0.82, 1.16, rng());
+      drawOvalLeaf(cx, cy, lx, ly, cellH * lerp(0.2, 0.3, rng()), cellW * lerp(0.16, 0.22, rng()), ang,
+        `rgb(${Math.round(42 * tone)},${Math.round(92 * tone)},${Math.round(40 * tone)})`,
+        `rgb(${Math.round(96 * tone)},${Math.round(150 * tone)},${Math.round(62 * tone)})`,
+        'rgba(24,52,22,0.7)');
+    }
+  }
+
+  // ---- Cell 3: fern frond (arched rachis with paired tapered pinnae)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.FERN_FROND);
+    const rachisSegs = 9;
+    const rachis = [];
+    for (let i = 0; i <= rachisSegs; i += 1) {
+      const t = i / rachisSegs;
+      const px = cx + (t - 0.5) * cellW * 0.72 + Math.sin(t * 2.6) * cellW * 0.1;
+      const py = cy - Math.sin(t * Math.PI * 0.82) * cellH * 0.85;
+      rachis.push([px, py]);
+    }
+    ctx.strokeStyle = 'rgb(64,96,48)';
+    ctx.lineWidth = cellW * 0.035;
+    ctx.beginPath();
+    ctx.moveTo(rachis[0][0], rachis[0][1]);
+    for (const [px, py] of rachis) ctx.lineTo(px, py);
+    ctx.stroke();
+    for (let i = 1; i < rachisSegs; i += 1) {
+      const t = i / rachisSegs;
+      const [px, py] = rachis[i];
+      const pinLen = cellH * lerp(0.3, 0.1, t);
+      const tone = lerp(0.85, 1.1, rng());
+      for (const side of [-1, 1]) {
+        drawBlade(cx, cy,
+          px, py,
+          px + side * pinLen * 0.5, py - pinLen * 0.28,
+          px + side * pinLen * 0.85, py + pinLen * 0.24,
+          cellW * 0.055, 0.8,
+          `rgb(${Math.round(52 * tone)},${Math.round(104 * tone)},${Math.round(46 * tone)})`,
+          `rgb(${Math.round(120 * tone)},${Math.round(170 * tone)},${Math.round(80 * tone)})`,
+        );
+      }
+    }
+  }
+
+  // ---- Cell 4: coral hibiscus (5 petals + stamen column)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.HIBISCUS);
+    drawFlower(cx, cy - cellH * 0.55, 5, cellH * 0.44, '#d85546', '#f0825e', '#f7d9a0', 0.35);
+    ctx.strokeStyle = '#f7d9a0';
+    ctx.lineWidth = cellW * 0.03;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + cellW * 0.16, cy - cellH * 0.75);
+    ctx.stroke();
+  }
+
+  // ---- Cell 5: cream plumeria (pinwheel petals, yellow throat)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.PLUMERIA);
+    drawFlower(cx, cy - cellH * 0.55, 5, cellH * 0.42, '#f4ecd8', '#fbf7ea', '#e8b84c', -0.3);
+  }
+
+  // ---- Cell 6: dry straw grass (pale tan blades + seed spikes, 5-10% of cards)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.DRY_GRASS);
+    for (let i = 0; i < 9; i += 1) {
+      const t = i / 8;
+      const spread = (t - 0.5) * cellW * 0.6;
+      const h = cellH * lerp(0.5, 0.9, rng());
+      const dry = lerp(0.86, 1.08, rng());
+      drawBlade(cx, cy,
+        cx + spread * 0.2, cy - 2,
+        cx + spread * 0.7, cy - h * 0.55,
+        cx + spread * 1.4, cy - h,
+        cellW * 0.045, 0.7,
+        `rgb(${Math.round(158 * dry)},${Math.round(142 * dry)},${Math.round(88 * dry)})`,
+        `rgb(${Math.round(212 * dry)},${Math.round(198 * dry)},${Math.round(140 * dry)})`,
+      );
+      if (i % 4 === 2) drawSeedHead(cx, cy, spread * 1.35, -h, cellH * 0.18, 'rgb(216,200,150)');
+    }
+  }
+
+  // ---- Cell 7: coastal ground-cover sprig (three short palm-like pinnate leaflets)
+  {
+    const { x: cx, y: cy } = cellRect(LEAF_CARD_CELLS.GROUND_COVER);
+    for (let f = 0; f < 3; f += 1) {
+      const a = (f - 1) * 0.85;
+      const tipX = cx + Math.sin(a) * cellW * 0.4;
+      const tipY = cy - cellH * (0.62 + f * 0.08) * (1 - Math.abs(a) * 0.12);
+      ctx.strokeStyle = 'rgb(88,110,58)';
+      ctx.lineWidth = cellW * 0.04;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.quadraticCurveTo(cx + Math.sin(a) * cellW * 0.16, cy - cellH * 0.4, tipX, tipY);
+      ctx.stroke();
+      const pairs = 5;
+      for (let i = 1; i <= pairs; i += 1) {
+        const t = i / (pairs + 1);
+        const px = cx + (tipX - cx) * t;
+        const py = cy + (tipY - cy) * t - Math.sin(t * Math.PI) * cellH * 0.08;
+        const pinLen = cellW * lerp(0.24, 0.14, t);
+        const tone = lerp(0.88, 1.12, rng());
+        for (const side of [-1, 1]) {
+          drawBlade(cx, cy, px, py, px + side * pinLen * 0.6, py - pinLen * 0.3, px + side * pinLen, py + pinLen * 0.1,
+            cellW * 0.05, 0.7,
+            `rgb(${Math.round(60 * tone)},${Math.round(112 * tone)},${Math.round(50 * tone)})`,
+            `rgb(${Math.round(132 * tone)},${Math.round(180 * tone)},${Math.round(88 * tone)})`);
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // Atlas: flipY off so cell rows map directly to canvas rows (v = y/height),
+  // and clamp so card UVs can never bleed across cells. Mipmaps reduce shimmer.
+  tex.flipY = false;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Generates subtle coastal woven canvas striped awning texture (zero external image).
  */
 function createAwningTexture(size = 128) {
@@ -478,6 +796,8 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
   const awning = createAwningTexture(256);
   const fishingNet = createFishingNetTexture(256);
   const mistSprite = createSoftMistTexture(96);
+  const leafCardSize = quality?.tier === 'high' ? 1024 : 512;
+  const leafCards = createLeafCardAtlasTexture(leafCardSize, forge.anisotropy);
 
   if (forge.anisotropy > 1) {
     palmBark.map.anisotropy = forge.anisotropy;
@@ -492,6 +812,7 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
     awning.dispose();
     fishingNet.dispose();
     mistSprite.dispose();
+    leafCards.dispose();
   }
 
   return {
@@ -509,6 +830,7 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
     awning,
     fishingNet,
     mistSprite,
+    leafCards,
     getForgeStatus: () => ({
       ...forge.getStatus(),
       // Include the remaining Canvas/procedural textures in total GPU estimate where known
@@ -516,10 +838,257 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
         (palmBark.map.image?.width || 0) * (palmBark.map.image?.height || 0) * 4 +
         (palmBark.normalMap.image?.width || 0) * (palmBark.normalMap.image?.height || 0) * 4 +
         256 * 256 * 4 * 2 +
-        96 * 96 * 4,
+        96 * 96 * 4 +
+        leafCards.image?.width * leafCards.image?.height * 4 || 0,
     }),
     dispose,
   };
+}
+
+/**
+ * M2-2 ocean A-batch ②: tileable water tangent-space normal texture.
+ *
+ * Periodic heightfield built from `components` integer-wavenumber sinusoids
+ * (mx, mz ∈ [-7,7]) so the tile wraps seamlessly in both axes; converted to a
+ * tangent-space normal map (R = -dh/dx, G = -dh/dz, B = up) with wrapped
+ * finite differences. Sampled by the ocean fragment shader as 3 rotated /
+ * dual-phase scrolled scales to break tiling.
+ */
+export function createWaterNormalTextures(size = 256, components = 22, seed = 90210) {
+  const rng = createRng(seed);
+  const waves = [];
+  const seen = new Set();
+  let guard = 0;
+  while (waves.length < components && guard < components * 60) {
+    guard += 1;
+    const mx = Math.round((rng() * 2 - 1) * 7);
+    const mz = Math.round((rng() * 2 - 1) * 7);
+    const key = `${mx},${mz}`;
+    if ((mx === 0 && mz === 0) || seen.has(key)) continue;
+    seen.add(key);
+    const kNorm = Math.hypot(mx, mz);
+    waves.push({ mx, mz, amp: Math.pow(kNorm, -0.62) * (0.65 + rng() * 0.7), phase: rng() * Math.PI * 2 });
+  }
+
+  const heights = new Float32Array(size * size);
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let h = 0;
+      for (let i = 0; i < waves.length; i += 1) {
+        const w = waves[i];
+        h += w.amp * Math.sin((Math.PI * 2 * (w.mx * x + w.mz * y)) / size + w.phase);
+      }
+      heights[y * size + x] = h;
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+  }
+  const invRange = 1 / Math.max(maxH - minH, 1e-6);
+  for (let i = 0; i < heights.length; i += 1) {
+    heights[i] = (heights[i] - minH) * invRange * 2 - 1;
+  }
+
+  const normalTex = buildNormalMapFromHeight(heights, size, 1.35);
+  const tex = new THREE.DataTexture(normalTex.image.data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * M2-2 ocean A-batch ⑤: pre-generated Voronoi bubble-cell foam texture.
+ * R=Gbubbles: thin cell-edge network, G: bubble dots, B: per-cell tone jitter,
+ * A: combined foam alpha mask used directly by the shore/bubble foam layers.
+ * Static (no bake animation); the shader scrolls/breaks it up procedurally.
+ */
+export function createFoamBubbleTexture(size = 256, cells = 14, seed = 70707) {
+  const rng = createRng(seed);
+  const points = [];
+  for (let cy = 0; cy < cells; cy += 1) {
+    for (let cx = 0; cx < cells; cx += 1) {
+      const px = (cx + 0.5 + (rng() * 2 - 1) * 0.38) / cells;
+      const py = (cy + 0.5 + (rng() * 2 - 1) * 0.38) / cells;
+      points.push({ x: px, y: py, tone: 0.7 + rng() * 0.3, dot: rng() > 0.42, dotR: (0.22 + rng() * 0.3) / cells });
+    }
+  }
+
+  const data = new Uint8Array(size * size * 4);
+  const wrap = (v) => ((v % cells) + cells) % cells;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      let f1 = Infinity;
+      let f2 = Infinity;
+      let nearest = null;
+      const cx0 = Math.floor(u * cells);
+      const cy0 = Math.floor(v * cells);
+      for (let oy = -1; oy <= 1; oy += 1) {
+        for (let ox = -1; ox <= 1; ox += 1) {
+          const cellIdx = wrap(cy0 + oy) * cells + wrap(cx0 + ox);
+          const p = points[cellIdx];
+          let dx = u - p.x;
+          let dy = v - p.y;
+          // toroidal wrap correction for points sampled across the seam
+          if (dx > 0.5) dx -= 1;
+          if (dx < -0.5) dx += 1;
+          if (dy > 0.5) dy -= 1;
+          if (dy < -0.5) dy += 1;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < f1) {
+            f2 = f1;
+            f1 = d2;
+            nearest = p;
+          } else if (d2 < f2) {
+            f2 = d2;
+          }
+        }
+      }
+      f1 = Math.sqrt(f1);
+      f2 = Math.sqrt(f2);
+      const edgeBand = f2 - f1;
+      const edge = 1 - smoothstep(0.002, 0.012, edgeBand);
+      let dot = 0;
+      if (nearest && nearest.dot) {
+        let dx = u - nearest.x;
+        let dy = v - nearest.y;
+        if (dx > 0.5) dx -= 1;
+        if (dx < -0.5) dx += 1;
+        if (dy > 0.5) dy -= 1;
+        if (dy < -0.5) dy += 1;
+        const d = Math.hypot(dx, dy);
+        dot = (1 - smoothstep(nearest.dotR * 0.55, nearest.dotR, d)) * (nearest.tone > 0.95 ? 1 : 0.55);
+      }
+      const alpha = clamp(edge * 0.48 + dot * 0.6, 0, 1);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(255 * (nearest ? nearest.tone : 1));
+      data[idx + 1] = Math.round(235 * alpha + 20);
+      data[idx + 2] = Math.round(255 * (nearest ? nearest.tone : 1));
+      data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * M2-3: tileable 4-channel cloud noise texture (plan P0-06 ② / textureForge 512²).
+ *
+ * Channels: R broad domain-warped Perlin field (cumulus bodies), G mid detail,
+ * B high-frequency erosion, A inverted Worley cells (cirrus breakup + edges).
+ * Fully periodic: lattice/toroidal wrap on every source field so the sheet
+ * tiles seamlessly while the wind field scrolls it.
+ * Returns a DataTexture; `getSharedCloudNoiseTexture` memoizes one instance so
+ * the sky dome and the ocean reflection sample the very same texture.
+ */
+export function createCloudNoiseTexture(size = 512, seed = 70411) {
+  const rng = createRng(seed);
+
+  const makeCells = (cells) => {
+    const pts = [];
+    for (let i = 0; i < cells * cells; i += 1) {
+      const cx = i % cells;
+      const cy = Math.floor(i / cells);
+      pts.push({
+        x: (cx + 0.5 + (rng() * 2 - 1) * 0.4) / cells,
+        y: (cy + 0.5 + (rng() * 2 - 1) * 0.4) / cells,
+      });
+    }
+    return pts;
+  };
+  const worleyA = makeCells(8);
+  const worleyB = makeCells(14);
+  const wrapIdx = (i, cells) => ((i % cells) + cells) % cells;
+
+  // Toroidal F1 distance to the nearest feature point (uv space).
+  const worleyF1 = (u, v, cells, pts) => {
+    const cx0 = Math.floor(u * cells);
+    const cy0 = Math.floor(v * cells);
+    let f1 = Infinity;
+    for (let oy = -1; oy <= 1; oy += 1) {
+      const row = wrapIdx(cy0 + oy, cells) * cells;
+      for (let ox = -1; ox <= 1; ox += 1) {
+        const p = pts[row + wrapIdx(cx0 + ox, cells)];
+        let dx = u - p.x;
+        let dy = v - p.y;
+        if (dx > 0.5) dx -= 1;
+        if (dx < -0.5) dx += 1;
+        if (dy > 0.5) dy -= 1;
+        if (dy < -0.5) dy += 1;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < f1) f1 = d2;
+      }
+    }
+    return Math.sqrt(f1);
+  };
+
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+
+      // R: domain-warped broad field of smooth low-frequency blobs (cumulus
+      // outlines stay rounded; texture comes from the G/B detail channels)
+      const wx = periodicNoise(u, v, 3, 3, 4.2 + (seed * 0.011) % 7);
+      const wy = periodicNoise(u + 0.31, v + 0.77, 3, 3, 9.1 + (seed * 0.017) % 5);
+      const circleBlob = (fu, fv, freq, s) => {
+        const ax2 = fu * Math.PI * 2;
+        const ay2 = fv * Math.PI * 2;
+        return fbm2D(Math.cos(ax2) * freq + Math.sin(ay2) * freq * 0.5 + s, Math.sin(ax2) * freq + Math.cos(ay2) * freq * 0.5 - s, 1);
+      };
+      const broad =
+        circleBlob(u + wx * 0.45, v + wy * 0.45, 2.3, 1.7) * 0.68 +
+        circleBlob(u, v, 4.6, 5.3) * 0.32;
+      const broad01 = broad * 0.5 + 0.5;
+      const rField = smoothstep(0.40, 0.60, broad01);
+
+      // G: mid detail (two periodic octaves, clump-scale erosion)
+      const detail01 =
+        (periodicNoise(u, v, 9, 9, 21.4) * 0.6 + periodicNoise(u, v, 19, 19, 27.8) * 0.4) * 0.5 + 0.5;
+
+      // B: high-frequency erosion from a fine Worley field
+      const erosion = clamp(worleyF1(u, v, 14, worleyB) * 16, 0, 1);
+
+      // A: inverted Worley cells (cirrus breakup)
+      const worleyInvert = 1 - clamp(worleyF1(u, v, 8, worleyA) * 6.5, 0, 1);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(255 * rField);
+      data[idx + 1] = Math.round(255 * detail01);
+      data[idx + 2] = Math.round(255 * erosion);
+      data[idx + 3] = Math.round(255 * worleyInvert);
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Memoized shared instance so sky dome & ocean reflection sample one texture. */
+let sharedCloudNoiseTex = null;
+export function getSharedCloudNoiseTexture(size = 512, seed = 70411) {
+  if (!sharedCloudNoiseTex) sharedCloudNoiseTex = createCloudNoiseTexture(size, seed);
+  return sharedCloudNoiseTex;
 }
 
 /**

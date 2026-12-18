@@ -580,6 +580,7 @@ export function createLandingPad(
     topMat = null,
     geos,
     embed = 0.75,
+    extra = null,
   },
 ) {
   const cosY = Math.cos(yaw);
@@ -637,6 +638,7 @@ export function createLandingPad(
     maxGround,
     aboveCenter: topY - centerGround,
     aboveMaxCorner: topY - maxGround,
+    ...(extra || {}),
   });
   return landingGroup;
 }
@@ -1062,4 +1064,34 @@ export function createWoodenSignpost(parent, { x, z, boards = [], mats, geos, di
   parent.add(sg);
   recordSceneProp('signpost', x, z, 0.3);
   return sg;
+}
+
+/**
+ * M2-0: short warning bollard marking a steep (non-stair) slab path registered as a slope
+ * exemption (STEEP_SLAB_EXEMPTIONS in sceneGeometry.test.mjs). A 0.85m timber post with one
+ * small "Steep!" board, grounded on the terrain, recorded as a prop for clearance assertions.
+ */
+export function createSteepPathWarning(parent, { x, z, mats, geos, disposables = null }) {
+  const groundY = getIslandHeight(x, z);
+  const g = new THREE.Group();
+  g.position.set(x, groundY, z);
+  const post = new THREE.Mesh(geos.unitBox, mats.darkWood);
+  post.scale.set(0.09, 0.85, 0.09);
+  post.position.set(0, 0.425, 0);
+  post.castShadow = true;
+  const tex = createSignboardTexture('Steep!', '');
+  const boardMat = tex
+    ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.0 })
+    : mats.plankLight;
+  if (tex) {
+    if (disposables) disposables.push(tex, boardMat);
+  }
+  const board = new THREE.Mesh(geos.unitBox, boardMat);
+  board.scale.set(0.44, 0.18, 0.05);
+  board.position.set(0, 0.72, 0.045);
+  board.castShadow = true;
+  g.add(post, board);
+  parent.add(g);
+  recordSceneProp('steep-warn', x, z, 0.3);
+  return g;
 }

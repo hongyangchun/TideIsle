@@ -8,6 +8,10 @@ import {
   normalizeHours,
 } from './data/dayNight.js';
 import { CAMERA_PRESETS } from './data/cameras.js';
+import { TIDE_CONFIG, createTideStateBuffer, getTideExtrema, getTideState } from './data/tide.js';
+import { createWindStateBuffer, getWindState } from './data/wind.js';
+import { LANDMARKS } from './data/islandMath.js';
+import { computeProximityPan } from './data/audioParams.js';
 import {
   computeEffectiveDpr,
   computeRenderPixelRatio,
@@ -126,6 +130,9 @@ function initApp() {
   let elapsedTime = 0;
   let lastFrameMs = performance.now();
   const celestialState = createCelestialStateBuffer();
+  // M2-5: tide shares the same virtual-hours clock as the day/night cycle
+  const tideState = createTideStateBuffer();
+  const windState = createWindStateBuffer();
 
   // Lightweight rolling FPS & frame-time percentile tracker (zero per-frame allocation)
   let fpsFrameCount = 0;
@@ -137,11 +144,20 @@ function initApp() {
   let lastFullFrameCalls = 0;
   let lastFullFrameTriangles = 0;
 
-  // ---- Audio Engine ----
+  // ---- Audio Engine (M2-5 3-layer procedural soundscape) ----
   let hud = null;
   const soundEngine = createSoundEngine((audioState) => {
     if (hud) hud.updateAudioUI(audioState);
   });
+  // Reused per-update input object (zero allocation in steady state)
+  const soundMixInput = {
+    dayFactor: 0.65,
+    tideLevel: 0,
+    windStrength: 1,
+    windGust: 0.4,
+    waterfallDistance: 60,
+    waterfallPan: 0,
+  };
 
   // Unlock Web Audio safely on first user gesture:
   // - Uses click / touchend / keydown (iOS Safari compatible)
@@ -183,16 +199,31 @@ function initApp() {
   hud = createHud({
     onSelectCamera: (index) => cameraRig.transitionTo(index),
     onResetCamera: () => cameraRig.resetCurrent(),
+    onMatchCameraTime: () => {
+      const preset = CAMERA_PRESETS[cameraRig.getActiveIndex()];
+      if (!preset || !Number.isFinite(preset.recommendedHour)) return;
+      isCyclePlaying = false;
+      currentHours = normalizeHours(preset.recommendedHour);
+      computeCelestialState(currentHours, celestialState);
+      getTideState(currentHours, TIDE_CONFIG, tideState);
+      hud.updateTimeUI(celestialState, isCyclePlaying);
+      hud.updateTideUI(tideState);
+      syncSoundscape();
+    },
     onTogglePlay: () => {
       isCyclePlaying = !isCyclePlaying;
       computeCelestialState(currentHours, celestialState);
+      getTideState(currentHours, TIDE_CONFIG, tideState);
       hud.updateTimeUI(celestialState, isCyclePlaying);
+      hud.updateTideUI(tideState);
     },
     onSetTime: (hours) => {
       currentHours = normalizeHours(hours);
       computeCelestialState(currentHours, celestialState);
+      getTideState(currentHours, TIDE_CONFIG, tideState);
       hud.updateTimeUI(celestialState, isCyclePlaying);
-      soundEngine.updateAtmosphere(celestialState.dayFactor);
+      hud.updateTideUI(tideState);
+      syncSoundscape();
     },
     onToggleAudio: () => {
       soundEngine.toggleMute().then((st) => {
@@ -208,9 +239,30 @@ function initApp() {
 
   // Sync initial HUD state
   computeCelestialState(currentHours, celestialState);
+  getTideState(currentHours, TIDE_CONFIG, tideState);
   hud.updateCameraUI(cameraRig.getActivePreset(), cameraRig.getActiveIndex());
   hud.updateTimeUI(celestialState, isCyclePlaying);
+  hud.updateTideUI(tideState);
   hud.updateAudioUI(soundEngine.getState());
+
+  // Push day/night, tide, shared wind field and waterfall distance/pan to the soundscape.
+  function syncSoundscape() {
+    getWindState(elapsedTime, celestialState.dayFactor, windState);
+    soundMixInput.dayFactor = celestialState.dayFactor;
+    soundMixInput.tideLevel = tideState.level;
+    soundMixInput.windStrength = windState.strength;
+    soundMixInput.windGust = windState.gust;
+    const wfx = LANDMARKS.plungePool.x;
+    const wfz = LANDMARKS.plungePool.z - 2.0;
+    const dx = wfx - camera.position.x;
+    const dy = 8.0 - camera.position.y;
+    const dz = wfz - camera.position.z;
+    const planar = Math.hypot(dx, dz);
+    soundMixInput.waterfallDistance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const e = camera.matrixWorld.elements;
+    soundMixInput.waterfallPan = computeProximityPan(dx, dz, e[0], e[2], planar);
+    soundEngine.updateSoundscape(soundMixInput);
+  }
 
   // ---- Atmosphere & Lighting Application ----
   function applyCelestialLighting(cel) {
@@ -294,23 +346,25 @@ function initApp() {
     }
 
     computeCelestialState(currentHours, celestialState);
+    getTideState(currentHours, TIDE_CONFIG, tideState);
     applyCelestialLighting(celestialState);
 
     sky.update(elapsedTime, dt, celestialState);
-    terrain.update(elapsedTime, celestialState);
-    landforms.update(elapsedTime, celestialState);
-    ocean.update(elapsedTime, celestialState);
-    props.update(elapsedTime, celestialState);
+    terrain.update(elapsedTime, celestialState, tideState.level);
+    landforms.update(elapsedTime, celestialState, tideState.level);
+    ocean.update(elapsedTime, celestialState, tideState.level);
+    props.update(elapsedTime, celestialState, tideState.level);
     cameraRig.update(dt, elapsedTime);
 
     if (celestialState.minuteBucket !== lastHudMinute) {
       lastHudMinute = celestialState.minuteBucket;
       hud.updateTimeUI(celestialState, isCyclePlaying);
+      hud.updateTideUI(tideState);
     }
 
-    if (elapsedTime - lastAudioSyncSec > 0.75) {
+    if (elapsedTime - lastAudioSyncSec > 0.2) {
       lastAudioSyncSec = elapsedTime;
-      soundEngine.updateAtmosphere(celestialState.dayFactor);
+      syncSoundscape();
     }
 
     renderer.info.reset();
@@ -365,19 +419,40 @@ function initApp() {
     setHours: (h) => {
       currentHours = normalizeHours(h);
       computeCelestialState(currentHours, celestialState);
+      getTideState(currentHours, TIDE_CONFIG, tideState);
       hud.updateTimeUI(celestialState, isCyclePlaying);
-      soundEngine.updateAtmosphere(celestialState.dayFactor);
+      hud.updateTideUI(tideState);
+      syncSoundscape();
     },
     setPlaying: (playing) => {
       isCyclePlaying = Boolean(playing);
       computeCelestialState(currentHours, celestialState);
+      getTideState(currentHours, TIDE_CONFIG, tideState);
       hud.updateTimeUI(celestialState, isCyclePlaying);
+      hud.updateTideUI(tideState);
     },
     selectCamera: (idx, immediate = false) => cameraRig.transitionTo(idx, immediate),
     getActiveCamera: () => cameraRig.getActivePreset(),
     getPresets: () => CAMERA_PRESETS,
     getAudioState: () => soundEngine.getState(),
     toggleAudio: () => soundEngine.toggleMute(),
+    getTideState: () => ({
+      hours: tideState.hours,
+      level: Number(tideState.level.toFixed(4)),
+      normalized: Number(tideState.normalized.toFixed(4)),
+      phase: Number(tideState.phase.toFixed(4)),
+      rate: Number(tideState.rate.toFixed(4)),
+      rising: tideState.rising,
+      falling: tideState.falling,
+      state: tideState.state,
+    }),
+    getTideExtrema: () => getTideExtrema(TIDE_CONFIG),
+    getTideConfig: () => ({ ...TIDE_CONFIG }),
+    getWindState: () => ({
+      angle: Number(windState.angle.toFixed(4)),
+      strength: Number(windState.strength.toFixed(4)),
+      gust: Number(windState.gust.toFixed(4)),
+    }),
     getHudDebugState: () => hud.getDebugState(),
     setInspectView: ({ position, target, fov = 45 } = {}) => {
       if (!position || !target) return false;
@@ -407,6 +482,11 @@ function initApp() {
       fpsFrameCount = 0;
       fpsWindowStart = performance.now();
       measuredFps = 0;
+    },
+    // Capture/automation affordance: restarts the render loop if the visibility gate
+    // stopped it (e.g. occluded automation window). No-op while the loop is running.
+    startRenderLoop: () => {
+      startRenderLoop();
     },
     getPerfMetrics: () => {
       if (frameHistoryCount === 0) {

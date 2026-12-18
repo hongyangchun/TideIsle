@@ -20,8 +20,8 @@ export function createProps({ textures = null } = {}) {
 
   group.add(architecture.group, ecology.group);
 
-  function update(elapsedTime, celestial) {
-    architecture.update(elapsedTime, celestial);
+  function update(elapsedTime, celestial, tideLevel = 0) {
+    architecture.update(elapsedTime, celestial, tideLevel);
     ecology.update(elapsedTime, celestial);
   }
 

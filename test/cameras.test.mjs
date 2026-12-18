@@ -5,6 +5,7 @@ import {
   computeResponsiveCameraParams,
   easeInOutCubic,
   enforceCameraClearance,
+  formatPresetHour,
   validateCameraPresets,
 } from '../src/data/cameras.js';
 import { getIslandHeight } from '../src/data/islandMath.js';
@@ -118,5 +119,37 @@ test('computeResponsiveCameraParams compensates portrait aspect (<1) with wider 
 
     const safe = enforceCameraClearance(mob.position, getIslandHeight, 2.0, 1.6);
     assert.ok(safe[1] >= getIslandHeight(safe[0], safe[2]) + 2.0 - 1e-6);
+  }
+});
+
+test('All 6 presets include valid photographic metadata (lensMm, recommendedHour, non-diorama captions)', () => {
+  for (const preset of CAMERA_PRESETS) {
+    assert.ok(Number.isFinite(preset.lensMm) && preset.lensMm >= 24 && preset.lensMm <= 50, `Invalid lensMm for ${preset.id}`);
+    assert.ok(
+      Number.isFinite(preset.recommendedHour) && preset.recommendedHour >= 0 && preset.recommendedHour < 24,
+      `Invalid recommendedHour for ${preset.id}`,
+    );
+    assert.ok(!/微缩|沙盘|Diorama/i.test(preset.description), `Legacy diorama wording in ${preset.id}`);
+    assert.ok(!/微缩|沙盘|Diorama/i.test(preset.en), `Legacy diorama wording in ${preset.id} en`);
+  }
+  assert.equal(formatPresetHour(16.83), '16:50');
+  assert.equal(formatPresetHour(6.67), '06:40');
+  assert.equal(formatPresetHour(25.5), '01:30');
+  assert.equal(formatPresetHour(Number.NaN), '--:--');
+});
+
+test('computeResponsiveCameraParams uses the mild portrait formula (narrow*14 FOV, 1.21+narrow*0.42 pull-back)', () => {
+  for (const preset of CAMERA_PRESETS) {
+    const aspect = 390 / 844;
+    const narrow = Math.min(1 - aspect, 0.65);
+    const expectedFov = Math.min(Math.max(preset.fov + narrow * 14, preset.fov), 62);
+    const expectedScale = Math.min(Math.max(1.21 + narrow * 0.42, 1.21), 1.44);
+    const mob = computeResponsiveCameraParams(preset, aspect);
+    assert.ok(Math.abs(mob.fov - expectedFov) < 1e-9, `Portrait FOV mismatch for ${preset.id}`);
+    assert.ok(Math.abs(mob.distanceScale - expectedScale) < 1e-9, `Portrait scale mismatch for ${preset.id}`);
+
+    const tablet = computeResponsiveCameraParams(preset, 768 / 1024);
+    assert.ok(tablet.fov > preset.fov && tablet.fov < mob.fov);
+    assert.ok(tablet.distanceScale > 1.21 && tablet.distanceScale < mob.distanceScale);
   }
 });
