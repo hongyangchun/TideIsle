@@ -282,6 +282,9 @@ export function getMeteorSlot(index, out = {}) {
 }
 
 const METEOR_SLOT_SCRATCH = {};
+// Reused direction scratch so the active-meteor path never allocates.
+const METEOR_START_DIR = [0, 0, 0];
+const METEOR_TRAVEL = [0, 0, 0];
 
 /**
  * Active meteor at `elapsedTime`: head/tail unit directions + fade, night-gated.
@@ -311,13 +314,15 @@ export function getMeteorState(elapsedTime, hours, nightFactor, out = createMete
   const az = METEOR_SLOT_SCRATCH.azimuth;
   const el = METEOR_SLOT_SCRATCH.elevation;
   const ce = Math.cos(el);
-  const startDir = [Math.cos(az) * ce, Math.sin(el), Math.sin(az) * ce];
+  const startDir = METEOR_START_DIR;
+  startDir[0] = Math.cos(az) * ce;
+  startDir[1] = Math.sin(el);
+  startDir[2] = Math.sin(az) * ce;
   // Tangent travel: azimuth drift plus a downward slant.
-  const travel = [
-    -Math.sin(az) + Math.cos(az) * METEOR_SLOT_SCRATCH.drift,
-    -0.35,
-    Math.cos(az) + Math.sin(az) * METEOR_SLOT_SCRATCH.drift,
-  ];
+  const travel = METEOR_TRAVEL;
+  travel[0] = -Math.sin(az) + Math.cos(az) * METEOR_SLOT_SCRATCH.drift;
+  travel[1] = -0.35;
+  travel[2] = Math.cos(az) + Math.sin(az) * METEOR_SLOT_SCRATCH.drift;
   const tl = Math.hypot(travel[0], travel[1], travel[2]) || 1;
   travel[0] /= tl;
   travel[1] /= tl;
