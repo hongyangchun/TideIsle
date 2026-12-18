@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { ISLAND_WORLD_SPAN, WAVE_COMPONENTS, bakeIslandHeightField } from '../data/islandMath.js';
-import { ATMOSPHERE_SKY_GLSL } from './atmosphereSky.js';
+import { ATMOSPHERE_SKY_GLSL, CLOUD_LAYER_GLSL } from './atmosphereSky.js';
+import { getSharedCloudNoiseTexture } from './createProceduralTextures.js';
+import { getWindState, createWindStateBuffer } from '../data/wind.js';
+import { CLOUD_CONFIG, advanceCloudOffset, createCloudOffsetState } from './cloudDrift.js';
 import { createWaterNormalTextures, createFoamBubbleTexture } from './createProceduralTextures.js';
 
 const WAVE_COUNT = WAVE_COMPONENTS.length;
@@ -132,6 +135,15 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
 
+  // M2-3 ② shared 2D cloud sheet (same module + offsets as the sky dome)
+  uniform sampler2D uCloudTex;
+  uniform vec2 uCloudOffset;
+  uniform vec2 uCirrusOffset;
+  uniform float uCloudCoverage;
+  uniform vec3 uCloudLit;
+  uniform vec3 uCloudShadow;
+  uniform float uDayFactor;
+
   uniform bool receiveShadow;
 
   varying vec3 vWorldPos;
@@ -141,6 +153,8 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   varying float vFolding;
 
   ${ATMOSPHERE_SKY_GLSL}
+
+  ${CLOUD_LAYER_GLSL}
 
   float hash12(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -301,6 +315,26 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       uSunsetFactor,
       uNightFactor
     );
+
+    // M2-3 ② mirror the same 2D cloud sheet the sky dome draws (one shared GLSL,
+    // cheaper 2-tap reflection variant)
+    vec4 cloudReflect = atmosphereCloudLayerCheap(
+      R,
+      uCloudTex,
+      uCloudOffset,
+      uCirrusOffset,
+      uCloudCoverage,
+      Lsun,
+      Lmoon,
+      uCloudLit,
+      uCloudShadow,
+      uSunGlowColor,
+      vec3(0.16, 0.21, 0.34),
+      uDayFactor,
+      uSunsetFactor,
+      uNightFactor
+    );
+    skyReflect = mix(skyReflect, cloudReflect.rgb, cloudReflect.a);
 
     vec3 color = mix(waterBody, skyReflect, clamp(fresnel, 0.0, 1.0));
 
@@ -518,6 +552,13 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uSkyHorizon: { value: new THREE.Color(0.95, 0.65, 0.45) },
     uFogColor: { value: new THREE.Color(0.75, 0.6, 0.5) },
     uFogDensity: { value: 0.0017 },
+    uCloudTex: { value: getSharedCloudNoiseTexture() },
+    uCloudOffset: { value: new THREE.Vector2(0, 0) },
+    uCirrusOffset: { value: new THREE.Vector2(0, 0) },
+    uCloudCoverage: { value: CLOUD_CONFIG.coverage },
+    uCloudLit: { value: new THREE.Color(0.98, 0.84, 0.68) },
+    uCloudShadow: { value: new THREE.Color(0.42, 0.48, 0.58) },
+    uDayFactor: { value: 1.0 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -536,10 +577,27 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
   mesh.renderOrder = 1;
   mesh.receiveShadow = true;
 
+  // M2-3 ② cloud-sheet drift for the reflection — same wind field & config as
+  // the sky dome so both layers ride the same wind.
+  const cloudWindState = createWindStateBuffer();
+  const cloudOffsetState = createCloudOffsetState();
+  const cirrusOffsetState = createCloudOffsetState();
+  const cirrusSpeedScale = CLOUD_CONFIG.cirrusSpeed / CLOUD_CONFIG.driftSpeed;
+  let lastCloudTime = -1;
+
   function update(elapsedTime, celestial) {
     uniforms.uTime.value = elapsedTime;
     uniforms.uSunDir.value.set(celestial.sunDir[0], celestial.sunDir[1], celestial.sunDir[2]);
     uniforms.uMoonDir.value.set(celestial.moonDir[0], celestial.moonDir[1], celestial.moonDir[2]);
+
+    const dt = lastCloudTime >= 0 ? Math.min(Math.max(elapsedTime - lastCloudTime, 0), 0.1) : 0;
+    lastCloudTime = elapsedTime;
+    getWindState(elapsedTime, celestial.dayFactor, cloudWindState);
+    advanceCloudOffset(cloudOffsetState, cloudWindState, dt, cloudOffsetState);
+    advanceCloudOffset(cirrusOffsetState, cloudWindState, dt, cirrusOffsetState, cirrusSpeedScale);
+    uniforms.uCloudOffset.value.set(cloudOffsetState.x, cloudOffsetState.y);
+    uniforms.uCirrusOffset.value.set(cirrusOffsetState.x, cirrusOffsetState.y);
+    uniforms.uDayFactor.value = celestial.dayFactor;
 
     const p = celestial.palette;
     uniforms.uSunColor.value.setRGB(p.sunLight[0], p.sunLight[1], p.sunLight[2], THREE.SRGBColorSpace);
@@ -558,6 +616,8 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uniforms.uSkyHorizon.value.setRGB(p.skyHorizon[0], p.skyHorizon[1], p.skyHorizon[2], THREE.SRGBColorSpace);
     uniforms.uFogColor.value.setRGB(p.fog[0], p.fog[1], p.fog[2], THREE.SRGBColorSpace);
     uniforms.uFogDensity.value = celestial.fogDensity;
+    uniforms.uCloudLit.value.setRGB(p.cloudTop[0], p.cloudTop[1], p.cloudTop[2], THREE.SRGBColorSpace);
+    uniforms.uCloudShadow.value.setRGB(p.cloudBottom[0], p.cloudBottom[1], p.cloudBottom[2], THREE.SRGBColorSpace);
   }
 
   return {

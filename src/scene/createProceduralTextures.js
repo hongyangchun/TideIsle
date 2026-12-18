@@ -985,6 +985,113 @@ export function createFoamBubbleTexture(size = 256, cells = 14, seed = 70707) {
 }
 
 /**
+ * M2-3: tileable 4-channel cloud noise texture (plan P0-06 ② / textureForge 512²).
+ *
+ * Channels: R broad domain-warped Perlin field (cumulus bodies), G mid detail,
+ * B high-frequency erosion, A inverted Worley cells (cirrus breakup + edges).
+ * Fully periodic: lattice/toroidal wrap on every source field so the sheet
+ * tiles seamlessly while the wind field scrolls it.
+ * Returns a DataTexture; `getSharedCloudNoiseTexture` memoizes one instance so
+ * the sky dome and the ocean reflection sample the very same texture.
+ */
+export function createCloudNoiseTexture(size = 512, seed = 70411) {
+  const rng = createRng(seed);
+
+  const makeCells = (cells) => {
+    const pts = [];
+    for (let i = 0; i < cells * cells; i += 1) {
+      const cx = i % cells;
+      const cy = Math.floor(i / cells);
+      pts.push({
+        x: (cx + 0.5 + (rng() * 2 - 1) * 0.4) / cells,
+        y: (cy + 0.5 + (rng() * 2 - 1) * 0.4) / cells,
+      });
+    }
+    return pts;
+  };
+  const worleyA = makeCells(8);
+  const worleyB = makeCells(14);
+  const wrapIdx = (i, cells) => ((i % cells) + cells) % cells;
+
+  // Toroidal F1 distance to the nearest feature point (uv space).
+  const worleyF1 = (u, v, cells, pts) => {
+    const cx0 = Math.floor(u * cells);
+    const cy0 = Math.floor(v * cells);
+    let f1 = Infinity;
+    for (let oy = -1; oy <= 1; oy += 1) {
+      const row = wrapIdx(cy0 + oy, cells) * cells;
+      for (let ox = -1; ox <= 1; ox += 1) {
+        const p = pts[row + wrapIdx(cx0 + ox, cells)];
+        let dx = u - p.x;
+        let dy = v - p.y;
+        if (dx > 0.5) dx -= 1;
+        if (dx < -0.5) dx += 1;
+        if (dy > 0.5) dy -= 1;
+        if (dy < -0.5) dy += 1;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < f1) f1 = d2;
+      }
+    }
+    return Math.sqrt(f1);
+  };
+
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+
+      // R: domain-warped broad field of smooth low-frequency blobs (cumulus
+      // outlines stay rounded; texture comes from the G/B detail channels)
+      const wx = periodicNoise(u, v, 3, 3, 4.2 + (seed * 0.011) % 7);
+      const wy = periodicNoise(u + 0.31, v + 0.77, 3, 3, 9.1 + (seed * 0.017) % 5);
+      const circleBlob = (fu, fv, freq, s) => {
+        const ax2 = fu * Math.PI * 2;
+        const ay2 = fv * Math.PI * 2;
+        return fbm2D(Math.cos(ax2) * freq + Math.sin(ay2) * freq * 0.5 + s, Math.sin(ax2) * freq + Math.cos(ay2) * freq * 0.5 - s, 1);
+      };
+      const broad =
+        circleBlob(u + wx * 0.45, v + wy * 0.45, 2.3, 1.7) * 0.68 +
+        circleBlob(u, v, 4.6, 5.3) * 0.32;
+      const broad01 = broad * 0.5 + 0.5;
+      const rField = smoothstep(0.40, 0.60, broad01);
+
+      // G: mid detail (two periodic octaves, clump-scale erosion)
+      const detail01 =
+        (periodicNoise(u, v, 9, 9, 21.4) * 0.6 + periodicNoise(u, v, 19, 19, 27.8) * 0.4) * 0.5 + 0.5;
+
+      // B: high-frequency erosion from a fine Worley field
+      const erosion = clamp(worleyF1(u, v, 14, worleyB) * 16, 0, 1);
+
+      // A: inverted Worley cells (cirrus breakup)
+      const worleyInvert = 1 - clamp(worleyF1(u, v, 8, worleyA) * 6.5, 0, 1);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(255 * rField);
+      data[idx + 1] = Math.round(255 * detail01);
+      data[idx + 2] = Math.round(255 * erosion);
+      data[idx + 3] = Math.round(255 * worleyInvert);
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Memoized shared instance so sky dome & ocean reflection sample one texture. */
+let sharedCloudNoiseTex = null;
+export function getSharedCloudNoiseTexture(size = 512, seed = 70411) {
+  if (!sharedCloudNoiseTex) sharedCloudNoiseTex = createCloudNoiseTexture(size, seed);
+  return sharedCloudNoiseTex;
+}
+
+/**
  * Generates a single procedural atmospheric cubemap via PMREMGenerator (zero external HDRI).
  */
 function bakeAtmosphericEnvMap(pmrem, { zenith, horizon, ground, sunColor, sunPos }) {

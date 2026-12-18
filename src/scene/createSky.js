@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { createRng, lerp } from '../data/islandMath.js';
-import { ATMOSPHERE_SKY_GLSL } from './atmosphereSky.js';
+import { getWindState, createWindStateBuffer } from '../data/wind.js';
+import { ATMOSPHERE_SKY_GLSL, CLOUD_LAYER_GLSL } from './atmosphereSky.js';
+import { CLOUD_CONFIG, advanceCloudOffset, createCloudOffsetState } from './cloudDrift.js';
+import { getSharedCloudNoiseTexture } from './createProceduralTextures.js';
+
+// Re-exported for tests & consumers: cloud drift semantics live in cloudDrift.js.
+export { CLOUD_CONFIG, advanceCloudOffset };
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
@@ -22,9 +28,18 @@ export const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uDayFactor;
   uniform float uNightFactor;
 
+  uniform sampler2D uCloudTex;
+  uniform vec2 uCloudOffset;
+  uniform vec2 uCirrusOffset;
+  uniform float uCloudCoverage;
+  uniform vec3 uCloudLit;
+  uniform vec3 uCloudShadow;
+
   varying vec3 vWorldDir;
 
   ${ATMOSPHERE_SKY_GLSL}
+
+  ${CLOUD_LAYER_GLSL}
 
   void main() {
     vec3 dir = normalize(vWorldDir);
@@ -40,7 +55,26 @@ export const SKY_FRAGMENT_SHADER = /* glsl */ `
       uNightFactor
     );
 
-    gl_FragColor = vec4(sky, 1.0);
+    // M2-3 ② shared 2D procedural cloud sheet — same module & offsets as the
+    // ocean reflection, driven by the unified wind field (cloudDrift.js).
+    vec4 clouds = atmosphereCloudLayer(
+      dir,
+      uCloudTex,
+      uCloudOffset,
+      uCirrusOffset,
+      uCloudCoverage,
+      normalize(uSunDir),
+      normalize(uMoonDir),
+      uCloudLit,
+      uCloudShadow,
+      uSunGlowColor,
+      vec3(0.16, 0.21, 0.34),
+      uDayFactor,
+      uSunsetFactor,
+      uNightFactor
+    );
+
+    gl_FragColor = vec4(mix(sky, clouds.rgb, clouds.a), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -145,222 +179,6 @@ function createStarfield() {
   return { points, uniforms, dispose: () => { geo.dispose(); mat.dispose(); } };
 }
 
-const CLOUD_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vWorldNormal;
-  varying vec3 vWorldPos;
-  varying float vLocalY;
-
-  // Compute inverse-transpose of a 3x3 matrix for accurate normals under non-uniform instance scaling
-  mat3 inverseTranspose3(mat3 m) {
-    float a00 = m[0][0], a01 = m[0][1], a02 = m[0][2];
-    float a10 = m[1][0], a11 = m[1][1], a12 = m[1][2];
-    float a20 = m[2][0], a21 = m[2][1], a22 = m[2][2];
-
-    float b01 = a22 * a11 - a12 * a21;
-    float b11 = -a22 * a10 + a12 * a20;
-    float b21 = a21 * a10 - a11 * a20;
-
-    float det = a00 * b01 + a01 * b11 + a02 * b21;
-    float invDet = 1.0 / (abs(det) > 1e-6 ? det : 1.0);
-
-    // Cofactor matrix (already transposed when written column-major)
-    return mat3(
-      b01 * invDet,
-      b11 * invDet,
-      b21 * invDet,
-      (-a22 * a01 + a02 * a21) * invDet,
-      (a22 * a00 - a02 * a20) * invDet,
-      (-a21 * a00 + a01 * a20) * invDet,
-      (a12 * a01 - a02 * a11) * invDet,
-      (-a12 * a00 + a02 * a10) * invDet,
-      (a11 * a00 - a01 * a10) * invDet
-    );
-  }
-
-  void main() {
-    vLocalY = position.y;
-    vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
-    mat3 worldMat3 = mat3(modelMatrix) * mat3(instanceMatrix);
-    vWorldNormal = normalize(inverseTranspose3(worldMat3) * normal);
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-const CLOUD_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uTopColor;
-  uniform vec3 uBottomColor;
-  uniform vec3 uRimColor;
-  uniform vec3 uSunDir;
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
-  uniform float uOpacity;
-  uniform float uSunsetFactor;
-  uniform float uWrapLimit;
-
-  varying vec3 vWorldNormal;
-  varying vec3 vWorldPos;
-  varying float vLocalY;
-
-  void main() {
-    vec3 N = normalize(vWorldNormal);
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    vec3 L = normalize(uSunDir);
-
-    // Soft wrap-lit cumulus shading: luminous sunlit domes + airy sky-tinted underside
-    float sunWrap = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-    float verticalGrad = smoothstep(-0.55, 0.72, N.y * 0.65 + vLocalY * 0.45);
-    vec3 col = mix(uBottomColor, uTopColor, clamp(verticalGrad * 0.72 + sunWrap * 0.35, 0.0, 1.0));
-
-    // Silver-gold backlit scattering rim near the sun (safe pow bases)
-    float forwardScatter = pow(max(dot(-V, L), 1e-4), 3.0);
-    float rimEdge = pow(max(1.0 - abs(dot(N, V)), 1e-4), 2.2);
-    col += uRimColor * (forwardScatter * 0.28 + rimEdge * 0.22 * (0.4 + 0.6 * uSunsetFactor));
-
-    // Soft painterly silhouette alpha feathering + smooth boundary fade before wrap-around
-    float edgeSoft = smoothstep(0.06, 0.62, abs(dot(N, V)));
-    float maxCoord = max(abs(vWorldPos.x), abs(vWorldPos.z));
-    float wrapFade = 1.0 - smoothstep(uWrapLimit - 70.0, uWrapLimit - 8.0, maxCoord);
-
-    float camDist = length(cameraPosition - vWorldPos);
-    float fogFactor = 1.0 - exp(-pow(max(camDist * uFogDensity * 0.75, 1e-4), 2.0));
-    col = mix(col, uFogColor, clamp(fogFactor * 0.85, 0.0, 0.85));
-
-    float alpha = edgeSoft * wrapFade * uOpacity * (1.0 - fogFactor * 0.35);
-    if (alpha < 0.02) discard;
-    gl_FragColor = vec4(col, alpha);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-  }
-`;
-
-/**
- * Creates painterly, softly backlit multi-turret cumulus cloud clusters with smooth wrap fade.
- */
-function createClouds() {
-  const rng = createRng(7731);
-  const clusterCount = 15;
-  const puffsPerCluster = 11;
-  const totalPuffs = clusterCount * puffsPerCluster;
-  const wrapLimit = 285;
-
-  const geo = new THREE.SphereGeometry(1, 16, 12);
-  const pAttr = geo.attributes.position;
-  for (let i = 0; i < pAttr.count; i += 1) {
-    const vx = pAttr.getX(i);
-    const vy = pAttr.getY(i);
-    const vz = pAttr.getZ(i);
-    const bumpy =
-      1.0 +
-      0.08 * Math.sin(vx * 3.0 + vz * 2.1) +
-      0.06 * Math.cos(vy * 3.4 - vx * 2.2);
-    const flatBottomY = vy < 0 ? vy * 0.58 : vy * 0.94;
-    pAttr.setXYZ(i, vx * bumpy, flatBottomY * bumpy, vz * bumpy);
-  }
-  geo.computeVertexNormals();
-
-  const uniforms = {
-    uTopColor: { value: new THREE.Color('#fff5e6') },
-    uBottomColor: { value: new THREE.Color('#7c7696') },
-    uRimColor: { value: new THREE.Color('#ffdba4') },
-    uSunDir: { value: new THREE.Vector3(0.5, 0.3, 0.5) },
-    uFogColor: { value: new THREE.Color('#c8a8a2') },
-    uFogDensity: { value: 0.0016 },
-    uOpacity: { value: 0.82 },
-    uSunsetFactor: { value: 0.5 },
-    uWrapLimit: { value: wrapLimit },
-  };
-
-  const mat = new THREE.ShaderMaterial({
-    vertexShader: CLOUD_VERTEX_SHADER,
-    fragmentShader: CLOUD_FRAGMENT_SHADER,
-    uniforms,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.FrontSide,
-  });
-
-  const instanced = new THREE.InstancedMesh(geo, mat, totalPuffs);
-  instanced.name = 'DriftingClouds';
-  instanced.renderOrder = 1;
-  instanced.frustumCulled = false;
-
-  const clusters = [];
-  for (let c = 0; c < clusterCount; c += 1) {
-    const angle = (c / clusterCount) * Math.PI * 2 + rng() * 0.35;
-    const dist = lerp(95, 240, rng());
-    const baseY = lerp(54, 82, rng());
-    const speed = lerp(0.9, 2.0, rng());
-    const puffs = [];
-
-    for (let p = 0; p < puffsPerCluster; p += 1) {
-      const isCrown = p >= 7;
-      const spreadX = isCrown
-        ? (rng() - 0.5) * 14
-        : (p - 3) * lerp(3.4, 4.8, rng()) + (rng() - 0.5) * 2.4;
-      const spreadZ = (rng() - 0.5) * (isCrown ? 7.5 : 10.5);
-      const spreadY = isCrown ? lerp(2.2, 4.8, rng()) : lerp(-0.4, 1.4, rng());
-      const radius = isCrown ? lerp(4.2, 6.8, rng()) : lerp(4.8, 8.2, rng());
-      puffs.push({
-        ox: spreadX,
-        oy: spreadY,
-        oz: spreadZ,
-        sx: radius * lerp(0.95, 1.35, rng()),
-        sy: radius * lerp(0.55, 0.82, rng()),
-        sz: radius * lerp(0.88, 1.25, rng()),
-        rotY: rng() * Math.PI * 2,
-      });
-    }
-
-    clusters.push({
-      x: Math.cos(angle) * dist,
-      y: baseY,
-      z: Math.sin(angle) * dist,
-      speed,
-      puffs,
-    });
-  }
-
-  const dummy = new THREE.Object3D();
-
-  function update(dt, celestial) {
-    let idx = 0;
-
-    for (let c = 0; c < clusters.length; c += 1) {
-      const cl = clusters[c];
-      cl.x += cl.speed * dt;
-      cl.z += cl.speed * 0.2 * dt;
-      if (cl.x > wrapLimit) cl.x = -wrapLimit;
-      if (cl.z > wrapLimit) cl.z = -wrapLimit;
-
-      for (let p = 0; p < cl.puffs.length; p += 1) {
-        const pf = cl.puffs[p];
-        dummy.position.set(cl.x + pf.ox, cl.y + pf.oy, cl.z + pf.oz);
-        dummy.rotation.set(0, pf.rotY, 0);
-        dummy.scale.set(pf.sx, pf.sy, pf.sz);
-        dummy.updateMatrix();
-        instanced.setMatrixAt(idx, dummy.matrix);
-        idx += 1;
-      }
-    }
-    instanced.instanceMatrix.needsUpdate = true;
-
-    const pal = celestial.palette;
-    uniforms.uTopColor.value.setRGB(pal.cloudTop[0], pal.cloudTop[1], pal.cloudTop[2], THREE.SRGBColorSpace);
-    uniforms.uBottomColor.value.setRGB(pal.cloudBottom[0], pal.cloudBottom[1], pal.cloudBottom[2], THREE.SRGBColorSpace);
-    uniforms.uRimColor.value.setRGB(pal.sunGlow[0], pal.sunGlow[1], pal.sunGlow[2], THREE.SRGBColorSpace);
-    uniforms.uFogColor.value.setRGB(pal.fog[0], pal.fog[1], pal.fog[2], THREE.SRGBColorSpace);
-    uniforms.uFogDensity.value = celestial.fogDensity;
-    uniforms.uSunsetFactor.value = celestial.sunsetFactor;
-    uniforms.uOpacity.value = lerp(0.42, 0.86, celestial.dayFactor * 0.72 + celestial.sunsetFactor * 0.28);
-
-    const lightDir = celestial.useMoonShadow ? celestial.moonDir : celestial.sunDir;
-    uniforms.uSunDir.value.set(lightDir[0], lightDir[1], lightDir[2]);
-  }
-
-  return { mesh: instanced, update, dispose: () => { instanced.dispose(); geo.dispose(); mat.dispose(); } };
-}
-
 export function createSky() {
   const group = new THREE.Group();
   group.name = 'SkySystem';
@@ -376,6 +194,13 @@ export function createSky() {
     uSunsetFactor: { value: 0.5 },
     uDayFactor: { value: 0.5 },
     uNightFactor: { value: 0.0 },
+    // M2-3 ② shared 2D cloud sheet (single projected layer, zero extra draw calls)
+    uCloudTex: { value: getSharedCloudNoiseTexture() },
+    uCloudOffset: { value: new THREE.Vector2(0, 0) },
+    uCirrusOffset: { value: new THREE.Vector2(0, 0) },
+    uCloudCoverage: { value: CLOUD_CONFIG.coverage },
+    uCloudLit: { value: new THREE.Color(0.98, 0.84, 0.68) },
+    uCloudShadow: { value: new THREE.Color(0.42, 0.48, 0.58) },
   };
 
   const domeMat = new THREE.ShaderMaterial({
@@ -395,8 +220,11 @@ export function createSky() {
   const stars = createStarfield();
   group.add(stars.points);
 
-  const clouds = createClouds();
-  group.add(clouds.mesh);
+  // M2-3 ② cloud-sheet drift state (unified wind field; deterministic & allocation-free)
+  const windState = createWindStateBuffer();
+  const cloudOffsetState = createCloudOffsetState();
+  const cirrusOffsetState = createCloudOffsetState();
+  const cirrusSpeedScale = CLOUD_CONFIG.cirrusSpeed / CLOUD_CONFIG.driftSpeed;
 
   function update(elapsedTime, dt, celestial) {
     const p = celestial.palette;
@@ -410,11 +238,20 @@ export function createSky() {
     uniforms.uDayFactor.value = celestial.dayFactor;
     uniforms.uNightFactor.value = celestial.nightFactor;
 
+    // Cloud drift follows the world wind (sea breeze by day, land breeze at
+    // night); cirrus rides the same bearing slightly faster.
+    getWindState(elapsedTime, celestial.dayFactor, windState);
+    advanceCloudOffset(cloudOffsetState, windState, dt, cloudOffsetState);
+    advanceCloudOffset(cirrusOffsetState, windState, dt, cirrusOffsetState, cirrusSpeedScale);
+    uniforms.uCloudOffset.value.set(cloudOffsetState.x, cloudOffsetState.y);
+    uniforms.uCirrusOffset.value.set(cirrusOffsetState.x, cirrusOffsetState.y);
+    // Day/night cloud tinting shares the dayNight palette with the sky & fog.
+    uniforms.uCloudLit.value.setRGB(p.cloudTop[0], p.cloudTop[1], p.cloudTop[2], THREE.SRGBColorSpace);
+    uniforms.uCloudShadow.value.setRGB(p.cloudBottom[0], p.cloudBottom[1], p.cloudBottom[2], THREE.SRGBColorSpace);
+
     stars.uniforms.uTime.value = elapsedTime;
     stars.uniforms.uOpacity.value = celestial.starOpacity;
     stars.points.rotation.y = elapsedTime * 0.0025;
-
-    clouds.update(dt, celestial);
   }
 
   return {
@@ -424,7 +261,7 @@ export function createSky() {
       domeGeo.dispose();
       domeMat.dispose();
       stars.dispose();
-      clouds.dispose();
+      // shared cloud noise texture is memoized app-wide (sky + ocean) — not disposed here
     },
   };
 }
