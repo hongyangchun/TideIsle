@@ -5,9 +5,9 @@
  * existing lit materials' shaders: the fragment shader reconstructs the world
  * position, projects it up onto the cloud sheet along the sun direction and
  * samples the very same procedural cloud noise texture (and density field) the
- * sky dome draws with. The result only scales the direct-light contributions,
- * so CSM cascades, PCF/PCSS penumbrae, IBL and the volumetric beam all keep
- * working unchanged.
+ * sky dome draws with. The result scales the direct-light contributions fully
+ * and the sky/IBL fill only partially, so CSM cascades, PCF/PCSS penumbrae, IBL
+ * and the volumetric beam all keep working unchanged.
  *
  * Drift offsets are fed from createSky's cloud state, so the shadow pattern
  * moves exactly with the clouds overhead. High refreshes the uniforms every
