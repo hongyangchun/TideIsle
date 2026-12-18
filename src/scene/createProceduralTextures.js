@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, createRng, fbm2D, lerp } from '../data/islandMath.js';
+import { clamp, createRng, fbm2D, lerp, smoothstep } from '../data/islandMath.js';
 import { createTextureForge } from './textureForge.js';
 
 /**
@@ -843,6 +843,145 @@ export function createProceduralTextureLibrary({ renderer = null, quality = null
     }),
     dispose,
   };
+}
+
+/**
+ * M2-2 ocean A-batch ②: tileable water tangent-space normal texture.
+ *
+ * Periodic heightfield built from `components` integer-wavenumber sinusoids
+ * (mx, mz ∈ [-7,7]) so the tile wraps seamlessly in both axes; converted to a
+ * tangent-space normal map (R = -dh/dx, G = -dh/dz, B = up) with wrapped
+ * finite differences. Sampled by the ocean fragment shader as 3 rotated /
+ * dual-phase scrolled scales to break tiling.
+ */
+export function createWaterNormalTextures(size = 256, components = 22, seed = 90210) {
+  const rng = createRng(seed);
+  const waves = [];
+  const seen = new Set();
+  let guard = 0;
+  while (waves.length < components && guard < components * 60) {
+    guard += 1;
+    const mx = Math.round((rng() * 2 - 1) * 7);
+    const mz = Math.round((rng() * 2 - 1) * 7);
+    const key = `${mx},${mz}`;
+    if ((mx === 0 && mz === 0) || seen.has(key)) continue;
+    seen.add(key);
+    const kNorm = Math.hypot(mx, mz);
+    waves.push({ mx, mz, amp: Math.pow(kNorm, -0.62) * (0.65 + rng() * 0.7), phase: rng() * Math.PI * 2 });
+  }
+
+  const heights = new Float32Array(size * size);
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let h = 0;
+      for (let i = 0; i < waves.length; i += 1) {
+        const w = waves[i];
+        h += w.amp * Math.sin((Math.PI * 2 * (w.mx * x + w.mz * y)) / size + w.phase);
+      }
+      heights[y * size + x] = h;
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+  }
+  const invRange = 1 / Math.max(maxH - minH, 1e-6);
+  for (let i = 0; i < heights.length; i += 1) {
+    heights[i] = (heights[i] - minH) * invRange * 2 - 1;
+  }
+
+  const normalTex = buildNormalMapFromHeight(heights, size, 1.35);
+  const tex = new THREE.DataTexture(normalTex.image.data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * M2-2 ocean A-batch ⑤: pre-generated Voronoi bubble-cell foam texture.
+ * R=Gbubbles: thin cell-edge network, G: bubble dots, B: per-cell tone jitter,
+ * A: combined foam alpha mask used directly by the shore/bubble foam layers.
+ * Static (no bake animation); the shader scrolls/breaks it up procedurally.
+ */
+export function createFoamBubbleTexture(size = 256, cells = 14, seed = 70707) {
+  const rng = createRng(seed);
+  const points = [];
+  for (let cy = 0; cy < cells; cy += 1) {
+    for (let cx = 0; cx < cells; cx += 1) {
+      const px = (cx + 0.5 + (rng() * 2 - 1) * 0.38) / cells;
+      const py = (cy + 0.5 + (rng() * 2 - 1) * 0.38) / cells;
+      points.push({ x: px, y: py, tone: 0.7 + rng() * 0.3, dot: rng() > 0.42, dotR: (0.22 + rng() * 0.3) / cells });
+    }
+  }
+
+  const data = new Uint8Array(size * size * 4);
+  const wrap = (v) => ((v % cells) + cells) % cells;
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      let f1 = Infinity;
+      let f2 = Infinity;
+      let nearest = null;
+      const cx0 = Math.floor(u * cells);
+      const cy0 = Math.floor(v * cells);
+      for (let oy = -1; oy <= 1; oy += 1) {
+        for (let ox = -1; ox <= 1; ox += 1) {
+          const cellIdx = wrap(cy0 + oy) * cells + wrap(cx0 + ox);
+          const p = points[cellIdx];
+          let dx = u - p.x;
+          let dy = v - p.y;
+          // toroidal wrap correction for points sampled across the seam
+          if (dx > 0.5) dx -= 1;
+          if (dx < -0.5) dx += 1;
+          if (dy > 0.5) dy -= 1;
+          if (dy < -0.5) dy += 1;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < f1) {
+            f2 = f1;
+            f1 = d2;
+            nearest = p;
+          } else if (d2 < f2) {
+            f2 = d2;
+          }
+        }
+      }
+      f1 = Math.sqrt(f1);
+      f2 = Math.sqrt(f2);
+      const edgeBand = f2 - f1;
+      const edge = 1 - smoothstep(0.002, 0.012, edgeBand);
+      let dot = 0;
+      if (nearest && nearest.dot) {
+        let dx = u - nearest.x;
+        let dy = v - nearest.y;
+        if (dx > 0.5) dx -= 1;
+        if (dx < -0.5) dx += 1;
+        if (dy > 0.5) dy -= 1;
+        if (dy < -0.5) dy += 1;
+        const d = Math.hypot(dx, dy);
+        dot = (1 - smoothstep(nearest.dotR * 0.55, nearest.dotR, d)) * (nearest.tone > 0.95 ? 1 : 0.55);
+      }
+      const alpha = clamp(edge * 0.72 + dot * 0.9, 0, 1);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(255 * (nearest ? nearest.tone : 1));
+      data[idx + 1] = Math.round(235 * alpha + 20);
+      data[idx + 2] = Math.round(255 * (nearest ? nearest.tone : 1));
+      data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
