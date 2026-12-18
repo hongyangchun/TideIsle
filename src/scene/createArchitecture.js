@@ -17,6 +17,7 @@ import {
   ARCH_METRICS,
   classifyPathSlope,
   computePilingMetrics,
+  planShingleGrid,
   planStairFlight,
 } from '../data/architectureMetrics.js';
 import {
@@ -50,6 +51,31 @@ import {
   resolvePadAnchoredEndpoints,
 } from './createStairs.js';
 import { createContactShadowDecals, enhanceMaterial, ensureUv1 } from './textureForge.js';
+
+/**
+ * F3 tiled roofs: a single low-poly shingle used by every roof InstancedMesh.
+ *
+ * Two triangles (the allowed 2–4 range), 1×1 nominal size: width along X,
+ * length along −Z (the downhill direction), with a slight fold across the
+ * diagonal so per-instance rotations catch the light differently instead of
+ * every shingle shading as one flat plane.
+ */
+function createRoofShingleGeometry() {
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array([
+    -0.5, 0.0, 0.0,
+    0.5, 0.0, 0.0,
+    -0.5, 0.085, -1.0,
+    0.5, 0.015, -1.0,
+  ]);
+  const uvs = new Float32Array([0.05, 0.05, 0.55, 0.05, 0.05, 0.55, 0.55, 0.55]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([0, 1, 2, 2, 1, 3]);
+  geo.computeVertexNormals();
+  geo.userData.roofShingle = true;
+  return geo;
+}
 
 /**
  * Generates a high-craft maritime red-and-white masonry plaster CanvasTexture for the lighthouse.
@@ -1060,6 +1086,7 @@ export function createArchitecture(textures, disposables, quality = null, option
     // the per-instance aNightSeed InstancedBufferAttribute without cross-bucket aliasing.
     paneBox: ensureUv1(new THREE.BoxGeometry(1, 1, 1)),
     bulbSphere: ensureUv1(new THREE.SphereGeometry(1, 8, 6)),
+    roofShingle: ensureUv1(createRoofShingleGeometry()),
   };
   geos.paneBox.userData.nightSeedExclusive = true;
   geos.bulbSphere.userData.nightSeedExclusive = true;
@@ -1331,6 +1358,136 @@ export function createArchitecture(textures, disposables, quality = null, option
   disposables.push(...Object.values(mats));
 
   const chimneyAnchors = [];
+
+  // ---- F3: instanced tiled roofs -------------------------------------------------
+  // Every shingle/ridge-cap is a Mesh sharing one 2-triangle geometry, so the final
+  // static batcher collapses the whole island into one InstancedMesh per roof material
+  // (terracotta / slate / cedar) instead of hundreds of draws.
+  const roofTileStats = {
+    totalTiles: 0,
+    totalRidgeCaps: 0,
+    perRoof: {},
+    perBuilding: {},
+    byMaterial: {},
+  };
+
+  function addTiledRoof(
+    plate,
+    {
+      building = 'unknown',
+      roof = 'main',
+      material = mats.roofTerracotta,
+      materialKey = 'terracotta',
+      tileWidth = 0.34,
+      rowPitch = 0.28,
+      tileLength = 0.42,
+      margin = 0.06,
+      ridgeCaps = true,
+      fascia = true,
+      seed = 1,
+    } = {},
+  ) {
+    if (!plate || !plate.geometry || !plate.geometry.parameters) return null;
+    const parent = plate.parent;
+    if (!parent) return null;
+    const rng = createRng(seed);
+    const params = plate.geometry.parameters;
+    const scX = Math.abs(plate.scale.x) || 1;
+    const scY = Math.abs(plate.scale.y) || 1;
+    const scZ = Math.abs(plate.scale.z) || 1;
+    const width = (params.width ?? 1) * scX;
+    const thickness = (params.height ?? 0.2) * scY;
+    const depth = (params.depth ?? 1) * scZ;
+
+    const q = plate.quaternion;
+    const localX = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const localY = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    const localZ = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    // A roof slope is tilted about exactly one local axis: the axis with the larger
+    // vertical component runs downhill, the other one runs across the eave.
+    const slopeIsX = Math.abs(localX.y) >= Math.abs(localZ.y);
+    const slopeAxis = slopeIsX ? localX : localZ;
+    const acrossAxis = (slopeIsX ? localZ : localX).clone();
+    const downhill = slopeAxis.clone().multiplyScalar(slopeAxis.y > 0 ? -1 : 1);
+    const uphill = downhill.clone().negate();
+    if (acrossAxis.clone().cross(localY).dot(uphill) < 0) acrossAxis.negate();
+    const acrossLen = slopeIsX ? depth : width;
+    const slopeLen = slopeIsX ? width : depth;
+    const grid = planShingleGrid({ acrossLen, slopeLen, tileWidth, rowPitch, tileLength, margin });
+
+    const frame = new THREE.Group();
+    frame.name = `TiledRoof-${building}-${roof}`;
+    frame.position.copy(plate.position).addScaledVector(localY, thickness * 0.5 + 0.012);
+    frame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(acrossAxis, localY, uphill));
+    parent.add(frame);
+
+    const x0 = -grid.spanAcross * 0.5;
+    const zTop = grid.spanSlope * 0.5;
+    let tiles = 0;
+    for (let row = 0; row < grid.rows; row += 1) {
+      const stagger = (row % 2) * grid.stagger * grid.stepX;
+      const z = zTop - row * grid.pitch - tileLength * 0.5;
+      for (let col = 0; col < grid.cols; col += 1) {
+        const x = x0 + (col + 0.5) * grid.stepX + stagger;
+        if (Math.abs(x) > acrossLen * 0.5 - margin * 0.25) continue;
+        const tile = new THREE.Mesh(geos.roofShingle, material);
+        tile.position.set(x, (row % 2) * 0.006, z);
+        tile.rotation.y = (rng() - 0.5) * 0.07;
+        tile.scale.set(grid.stepX * 1.06, 1, tileLength * (0.96 + rng() * 0.08));
+        tile.castShadow = true;
+        tile.receiveShadow = true;
+        frame.add(tile);
+        tiles += 1;
+      }
+    }
+
+    let caps = 0;
+    if (ridgeCaps && grid.spanAcross > 0.2) {
+      const capCount = Math.max(1, Math.round(grid.spanAcross / 0.34));
+      const capStep = grid.spanAcross / capCount;
+      for (let i = 0; i < capCount; i += 1) {
+        const cap = new THREE.Mesh(geos.roofShingle, material);
+        cap.rotation.y = Math.PI / 2;
+        cap.position.set(x0 + capStep * (i + 0.5), 0.05, zTop + 0.03);
+        cap.scale.set(0.36, 1, capStep * 1.08);
+        cap.castShadow = true;
+        cap.receiveShadow = true;
+        frame.add(cap);
+        caps += 1;
+      }
+    }
+
+    if (fascia) {
+      const eaveCenter = plate.position
+        .clone()
+        .addScaledVector(localY, thickness * 0.5)
+        .addScaledVector(downhill, slopeLen * 0.5 - margin * 0.3);
+      const yaw = Math.atan2(-acrossAxis.z, acrossAxis.x);
+      const board = new THREE.Mesh(geos.unitBox, mats.wood);
+      board.position.copy(eaveCenter).add(new THREE.Vector3(0, -0.07, 0));
+      board.rotation.y = yaw;
+      board.scale.set(acrossLen * 0.98, 0.15, 0.055);
+      board.castShadow = true;
+      parent.add(board);
+      const drip = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+      drip.position.copy(eaveCenter).add(new THREE.Vector3(0, -0.155, 0));
+      drip.rotation.y = yaw;
+      drip.scale.set(acrossLen * 0.96, 0.035, 0.09);
+      drip.castShadow = true;
+      parent.add(drip);
+    }
+
+    const key = `${building}:${roof}`;
+    roofTileStats.perRoof[key] = { building, roof, material: materialKey, tiles, ridgeCaps: caps, rows: grid.rows, cols: grid.cols };
+    const b = roofTileStats.perBuilding[building] || (roofTileStats.perBuilding[building] = { tiles: 0, ridgeCaps: 0, roofs: 0 });
+    b.tiles += tiles;
+    b.ridgeCaps += caps;
+    b.roofs += 1;
+    roofTileStats.totalTiles += tiles;
+    roofTileStats.totalRidgeCaps += caps;
+    roofTileStats.byMaterial[materialKey] = (roofTileStats.byMaterial[materialKey] || 0) + tiles + caps;
+    return roofTileStats.perRoof[key];
+  }
 
   // ============================================================================
   // 1. HERO LANDMARK: SCULPTED CLIFFSIDE LIGHTHOUSE (LANDMARKS.lighthouse)
@@ -1969,6 +2126,8 @@ export function createArchitecture(textures, disposables, quality = null, option
   ridgeCap.scale.set(0.16, 6.24, 0.16);
   ridgeCap.position.set(0, 5.2, 0);
   cottage.add(roofL, roofR, ridgeCap);
+  addTiledRoof(roofL, { building: 'keepers-cottage', roof: 'main-west', material: mats.roofTerracotta, materialKey: 'terracotta', tileWidth: 0.38, seed: 101 });
+  addTiledRoof(roofR, { building: 'keepers-cottage', roof: 'main-east', material: mats.roofTerracotta, materialKey: 'terracotta', tileWidth: 0.38, seed: 102 });
   disposables.push(roofSlopeGeo);
 
   // Cute front Gable Dormer Window on the south roof slope
@@ -1985,6 +2144,8 @@ export function createArchitecture(textures, disposables, quality = null, option
   dRoofR.position.set(0.34, 0.62, 0.04);
   dRoofR.rotation.z = -0.58;
   dormer.add(dBody, dRoofL, dRoofR);
+  addTiledRoof(dRoofL, { building: 'keepers-cottage', roof: 'dormer-west', material: mats.roofTerracotta, materialKey: 'terracotta', seed: 103, ridgeCaps: false });
+  addTiledRoof(dRoofR, { building: 'keepers-cottage', roof: 'dormer-east', material: mats.roofTerracotta, materialKey: 'terracotta', seed: 104, ridgeCaps: false });
   addDetailedWindow(dormer, { x: 0, y: 0.02, z: 0.56, w: 0.56, h: 0.54, shutters: false }, mats, geos);
   cottage.add(dormer);
 
@@ -2018,6 +2179,7 @@ export function createArchitecture(textures, disposables, quality = null, option
   porchRoof.rotation.x = 0.28;
   porchRoof.castShadow = true;
   cottage.add(porchDeck, porchRoof);
+  addTiledRoof(porchRoof, { building: 'keepers-cottage', roof: 'porch', material: mats.roofTerracotta, materialKey: 'terracotta', seed: 105, ridgeCaps: false });
 
   for (const px of [-2.12, -0.18]) {
     const pPost = new THREE.Mesh(geos.unitBox, mats.darkWood);
@@ -2369,6 +2531,8 @@ export function createArchitecture(textures, disposables, quality = null, option
   bhRidge.scale.set(0.13, 4.32, 0.13);
   bhRidge.position.set(-0.25, bhDeckY + 3.88, -0.45);
   boathouse.add(bhRoofL, bhRoofR, bhRidge);
+  addTiledRoof(bhRoofL, { building: 'boat-repair-shed', roof: 'main-west', material: mats.roofSlate, materialKey: 'slate', seed: 201 });
+  addTiledRoof(bhRoofR, { building: 'boat-repair-shed', roof: 'main-east', material: mats.roofSlate, materialKey: 'slate', seed: 202 });
   disposables.push(bhRoofGeo);
 
   // Projecting gable hoist beam + hanging tackle rope over boat door
@@ -2659,6 +2823,9 @@ export function createArchitecture(textures, disposables, quality = null, option
   annexRoof.rotation.z = -0.32;
   annexRoof.castShadow = true;
   fisherHouse.add(fhRoofL, fhRoofR, fhRidge, annexRoof);
+  addTiledRoof(fhRoofL, { building: 'fisherman-house', roof: 'main-west', material: mats.roofSlate, materialKey: 'slate', seed: 301 });
+  addTiledRoof(fhRoofR, { building: 'fisherman-house', roof: 'main-east', material: mats.roofSlate, materialKey: 'slate', seed: 302 });
+  addTiledRoof(annexRoof, { building: 'fisherman-house', roof: 'annex', material: mats.roofSlate, materialKey: 'slate', seed: 303, ridgeCaps: false });
   disposables.push(fhRoofGeo);
 
   // Stone chimney with animated rising smoke
@@ -2987,6 +3154,8 @@ export function createArchitecture(textures, disposables, quality = null, option
   chRidge.scale.set(0.14, 4.42, 0.14);
   chRidge.position.set(0, 4.76, 0);
   coveHouse.add(chRoofL, chRoofR, chRidge);
+  addTiledRoof(chRoofL, { building: 'cove-cottage', roof: 'main-west', material: mats.roofTerracotta, materialKey: 'terracotta', seed: 401 });
+  addTiledRoof(chRoofR, { building: 'cove-cottage', roof: 'main-east', material: mats.roofTerracotta, materialKey: 'terracotta', seed: 402 });
   disposables.push(chRoofGeo);
 
   // Stone chimney with animated rising smoke
@@ -3296,6 +3465,8 @@ export function createArchitecture(textures, disposables, quality = null, option
   nrCanopyR.rotation.x = 0.42;
   nrCanopyR.castShadow = true;
   netRack.add(nrCanopyL, nrCanopyR);
+  addTiledRoof(nrCanopyL, { building: 'net-rack', roof: 'canopy-west', material: mats.roofCedar, materialKey: 'cedar', seed: 501, ridgeCaps: false, fascia: false });
+  addTiledRoof(nrCanopyR, { building: 'net-rack', roof: 'canopy-east', material: mats.roofCedar, materialKey: 'cedar', seed: 502, ridgeCaps: false, fascia: false });
 
   // Draped translucent fishing net curtain + colorful cork/glass floats
   const netPlaneGeo = new THREE.PlaneGeometry(1.65, 1.56, 10, 8);
@@ -5033,6 +5204,7 @@ export function createArchitecture(textures, disposables, quality = null, option
   if (warmGlowDecals) group.add(warmGlowDecals.inst);
 
   // Batch repeated static architectural meshes into InstancedMeshes for low draw-call count
+  group.userData.roofTileStats = roofTileStats;
   batchStaticArchitectureMeshes(group, disposables);
 
   // ---- Per-Frame Update ----
