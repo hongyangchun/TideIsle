@@ -3835,6 +3835,28 @@ export function createArchitecture(textures, disposables) {
     recordSceneStructureFromMesh(`jetty-plank-${i}`, p, { category: 'jetty-timber' });
   }
 
+  // M2-0 (P2-3'): threshold board closing the jetty-head-landing pad <-> first deck plank seam.
+  // Measured at the walk line (jet-lx ~0.43): the pad cap's north edge sits at jet-local z ~1.59
+  // while the first plank's south edge is at z ~1.83 — a 0.24m wide, 0.09-0.14m deep notch with the
+  // stringer top (1.32) at its bottom. A rigid pad move is impossible (the pad is yawed ~54 deg to
+  // the deck: any slide either rotates the connector flight out of the T6 deck-width rule or pierces
+  // the planks), so the seam is closed with one deck-aligned timber board: south edge under the pad
+  // cap lip (top 1.41 < cap top 1.46, embed hidden inside the stone), north edge 0.025m short of and
+  // parallel to plank-4's south edge (same jitter yaw), top flush with the plank top, bottom resting
+  // on stringers 0 / +0.98. Registered as a structure so T1 reconciles the record with the mesh.
+  {
+    const plank4Rec = getSceneGeometryLog().structures.find((st) => st.name === 'jetty-plank-4');
+    const boardLocalYaw = plank4Rec ? plank4Rec.yaw - jYaw : 0;
+    const board = new THREE.Mesh(geos.unitBox, mats.plankLight);
+    board.scale.set(1.15, 0.1, 0.46);
+    board.position.set(0.475, 1.36, 1.58);
+    board.rotation.y = boardLocalYaw;
+    board.castShadow = true;
+    board.receiveShadow = true;
+    jetty.add(board);
+    recordSceneStructureFromMesh('jetty-head-threshold-board', board, { category: 'jetty-timber' });
+  }
+
   // West-side 0.12m timber toe curb along mooring edge (leaves clear gap at boarding ladder z = jLen - 3.2);
   // the long run starts at the bay end (round-4 A2) so it never crosses the bay steps.
   const westCurbALen = jLen - 4.4 - (bayEndZ - 0.15);

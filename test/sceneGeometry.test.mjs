@@ -972,7 +972,7 @@ const T1_EXEMPTIONS = new Map([
   ['jetty-deck', 'design envelope incl. the plankless root bay (record carries bayEndZ for T6); plank/stringer/piling/curb components reconcile individually'],
 ]);
 test('T1: every structure record reconciles with a real mesh footprint (round-4 B)', () => {
-  assert.equal(structures.length, 86, `expected exactly 86 structure records, got ${structures.length}`);
+  assert.equal(structures.length, 87, `expected exactly 87 structure records, got ${structures.length}`);
   for (const name of [
     'cottage-retaining-north', 'cottage-retaining-west',
     'westlookout-curb-rear', 'westlookout-footing',
@@ -1169,6 +1169,82 @@ test('jetty-connected flights fit deck width per step, never under planks, and c
         );
       }
     }
+  }
+});
+
+// M2-0 (P2-3'): the jetty-head-landing pad <-> first deck plank seam on the walk line must stay
+// closed by the threshold board. Measured baseline (M2-0): pad cap north edge at walk line
+// jet-lx ~0.43 sits at jz ~1.59, first plank south edge jz ~1.83 (0.24m notch, stringer top 1.32
+// at its bottom). The board butts plank-4 (0.025m uniform gap, parallel jitter yaw), tucks under
+// the pad cap lip across the whole walk funnel (jet-lx 0.10..0.75), tops out flush with the plank
+// (1.41), and rests on stringers 0 / +0.98.
+test('jetty-head threshold board closes the pad<->plank seam on the walk line (M2-0 P2-3)', () => {
+  const deck = structures.find((st) => st.name === 'jetty-deck');
+  const pad = pads.find((p) => p.name === 'jetty-head-landing');
+  const board = structures.find((st) => st.name === 'jetty-head-threshold-board');
+  const plank4 = structures.find((st) => st.name === 'jetty-plank-4');
+  const str0 = structures.find((st) => st.name === 'jetty-stringer-0');
+  const strE = structures.find((st) => st.name === 'jetty-stringer-0.98');
+  assert.ok(deck && pad && board && plank4 && str0 && strE, 'missing deck/pad/board/plank-4/stringer records');
+  assert.equal(board.category, 'jetty-timber', 'threshold board must be registered as jetty timber');
+
+  const jLen = deck.depth;
+  const c = Math.cos(deck.yaw);
+  const s = Math.sin(deck.yaw);
+  const toJet = (x, z) => {
+    const dx = x - deck.x;
+    const dz = z - deck.z;
+    return { lx: dx * c - dz * s, jz: dx * s + dz * c + jLen / 2 };
+  };
+  const bj = toJet(board.x, board.z);
+  const p4j = toJet(plank4.x, plank4.z);
+  const boardYawL = board.yaw - deck.yaw;
+  const plankYawL = plank4.yaw - deck.yaw;
+  // Board must be deck-aligned (parallel to the planks) so the butt gap stays uniform.
+  assert.ok(Math.abs(boardYawL - plankYawL) <= 0.005, `board local yaw ${boardYawL.toFixed(4)} must match plank-4 ${plankYawL.toFixed(4)}`);
+  const boardS = (lx) => bj.jz - board.depth / 2 / Math.cos(boardYawL) + (lx - bj.lx) * Math.tan(boardYawL);
+  const boardN = (lx) => bj.jz + board.depth / 2 / Math.cos(boardYawL) + (lx - bj.lx) * Math.tan(boardYawL);
+  const plankS = (lx) => p4j.jz - plank4.depth / 2 + (lx - p4j.lx) * Math.tan(plankYawL);
+  // (i) Butt to the first plank: no piercing, uniform hairline gap on the board's whole span.
+  for (const lx of [bj.lx - board.width / 2 + 0.02, bj.lx, bj.lx + board.width / 2 - 0.02]) {
+    const gap = plankS(lx) - boardN(lx);
+    assert.ok(gap >= -0.005 && gap <= 0.04, `board->plank gap at lx ${lx.toFixed(2)} is ${gap.toFixed(3)}m (want 0..0.04 butt)`);
+  }
+  // (ii) Pad cap north boundary must reach the board's south edge across the walk funnel
+  // (butt or tuck-under; no exposed-stringer gap on the walking line).
+  const pc = Math.cos(pad.yaw);
+  const ps = Math.sin(pad.yaw);
+  const capCorners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+    const wx = pad.x + (i * pad.width / 2 + 0.04 * i) * pc + (j * pad.depth / 2 + 0.04 * j) * ps;
+    const wz = pad.z - (i * pad.width / 2 + 0.04 * i) * ps + (j * pad.depth / 2 + 0.04 * j) * pc;
+    return toJet(wx, wz);
+  });
+  const padNorthAt = (lx) => {
+    let best = -Infinity;
+    for (let e = 0; e < 4; e += 1) {
+      const A = capCorners[e];
+      const B = capCorners[(e + 1) % 4];
+      const dx = B.lx - A.lx;
+      if (Math.abs(dx) < 1e-9) continue;
+      const t = (lx - A.lx) / dx;
+      if (t < -1e-9 || t > 1 + 1e-9) continue;
+      best = Math.max(best, A.jz + t * (B.jz - A.jz));
+    }
+    return best;
+  };
+  for (let lx = 0.1; lx <= 0.751; lx += 0.05) {
+    const gap = boardS(lx) - padNorthAt(lx);
+    assert.ok(gap <= 0.03, `pad->board gap at lx ${lx.toFixed(2)} is ${gap.toFixed(3)}m (walk-line seam must stay closed)`);
+  }
+  // (iii) Surface steps: board top flush with the plank top and never above the pad cap top.
+  assert.ok(Math.abs(board.topY - plank4.topY) <= 0.02, `board top ${board.topY.toFixed(3)} must sit flush with plank top ${plank4.topY.toFixed(3)}`);
+  assert.ok(board.topY <= pad.topY - 0.02, `board top ${board.topY.toFixed(3)} must stay below the pad cap top ${pad.topY.toFixed(3)} (hidden tuck)`);
+  // (iv) Supported: bottom rests on the stringer tops, plan covers both stringer lines.
+  for (const str of [str0, strE]) {
+    const sj = toJet(str.x, str.z);
+    assert.ok(Math.abs(board.bottomY - str.topY) <= 0.02, `board bottom ${board.bottomY.toFixed(3)} must rest on stringer top ${str.topY.toFixed(3)}`);
+    const near = Math.abs(sj.lx - bj.lx) < board.width / 2 + str.width / 2;
+    assert.ok(near, `stringer at lx ${sj.lx.toFixed(2)} must pass under the board for support`);
   }
 });
 
