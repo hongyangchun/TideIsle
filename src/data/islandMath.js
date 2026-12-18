@@ -180,7 +180,7 @@ export const LANDMARKS = Object.freeze({
   // Sprint 2 living fishing village, bridge & coastal narrative anchors
   boathouse: Object.freeze({ x: -14.2, z: 17.8 }),
   netRack: Object.freeze({ x: -9.2, z: 19.3 }),
-  creekBridge: Object.freeze({ x: -5.4, z: 16.5 }),
+  creekBridge: Object.freeze({ x: -7.3, z: 20.3 }), // Relocated to low creek-mouth crossing (M1 D-06)
   fisherHouse: Object.freeze({ x: 8.6, z: 11.8 }),
   coveHouse: Object.freeze({ x: 13.8, z: 15.0 }),
   westLookout: Object.freeze({ x: -17.6, z: 12.6 }),
@@ -250,20 +250,62 @@ export const CREEK_POINTS = Object.freeze([
 ]);
 
 /**
- * Ordered coastal footpath connecting jetty beach -> creek crossing -> campfire -> cottage -> lighthouse.
+ * Ordered coastal footpath connecting jetty beach -> creek-mouth low bridge -> campfire terrace ->
+ * village square -> keeper's cottage front yard -> south/east wrap around cottage -> lighthouse ridge shoulder.
+ * Explicitly avoids clipping inside Keeper's Cottage, Lighthouse tower, Fisherman's House, or Cove House.
  */
 export const FOOTPATH_POINTS = Object.freeze([
-  Object.freeze({ x: -11.4, z: 20.0, width: 1.25 }),
-  Object.freeze({ x: -8.6, z: 17.6, width: 1.15 }),
-  Object.freeze({ x: -5.4, z: 16.5, width: 1.15 }),
-  Object.freeze({ x: -0.8, z: 17.6, width: 1.2 }),
-  Object.freeze({ x: 3.8, z: 18.0, width: 1.35 }),
-  Object.freeze({ x: 9.8, z: 14.2, width: 1.2 }),
-  Object.freeze({ x: 14.8, z: 9.6, width: 1.15 }),
-  Object.freeze({ x: 18.8, z: 5.8, width: 1.3 }),
-  Object.freeze({ x: 23.2, z: 3.4, width: 1.2 }),
-  Object.freeze({ x: 25.4, z: 2.4, width: 1.25 }),
+  Object.freeze({ x: -10.82, z: 19.31, width: 1.3 }),  // Jetty beach head east of jetty-head-2 foot, west of creek bridge landing (round-4 A2: seg-0 stays slabs, 15.2deg)
+  Object.freeze({ x: -10.67, z: 19.86, width: 1.4 }), // Creek bridge west landing
+  Object.freeze({ x: -7.3, z: 20.3, width: 1.5 }),   // Creek bridge span centre (rendered by bridge)
+  Object.freeze({ x: -3.93, z: 20.74, width: 1.4 }), // Creek bridge east landing
+  Object.freeze({ x: -1.25, z: 22.75, width: 1.2, landing: true }), // East-bank stair landing pad centre
+  Object.freeze({ x: -0.6, z: 20.4, width: 1.3 }),
+  Object.freeze({ x: 2.665, z: 19.588, width: 1.35 }), // Round-4 A3: on the seg-7 heading line so seg-6 slabs meet seg-7 treads colinearly
+  Object.freeze({ x: 6.109, z: 20.215, width: 1.3 }), // Round-4 A3: on the village-square west-face south-slot normal (seg-7 meets the enlarged square pad dead-normal at along +0.80)
+  Object.freeze({ x: 9.4, z: 17.8, width: 1.4 }),  // Village square pad centre (pad mesh centre is offset +2.2m south in createArchitecture)
+  Object.freeze({ x: 5.289, z: 18.57, width: 1.25, landing: true }), // Round-4 A3: west-slope landing 1 (seg-8 arrives on its east face; seg-9 leaves its north face)
+  Object.freeze({ x: 6.157, z: 13.798, width: 1.25, landing: true }), // Round-4 A3: west-slope landing 2 (seg-9 arrives on its south face; seg-10 slabs leave its west face)
+  Object.freeze({ x: 0.933, z: 13.458, width: 1.25 }), // Round-4 A3: west contour slab node west of the Fisherman's House
+  Object.freeze({ x: 4.5, z: 11.5, width: 1.25 }),   // Round-4 A3: contour slab node NW of the Fisherman's House west edge
+  Object.freeze({ x: 9.0, z: 8.6, width: 1.25 }),   // Round-4 A3: north bench slab node above the Fisherman's House north edge
+  Object.freeze({ x: 12.784, z: 9.092, width: 1.25 }), // Round-4 A3: on path-node-10's west-face normal at along -0.55 (NW end, high ground), 3.0m out (seg-13 slab hop onto the pad)
+  Object.freeze({ x: 15.961, z: 11.113, width: 1.25, landing: true }), // Mid-slope path switchback landing pad (round-4 A1: moved NE off the Cove House corner so seg-9/seg-10 meet it dead-normal; A3 village re-route ends here)
+  Object.freeze({ x: 19.515, z: 12.002, width: 1.35, landing: true }), // Keeper's Cottage yard landing pad centre (round-4 A1: 1.6x3.3m foldback pad, centre shifted SW so seg-11 leaves its north face dead-normal)
+  Object.freeze({ x: 21.347, z: 7.895, width: 1.25, landing: true }), // Round-4 A3: yard-to-lighthouse turn landing (seg-16 arrives on its south face; seg-17 leaves its east face)
+  Object.freeze({ x: 21.99, z: 8.74, width: 1.25 }), // Lighthouse ridge stair foot (Cottage East Yard; round-4 B: moved SE off the old line so the flight's lower treads clear the hillside bulge and the turn-landing corner — see lighthouse-lower in createArchitecture)
+  Object.freeze({ x: 27.4, z: 8.94, width: 1.25, landing: true }), // Lighthouse lower mid terrace (lower flight start)
+  Object.freeze({ x: 28.2, z: 7.8, width: 1.25, landing: true }), // Lighthouse ridge stair mid landing centre
+  Object.freeze({ x: 24.9, z: 6.1, width: 1.35 }),   // Lighthouse shoulder terrace
 ]);
+
+/**
+ * Secondary branch trails connecting the main coastal path to the West Bluff Lookout,
+ * Campfire clearing, Fisherman's Stone House, and Cove Sailor's Cottage.
+ */
+export const BRANCH_FOOTPATHS = Object.freeze({
+  westLookout: Object.freeze([
+    Object.freeze({ x: -16.8, z: 19.3, width: 1.15 }),
+    Object.freeze({ x: -23.0, z: 18.465, width: 1.15 }), // Landing L1 (west crest, east-face switchback)
+    Object.freeze({ x: -18.5, z: 16.795, width: 1.15 }), // Landing L2 (east bench, west-face switchback)
+    Object.freeze({ x: -23.4, z: 15.125, width: 1.15 }), // Landing L3 (west crest, east-face switchback)
+    Object.freeze({ x: -18.825, z: 14.29, width: 1.15 }), // Landing L4 -> deck west entry
+  ]),
+  campfire: Object.freeze([
+    Object.freeze({ x: 2.8, z: 18.6, width: 1.05 }),
+    Object.freeze({ x: 4.0, z: 19.8, width: 1.05 }),
+  ]),
+  fisherHouse: Object.freeze([
+    Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
+    Object.freeze({ x: 11.46, z: 18.35, width: 1.1 }), // Round-4 A3: Fisher veranda stair foot ESE (searched threading: clear of the square pad, seg-7/8/9/10 corridors and both house footprints); round-4 B: 5cm SW nudge so the last tread clears the Cove House foundation corner (T5)
+    Object.freeze({ x: 8.2, z: 14.8, width: 1.1 }),
+  ]),
+  coveHouse: Object.freeze([
+    Object.freeze({ x: 9.4, z: 17.8, width: 1.1 }),
+    Object.freeze({ x: 10.8, z: 18.2, width: 1.1 }),
+    Object.freeze({ x: 10.09, z: 21.11, width: 1.1 }), // Cove stair foot landing (on the turn-landing west-face normal)
+  ]),
+});
 
 /**
  * Tide pool basin definitions on the low southwestern rocky coastal reef shelf.
@@ -317,13 +359,21 @@ export function getCreekProximity(x, z) {
 }
 
 /**
- * Returns [0, 1] mask indicating how strongly (x, z) lies on the packed-earth coastal footpath.
+ * Returns [0, 1] mask indicating how strongly (x, z) lies on the packed-earth coastal footpath
+ * or one of its connected landmark branch paths.
  */
 export function getFootpathMask(x, z) {
-  const poly = distanceToPolyline(x, z, FOOTPATH_POINTS);
-  const wobble = noise2D(x * 0.38 + 2.1, z * 0.38 - 1.7) * 0.28;
-  const effectiveDist = Math.max(0, poly.dist + wobble);
-  return 1 - smoothstep(poly.width * 0.42, poly.width * 1.08, effectiveDist);
+  const wobble = noise2D(x * 0.38 + 2.1, z * 0.38 - 1.7) * 0.24;
+  const mainPoly = distanceToPolyline(x, z, FOOTPATH_POINTS);
+  let best = 1 - smoothstep(mainPoly.width * 0.42, mainPoly.width * 1.08, Math.max(0, mainPoly.dist + wobble));
+
+  const branches = Object.values(BRANCH_FOOTPATHS);
+  for (let i = 0; i < branches.length; i += 1) {
+    const bp = distanceToPolyline(x, z, branches[i]);
+    const m = 1 - smoothstep(bp.width * 0.42, bp.width * 1.05, Math.max(0, bp.dist + wobble * 0.85));
+    if (m > best) best = m;
+  }
+  return best;
 }
 
 /**

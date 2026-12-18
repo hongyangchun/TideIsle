@@ -6,13 +6,13 @@
 
 ## 功能亮点
 
-- **电影感微缩沙盘地貌与程序化 PBR 质感**：不对称双峰火山尖脊、层叠沉积岩海蚀崖、天然**海蚀拱门（Sea Arch）**、外海海蚀柱、西岸礁石潮汐池、山腰**瀑布与深潭溪流入海**（带动态水雾粒子与入海泡沫羽流）、月牙湾金沙嘴及蜿蜒海岸石板路；全流程程序化岩石、砖石砌缝、瓦片屋顶、木纹、椰干环纹、渔网与条纹布棚 PBR 贴图 + 三套预烘焙 PMREM 环境光反射（IBL），100% 零外部素材。
-- **精雕灯塔、守塔屋与海湾渔村生活叙事**：
-  - **悬崖红白灯塔**：八角石砌基座与扶壁石柱、石阶拱门、嵌平塔身的拱形暖窗、铁管与攀附青苔、托架外廊铁栏杆、玻璃灯室、**旋转黄铜菲涅尔透镜**与双体积扫海光束。
-  - **守塔木屋与渔村聚落**：守塔木屋（石基半木构、陶瓦坡顶老虎窗、门廊灯、柴垛木桶）、码头船屋（木桩码坪、吊钩、救生圈、跨栈桥暖光灯串）、半坡 L 形石砌渔屋（青瓦顶、木阳台、随风晾衣绳）、海湾条纹布棚木屋、带棚晾网架、**木拱溪桥**与西崖观景台，多座烟囱随昼夜飘散柔烟，石板小径与路灯柱串联全岛。
-  - **栈桥渔舟与海滩营火**：斜撑木桩与绳索护栏栈桥、尖艏搭接板渔舟（船板/船座/船桨/船头灯/系岸缆绳）+ 滩头搁浅小艇、三脚架吊锅营火与毛毯浮木凳、潮汐池海星与贝壳。
+- **写实化 M1 地貌与程序化 PBR 质感**：不对称双峰火山尖脊、层叠沉积岩海蚀崖、天然**海蚀拱门（Sea Arch）**、外海海蚀柱、西岸礁石潮汐池、山腰**瀑布与深潭溪流入海**（带动态水雾粒子与入海泡沫羽流）、月牙湾金沙嘴及蜿蜒海岸石板路；地形已解耦几何台阶与岩层色带（消除同频「年轮」）、沙色去粉橙、干湿沙同源遮罩、陡坡三平面法线与山脊顶点 AO；全流程程序化岩石、砖石砌缝、瓦片屋顶、木纹、椰干环纹、渔网与条纹布棚 PBR 贴图（`textureForge` Lite 由 Web Worker 渐进升级 256²→512²，另 1 张 1024² 岩石 albedo，含 ORM/脏迹湿润/细节法线；无 Worker 时保留 256² `fallback-boot`；岩石 Voronoi 裂纹暗化强度降至 0.24/0.10 并加 domain warp，不再出现黑色多边形网格）+ 三套预烘焙 PMREM 环境光反射（IBL），100% 零外部素材。
+- **精雕灯塔、守塔屋与海湾渔村生活叙事（含 M1 可达性硬修）**：
+  - **悬崖红白灯塔**：八角石砌基座与扶壁石柱、嵌平塔身的拱形暖窗、铁管与攀附青苔、托架外廊铁栏杆、玻璃灯室、**旋转黄铜菲涅尔透镜**与双体积扫海光束；取消悬空 3 级台阶，改为绕塔弧形石入口平台（1.05 m 铁扶手）+ 沿东崖肩 2 段共 17 级自动石阶（上段 3 级 + 下段 14 级）与中平台接守塔木屋东院。
+  - **守塔木屋与渔村聚落**：守塔木屋（石基半木构、陶瓦坡顶老虎窗、门廊灯、柴垛木桶、门廊 5 级条石台阶 + 转角平台 + 6 级过渡踏步落到真实前院平台）、码头船屋（木桩码坪、吊钩、救生圈、东缘 3 级陆侧石阶与南缘 3 级木连接梯）、半坡 L 形石砌渔屋（青瓦顶、落地木柱与斜撑阳台、12 级石阶，新长椅在独立台地上座高 0.45 m）、海湾条纹布棚木屋（4 根落地廊柱、从前缘栏杆开口向外 2 级 + 转角平台 + 10 级台阶，不穿甲板）、带棚晾网架工作平台（无正式梯段出口，为已知死端限制，见 `docs/ISLAND_LAYOUT.md`）、**溪口 6.8 m 低拱木桥**（两端石台平台 + 主路东岸转向平台与石阶）与西崖观景台 **4 段 36 级**折返石阶支线（4 个平台，段间零相交），多座烟囱随昼夜飘散柔烟，石板主路（含支路、陡段自动石阶与 2.5 m 路灯柱、CanvasTexture 文字箭头路牌）串联全岛，主路不再穿屋/穿塔/穿桥下。
+  - **栈桥渔舟与海滩营火**：逐桩入海床的斜撑木桩、1.05 m 绳索护栏栈桥、尖艏搭接板渔舟（船板/船座/船桨/船头灯/系岸缆绳）+ 滩头搁浅小艇、三脚架吊锅营火与毛毯浮木凳、潮汐池海星与贝壳。
 - **多层次风动热带植被与微生态**：重做弯曲渐细环纹椰子树（11–12 片细分羽状复叶 + GPU 顶点风摆 + 椰果簇），搭配热带阔叶冠树、芭蕉丛、蕨类、扶桑/鸡蛋花灌木、多叶弧形风动草丛、溪畔芦苇、深潭睡莲、拱门垂藤，以及盘旋海鸥、白昼蝴蝶与溪畔蜻蜓、入夜萤火虫。
-- **自定义 GLSL 动态海洋与 HDR 后期管线**：径向加密圆形海面 + 4 层 Gerstner 波 + 浅海翡翠透底与水下太阳焦散 + 浪尖 SSS + 蕾丝岸沫；配合 3 点微缩沙盘布光、2048 软阴影与 `EffectComposer` HDR 后期（克制 Bloom + 电影感调色 + ACESFilmic）及桌面/移动画质自适应，稳跑 60 FPS。
+- **自定义 GLSL 动态海洋与 HDR 后期管线**：径向加密圆形海面 + 4 层 Gerstner 波 + 浅海翡翠透底与水下太阳焦散 + 浪尖 SSS + 蕾丝岸沫；配合自然低饱和摄影调色板（白昼清透、黄昏暖金不紫粉、夜晚暗部沉而暖光出挑）、主光主导的海岸光照比例（大幅削减 rim/hemi 影棚补光）、烘焙顶点 AO、接触阴影贴花、2048 软阴影与 `EffectComposer` HDR 后期（克制 Bloom + 摄影感 grade + ACESFilmic）及桌面/移动画质自适应；High 档内部渲染缩放 0.78 在 DPR=1（1440×900 实际渲染 1123×702）与 Retina（1.56×）下均生效，High 档 MSAA 由 4 降为 2，1440×900 稳跑 60 FPS。
 - **24 小时连续昼夜循环与纯 Web Audio 合成声景**：连续日夜光影与星月天穹，同步驱动室内窗光、灯串、灯塔光束与营火；纯 Web Audio API 实时合成多层海浪涌动、拍岸白沫与随昼夜节奏变化的海鸥滑音啼叫。
 - **克制电影感响应式 HUD**：弱化底部提示条，将快捷操作收纳进顶部 `?` 弹出说明卡；随白昼/黄昏/深夜自适应磨砂玻璃透明度，桌面与移动端均无文案截断且触摸控件均 `≥ 44px`。
 
@@ -33,6 +33,50 @@
 | ④ 拱门飞瀑 | ⑤ 高崖俯瞰 | ⑥ 星月营火 |
 | :---: | :---: | :---: |
 | ![拱门飞瀑](docs/screenshots/cam4-arch-waterfall.png) | ![高崖俯瞰](docs/screenshots/cam5-summit-overlook.png) | ![星月营火](docs/screenshots/cam6-moonlit-camp.png) |
+
+### M1 可达性硬修实拍（近景/侧视证据）
+
+| 守塔木屋门廊 5 级台阶 + 6 级过渡到前院 | 灯塔东崖 17 级石阶 + 中平台（侧视） |
+| :---: | :---: |
+| ![守塔木屋门廊台阶](docs/screenshots/m1-cottage-porch-steps.png) | ![灯塔东崖石阶与中平台](docs/screenshots/m1-lighthouse-stairs.png) |
+
+| 溪口低拱木桥与东岸转向平台 | 西崖观景台 4 段 36 级折返支线 |
+| :---: | :---: |
+| ![溪口低拱木桥](docs/screenshots/m1-creek-bridge.png) | ![西崖观景台折返石阶](docs/screenshots/m1-west-lookout-stairs.png) |
+
+| 渔屋 12 级 / 湾屋 2+10 级台阶 | 船屋码坪连接梯与栈桥收口 |
+| :---: | :---: |
+| ![渔屋与湾屋台阶](docs/screenshots/m1-village-stairs.png) | ![船屋与栈桥](docs/screenshots/m1-boathouse-jetty.png) |
+
+| 营火支线踏步石与主路衔接 |
+| :---: |
+| ![营火支线步道](docs/screenshots/m1-campfire-path.png) |
+
+| 渔屋长椅独立台地（座高实测 0.45 m） | 渔屋 12 级梯与主路石板关系（梯不骑石板） |
+| :---: | :---: |
+| ![渔屋长椅台地](docs/screenshots/m1-fisher-bench-terrace.png) | ![渔屋梯与主路](docs/screenshots/m1-fisher-stair-mainpath.png) |
+
+| 船屋码坪陆侧 3 级梯（穿挡土墙缺口） | 栈桥头下滩 2 级踏步（缺口内落滩） |
+| :---: | :---: |
+| ![船屋陆侧梯](docs/screenshots/m1-boathouse-landside.png) | ![栈桥头下滩踏步](docs/screenshots/m1-jetty-head-beach.png) |
+
+| path-node-10 与 cottage-yard-landing 交接（7 级接入） | 西崖带四段全景（带中心间距 1.67 m） |
+| :---: | :---: |
+| ![木屋前院交接面](docs/screenshots/m1-cottage-yard-junction.png) | ![西崖带全景](docs/screenshots/m1-west-lookout-panorama.png) |
+
+| 净杆平台北面（无正式梯段出口的已知死端，落差 0.49 m） |
+| :---: |
+| ![净杆平台北面](docs/screenshots/m1-netrack-platform-north.png) |
+
+### M1 性能、显存与降级口径
+
+- **浏览器实测**（Orca 内嵌 Chromium，1440×900，High，`getPerfMetrics()` 300 帧 rAF 窗口；临时基线 worktree 使用同一 `frameHistory` 仪器化口径，测完已删除）：
+  - 基线 `42dafd5`：DPR1(scale 1) avg 60 FPS / **p95 17.20ms** / **1% low 56.8 FPS**；Retina(device DPR2, 渲染 dpr 1.56) avg 55.9 FPS / **p95 33.30ms** / **1% low 29.4 FPS**（旧 High MSAA=4、无 Worker、无 DPR 0.78 内部缩放）。上轮基线临时记录：init 1908.9ms、draw calls 475、triangles 630,469、geometries 117、textures 39。
+  - M1 本轮：DPR1@0.78（drawingBuffer 1123×702）avg 60 FPS / **p95 17.60ms** / **1% low 54.3 FPS**，init 1779.4ms；Retina@0.78（dpr 1.56，drawingBuffer 2246×1404）avg 60 FPS / **p95 17.30ms** / **1% low 55.2 FPS**，init 1763.2ms。负载：draw calls 451、triangles 656,899、pointLights 4、geometries 127、textures 57。
+  - 第四轮复测（几何冻结后最终 HEAD，`getPerfMetrics()` 300 帧 rAF 窗口，`resetPerfMetrics()` 后采样）：Orca 内嵌 Chromium（Medium 档，CSS 651×743，device DPR 2 → drawingBuffer 712×812）avg **60 FPS** / **p95 18.60ms** / **1% low 53.5 FPS**，init 1740.4ms，draw calls 391（机位相关，全景机位 436，预算 ≤451）、triangles ≈542,000、geometries 127、textures 57；Chrome 定视口 1440×900@1x（Medium 档，drawingBuffer 1224×765）同口径 300 帧 avg 60 FPS / p95 18.60ms / 1% low 53.5 FPS。textureForge Worker 6/6 升级完成，纹理内存 26.42MB（与此前口径一致）。
+  - 显存：`textureForge` Worker 7/7 升级完成（6 套 512² + 1 张 1024² 岩石 albedo），实测纹理内存 30.42MB，相对基线估算增量 **+26.7MB**（≤32MB 预算）；`bootstrapExtraBytes` 1,085,440。
+- **p95 口径**：DPR1 下 p95 仍比 16.6ms 红线高约 0.6–1.0ms（rAF 合成器抖动）；基线 DPR1 同方法 p95 17.20ms 表明该抖动并非 M1 新增。Retina 下 High 档 MSAA 由 4 降为 2（`src/data/quality.js:23`）配合 Worker 与 0.78× 内部缩放，将 p95 从 33.30ms 降至 17.30ms、1% low 从 29.4 提升到 55.2 FPS。
+- **Worker 降级**：无 `Worker` 或 Worker 初始化失败时，`textureForge` 进入 `fallback-boot`，保留 256² boot 贴图且不阻塞主线程（不做 idle 分片升级，也不回退主线程同步生成）；Medium/Low 档本身按低分辨率/低设置启动。移动端 390×844 冒烟：Low 档 390×844 画布、无横向溢出、avg 60 FPS。
 
 ## 快速开始
 
@@ -89,12 +133,16 @@ TideIsle/
 │   ├── data/                   # 纯数据与纯逻辑模块（可独立单测）
 │   │   ├── islandMath.js       # 确定性噪声、多峰高度场、建筑净空、瀑布溪流/拱门/潮汐池与海浪函数
 │   │   ├── quality.js          # 桌面/移动画质分级检测与自适应降级控制器
-│   │   ├── dayNight.js         # 24 小时天体轨迹、时段与大气配色插值
+│   │   ├── dayNight.js         # 24 小时天体轨迹、自然色时段配色与光照强度
 │   │   ├── cameras.js          # 6 个电影机位定义、缓动与防穿模净空
+│   │   ├── architectureMetrics.js # 人体尺度模数、台阶/桩基/栏杆/坡度纯计算
 │   │   └── audioParams.js      # 海浪/海鸥程序化音频调度与声学参数
 │   ├── scene/                  # Three.js 程序化 3D 场景模块
 │   │   ├── createProceduralTextures.js # 程序化岩石/砖石/瓦片/木纹/椰干/渔网 PBR 贴图库与 PMREM 烘焙
-│   │   ├── createTerrain.js    # 自适应加密地形网格与逐像素 PBR 分区/岩层/焦散着色
+│   │   ├── textureForge.js     # M1 PBR 贴图工坊（Worker 256→512²/1024² 渐进升级、ORM/细节法线/湿润脏迹）与 enhanceMaterial
+│   │   ├── textureForgeWorker.js # 贴图生成 Web Worker（主线程零整块生成卡顿）
+│   │   ├── createTerrain.js    # 自适应加密地形网格与逐像素 PBR 分区/解耦岩层/三平面/湿沙/顶点 AO
+│   │   ├── createStairs.js     # 落地石阶/平台/栏杆/柱基生成器（createStoneStairFlight 等）
 │   │   ├── createLandforms.js  # 天然海蚀拱门、层叠礁岩海蚀柱、潮汐池与动态瀑布/深潭/溪流水雾
 │   │   ├── createOcean.js      # 自定义 GLSL Gerstner 波、水下焦散、SSS 与蕾丝岸沫海面
 │   │   ├── createArchitecture.js # 精雕灯塔、守塔木屋、渔村聚落、木拱溪桥、栈桥渔舟、吊锅营火与炊烟
@@ -109,9 +157,9 @@ TideIsle/
 │   │   └── hud.js              # HUD 状态联动、大气主题同步、? 帮助弹层与快捷键绑定
 │   └── styles/
 │       └── main.css            # 磨砂玻璃电影感样式、夜间柔和配色与 >=44px 触控响应式适配
-├── test/                       # Node 内置单元测试套件（36 个单测）
+├── test/                       # Node 内置单元测试套件（65 个单测，含真实场景 18 梯段/125 级/29 平台几何断言与零相交/净空校验）
 ├── docs/
-│   ├── ISLAND_LAYOUT.md        # 微缩沙盘地形、渔村建筑锚点与净空文档（与 LANDMARKS 单源同步）
-│   └── screenshots/            # 实机验证截图（11 张）
+│   ├── ISLAND_LAYOUT.md        # 地形、建筑锚点、可达性步行网络与净空文档（与 LANDMARKS 单源同步）
+│   └── screenshots/            # 实机验证截图（11 张主视图 + 14 张 M1 可达性近景证据）
 └── .github/workflows/ci.yml    # GitHub Actions 自动化测试与构建
 ```

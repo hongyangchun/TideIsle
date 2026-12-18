@@ -7,15 +7,20 @@ export const QUALITY_TIERS = Object.freeze({
   high: Object.freeze({
     tier: 'high',
     maxDpr: 2.0,
+    defaultResolutionScale: 0.78,
     terrainSegments: 248,
     oceanRings: 118,
     oceanAngular: 176,
     heightMapSize: 512,
     shadowMapSize: 2048,
+    textureSize: 512,
+    heroTextureSize: 1024,
+    anisotropy: 8,
+    aoMode: 'baked-ao+decals',
     usePostProcessing: true,
     bloomEnabled: true,
     bloomScale: 0.5,
-    msaaSamples: 4,
+    msaaSamples: 2,
     mistCount: 84,
     sprayCount: 44,
     enableEnvMap: true,
@@ -23,11 +28,16 @@ export const QUALITY_TIERS = Object.freeze({
   medium: Object.freeze({
     tier: 'medium',
     maxDpr: 1.65,
+    defaultResolutionScale: 0.85,
     terrainSegments: 196,
     oceanRings: 92,
     oceanAngular: 140,
     heightMapSize: 512,
     shadowMapSize: 2048,
+    textureSize: 512,
+    heroTextureSize: 512,
+    anisotropy: 4,
+    aoMode: 'baked-ao+decals',
     usePostProcessing: true,
     bloomEnabled: true,
     bloomScale: 0.5,
@@ -39,11 +49,16 @@ export const QUALITY_TIERS = Object.freeze({
   low: Object.freeze({
     tier: 'low',
     maxDpr: 1.5,
+    defaultResolutionScale: 1.0,
     terrainSegments: 148,
     oceanRings: 72,
     oceanAngular: 108,
     heightMapSize: 256,
     shadowMapSize: 1024,
+    textureSize: 256,
+    heroTextureSize: 256,
+    anisotropy: 2,
+    aoMode: 'baked',
     usePostProcessing: false,
     bloomEnabled: false,
     bloomScale: 0.35,
@@ -93,6 +108,25 @@ export function getQualityConfig(tier = 'high') {
 export function computeEffectiveDpr(rawDpr = 1, config = QUALITY_TIERS.high, scaleFactor = 1.0) {
   const safeRaw = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
   return Math.max(1, Math.min(safeRaw, config.maxDpr) * Math.max(0.65, Math.min(1, scaleFactor)));
+}
+
+/**
+ * Computes the actual renderer pixel ratio including internal resolution scaling.
+ * Unlike computeEffectiveDpr (which clamps to >=1 for legacy DPR semantics), this lets
+ * DPR=1 screens render at 0.78× internally (e.g. 1123×702 for a 1440×900 canvas) while
+ * Retina@0.78 renders at 1.56×. maxDpr constants remain the hard DPR ceiling.
+ */
+export function computeRenderPixelRatio(
+  rawDpr = 1,
+  config = QUALITY_TIERS.high,
+  resolutionScale = 1.0,
+  adaptiveScale = 1.0,
+) {
+  const safeRaw = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
+  const cappedDpr = Math.max(1, Math.min(safeRaw, config.maxDpr));
+  const resScale = Math.max(0.5, Math.min(1, Number.isFinite(resolutionScale) ? resolutionScale : 1));
+  const adaptScale = Math.max(0.5, Math.min(1, Number.isFinite(adaptiveScale) ? adaptiveScale : 1));
+  return Math.max(0.45, Math.min(config.maxDpr, cappedDpr * resScale * adaptScale));
 }
 
 /**

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, createRng, fbm2D, lerp } from '../data/islandMath.js';
+import { createTextureForge } from './textureForge.js';
 
 /**
  * Converts a scalar heightfield (Float32Array size*size) into a tileable tangent-space NormalMap DataTexture.
@@ -467,33 +468,25 @@ function createFishingNetTexture(size = 128) {
 
 /**
  * Creates the shared procedural PBR texture library (100% zero external files).
+ * Delegates the 6 hero PBR materials (rock, wood, plaster, masonry, roofTiles, sand)
+ * plus detailNormal and contactShadow to textureForge Lite with quality-tier sizing.
  */
-export function createProceduralTextureLibrary() {
-  const rock = createStratifiedRockTextures(256);
-  const wood = createWoodTextures(256);
-  const plaster = createPlasterTextures(128);
-  const masonry = createStoneMasonryTextures(256);
-  const roofTiles = createRoofTileTextures(256);
-  const palmBark = createPalmBarkTextures(128);
-  const awning = createAwningTexture(128);
-  const fishingNet = createFishingNetTexture(128);
+export function createProceduralTextureLibrary({ renderer = null, quality = null } = {}) {
+  const forge = createTextureForge({ renderer, quality });
+  const palmBarkSize = quality?.tier === 'low' ? 128 : 256;
+  const palmBark = createPalmBarkTextures(palmBarkSize);
+  const awning = createAwningTexture(256);
+  const fishingNet = createFishingNetTexture(256);
   const mistSprite = createSoftMistTexture(96);
 
+  if (forge.anisotropy > 1) {
+    palmBark.map.anisotropy = forge.anisotropy;
+    palmBark.normalMap.anisotropy = forge.anisotropy;
+    awning.anisotropy = forge.anisotropy;
+  }
+
   function dispose() {
-    rock.map.dispose();
-    rock.normalMap.dispose();
-    rock.roughnessMap.dispose();
-    wood.map.dispose();
-    wood.normalMap.dispose();
-    wood.roughnessMap.dispose();
-    plaster.normalMap.dispose();
-    plaster.roughnessMap.dispose();
-    masonry.map.dispose();
-    masonry.normalMap.dispose();
-    masonry.roughnessMap.dispose();
-    roofTiles.map.dispose();
-    roofTiles.normalMap.dispose();
-    roofTiles.roughnessMap.dispose();
+    forge.dispose();
     palmBark.map.dispose();
     palmBark.normalMap.dispose();
     awning.dispose();
@@ -501,7 +494,32 @@ export function createProceduralTextureLibrary() {
     mistSprite.dispose();
   }
 
-  return { rock, wood, plaster, masonry, roofTiles, palmBark, awning, fishingNet, mistSprite, dispose };
+  return {
+    rock: forge.rock,
+    wood: forge.wood,
+    woodWeathered: forge.woodWeathered,
+    plaster: forge.plaster,
+    plasterWarm: forge.plasterWarm,
+    masonry: forge.masonry,
+    roofTiles: forge.roofTiles,
+    sand: forge.sand,
+    detailNormal: forge.detailNormal,
+    contactShadow: forge.contactShadow,
+    palmBark,
+    awning,
+    fishingNet,
+    mistSprite,
+    getForgeStatus: () => ({
+      ...forge.getStatus(),
+      // Include the remaining Canvas/procedural textures in total GPU estimate where known
+      bootstrapExtraBytes:
+        (palmBark.map.image?.width || 0) * (palmBark.map.image?.height || 0) * 4 +
+        (palmBark.normalMap.image?.width || 0) * (palmBark.normalMap.image?.height || 0) * 4 +
+        256 * 256 * 4 * 2 +
+        96 * 96 * 4,
+    }),
+    dispose,
+  };
 }
 
 /**
@@ -564,26 +582,26 @@ export function createProceduralEnvironments(renderer) {
   pmrem.compileEquirectangularShader();
 
   const dayRT = bakeAtmosphericEnvMap(pmrem, {
-    zenith: [0.22, 0.52, 0.92],
-    horizon: [0.82, 0.92, 0.98],
-    ground: [0.16, 0.34, 0.42],
-    sunColor: [1.0, 0.96, 0.86],
+    zenith: [0.11, 0.31, 0.59],
+    horizon: [0.73, 0.83, 0.91],
+    ground: [0.12, 0.22, 0.28],
+    sunColor: [1.0, 0.95, 0.88],
     sunPos: [0.35, 0.78, 0.45],
   });
 
   const goldenRT = bakeAtmosphericEnvMap(pmrem, {
-    zenith: [0.16, 0.28, 0.56],
-    horizon: [0.98, 0.68, 0.44],
-    ground: [0.18, 0.24, 0.32],
-    sunColor: [1.0, 0.82, 0.52],
+    zenith: [0.12, 0.23, 0.37],
+    horizon: [0.84, 0.68, 0.50],
+    ground: [0.14, 0.17, 0.20],
+    sunColor: [1.0, 0.72, 0.40],
     sunPos: [-0.82, 0.22, 0.48],
   });
 
   const nightRT = bakeAtmosphericEnvMap(pmrem, {
-    zenith: [0.04, 0.09, 0.22],
-    horizon: [0.14, 0.24, 0.42],
-    ground: [0.05, 0.1, 0.18],
-    sunColor: [0.72, 0.84, 1.0],
+    zenith: [0.03, 0.07, 0.15],
+    horizon: [0.14, 0.22, 0.35],
+    ground: [0.04, 0.08, 0.14],
+    sunColor: [0.66, 0.77, 0.92],
     sunPos: [0.45, 0.65, 0.55],
   });
 
@@ -606,8 +624,8 @@ export function createProceduralEnvironments(renderer) {
       else scene.environment = dayRT.texture;
     }
 
-    // Subtle intensity modulation for miniature-diorama luster without washing out shadows
-    scene.environmentIntensity = lerp(0.55, 0.92, celestial.dayFactor) + celestial.sunsetFactor * 0.18;
+    // Natural photographic IBL fill: day 0.55-0.64, golden ~0.52, night 0.28-0.34 (keeps shadow contrast crisp)
+    scene.environmentIntensity = lerp(0.30, 0.62, celestial.dayFactor) + celestial.sunsetFactor * 0.06;
   }
 
   function dispose() {

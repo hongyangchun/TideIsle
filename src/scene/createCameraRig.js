@@ -26,6 +26,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
   let currentAspect = camera.aspect || 1.6;
   let userInteracted = false;
   let isTransitioning = false;
+  let inspectMode = false;
   let transitionElapsed = 0;
   const transitionDuration = 1.35;
 
@@ -60,6 +61,9 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     activeIndex = idx;
     userInteracted = false;
     isTransitioning = false;
+    inspectMode = false;
+    controls.minDistance = 8;
+    controls.maxDistance = 165;
 
     const { safePos, fov } = resolveResponsivePreset(preset);
     basePos.set(safePos[0], safePos[1], safePos[2]);
@@ -109,6 +113,9 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     activeIndex = idx;
     userInteracted = false;
     isTransitioning = true;
+    inspectMode = false;
+    controls.minDistance = 8;
+    controls.maxDistance = 165;
     transitionElapsed = 0;
 
     startPos.copy(camera.position);
@@ -130,6 +137,22 @@ export function createCameraRig(camera, domElement, onPresetChange) {
 
   function resetCurrent(immediate = false) {
     transitionTo(activeIndex, immediate);
+  }
+
+  // QA / inspection hook: place camera at an explicit viewpoint (evidence screenshots & geometry checks)
+  function setFreeView(position, target, fov = 45) {
+    inspectMode = true;
+    userInteracted = true;
+    isTransitioning = false;
+    controls.minDistance = 0.8;
+    controls.maxDistance = 400;
+    camera.position.set(position[0], position[1], position[2]);
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    controls.target.set(target[0], target[1], target[2]);
+    baseTarget.set(target[0], target[1], target[2]);
+    controls.update();
+    camera.lookAt(controls.target);
   }
 
   function update(dt, elapsedTime) {
@@ -202,6 +225,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     setAspect,
     transitionTo,
     resetCurrent,
+    setFreeView,
     update,
     getActiveIndex: () => activeIndex,
     getActivePreset: () => CAMERA_PRESETS[activeIndex],

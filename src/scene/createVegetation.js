@@ -13,6 +13,7 @@ import {
   lerp,
 } from '../data/islandMath.js';
 import { createStratifiedRockGeometry, sampleFootprintElevation } from './createLandforms.js';
+import { createContactShadowDecals, enhanceMaterial } from './textureForge.js';
 
 /**
  * Attaches lightweight GPU vertex-shader wind sway to a MeshStandardMaterial via onBeforeCompile.
@@ -728,6 +729,7 @@ export function createVegetationAndEcology(textures, disposables) {
   ];
 
   const broadTrunkGeos = [];
+  const broadPlaced = [];
   const canopyClusters = [];
   const broadPalette = ['#2f692b', '#3c7830', '#4a8533', '#295b27', '#588c38'];
 
@@ -735,6 +737,7 @@ export function createVegetationAndEcology(textures, disposables) {
     if (isInsideClearZone(bx, bz, 0.2)) continue;
     const b = getBiome(bx, bz);
     if (b.height < 2.4 || b.height > 14.5 || b.slope > 0.34) continue;
+    broadPlaced.push([bx, bz]);
 
     const treeH = lerp(2.8, 4.6, rngBroad());
     const leanX = (rngBroad() - 0.5) * 0.65;
@@ -1110,10 +1113,22 @@ export function createVegetationAndEcology(textures, disposables) {
     color: '#ffffff',
     map: textures?.rock?.map || null,
     normalMap: textures?.rock?.normalMap || null,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.88, 0.88),
     roughnessMap: textures?.rock?.roughnessMap || null,
-    roughness: 0.86,
+    aoMap: textures?.rock?.aoMap || null,
+    aoMapIntensity: 0.72,
+    roughness: 0.88,
     metalness: 0.03,
+  });
+  enhanceMaterial(rockMat, {
+    detailNormalMap: textures?.detailNormal || null,
+    detailScale: 2.3,
+    detailStrength: 0.22,
+    dirtStrength: 0.20,
+    wetStrength: 0.75,
+    wetLevel: 0.75,
+    useVertexAO: true,
+    aoStrength: 0.45,
   });
 
   // Every preset & scattered rock passes unified slope + perimeter drop checks (zero hovering!)
@@ -1163,6 +1178,25 @@ export function createVegetationAndEcology(textures, disposables) {
     group.add(rockInst);
   }
   disposables.push(rockGeo, rockMat);
+
+  // Single-draw-call contact shadow decals grounding palm trunks, broadleaf trees, and large boulders
+  const ecoDecals = [];
+  for (const [px, pz] of palmPlaced) {
+    ecoDecals.push({ x: px, z: pz, rx: 1.55, rz: 1.55, yOffset: 0.05 });
+  }
+  for (const [bx, bz] of broadPlaced) {
+    ecoDecals.push({ x: bx, z: bz, rx: 2.35, rz: 2.35, yOffset: 0.055 });
+  }
+  for (const r of rockPlacements) {
+    if (r.anchorY > 0.05 && r.s >= 0.72) {
+      ecoDecals.push({ x: r.x, z: r.z, rx: r.s * 1.25, rz: r.s * 1.25, yOffset: 0.045 });
+    }
+  }
+  const ecoContactShadows = createContactShadowDecals(ecoDecals, textures?.contactShadow, disposables, {
+    opacity: 0.36,
+    name: 'EcologyContactShadows',
+  });
+  if (ecoContactShadows) group.add(ecoContactShadows);
 
   // ============================================================================
   // 5. ARTICULATED SEAGULLS (KEPT CLEAR OF ALL 6 CAMERA PERCHES)

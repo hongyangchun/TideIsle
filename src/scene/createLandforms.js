@@ -11,14 +11,16 @@ import {
   lerp,
   smoothstep,
 } from '../data/islandMath.js';
+import { createContactShadowDecals, enhanceMaterial, ensureUv1 } from './textureForge.js';
 
 /**
  * Generates a chiseled stratified coastal basalt / sandstone crag geometry with horizontal
- * sedimentary ledges and angular fractured faces (far more geological than simple spheres).
+ * sedimentary ledges, angular fractured faces, baked vertex AO (aAO), and uv1 for aoMap.
  */
 export function createStratifiedRockGeometry(radius = 1.2, heightScale = 0.72, seed = 101) {
   const geo = new THREE.IcosahedronGeometry(radius, 2);
   const pos = geo.attributes.position;
+  const aoArr = new Float32Array(pos.count);
   const s1 = seed * 0.137;
   const s2 = seed * 0.293;
 
@@ -28,8 +30,8 @@ export function createStratifiedRockGeometry(radius = 1.2, heightScale = 0.72, s
     const vz = pos.getZ(i);
 
     const nMacro = fbm2D(vx * 1.05 + s1, vz * 1.05 + vy * 0.65 + s2, 3);
-    // Horizontal sedimentary strata ledges & gentle basal flare
-    const strataStep = Math.sin(vy * 4.8 + nMacro * 2.0) * 0.08;
+    // Non-uniform tilted sedimentary strata ledges & gentle basal flare
+    const strataStep = Math.sin(vy * 3.9 + vx * 0.45 + nMacro * 2.2) * 0.08;
     const baseFlare = vy < 0 ? 1.12 : lerp(1.06, 0.84, clamp(vy / radius, 0, 1));
     const az = Math.atan2(vz, vx);
     const facet = Math.cos(az * 4.0 + s1) * 0.07 + Math.sin(az * 3.0 - s2) * 0.05;
@@ -40,8 +42,15 @@ export function createStratifiedRockGeometry(radius = 1.2, heightScale = 0.72, s
     const ny = topShape * heightScale * (0.94 + nMacro * 0.14);
 
     pos.setXYZ(i, vx * radialScale, ny, vz * radialScale);
+
+    // Multi-scale baked rock vertex AO: crevices + underside occlusion
+    const vertFrac = clamp((vy / Math.max(radius, 0.01)) * 0.5 + 0.5, 0, 1);
+    const recess = clamp((0.88 - radialScale) * 1.6, 0, 0.35);
+    aoArr[i] = clamp(lerp(0.46, 1.0, Math.pow(vertFrac, 0.72)) - recess, 0.32, 1.0);
   }
 
+  geo.setAttribute('aAO', new THREE.BufferAttribute(aoArr, 1));
+  ensureUv1(geo);
   geo.computeVertexNormals();
   return geo;
 }
@@ -137,7 +146,7 @@ function createSeaArch(textures, disposables) {
       }
 
       positions.push(px, py, pz);
-      uvs.push(t * 5.0, (j / radialSegs) * 2.5);
+      uvs.push(t * 3.2, (j / radialSegs) * 1.8);
 
       // Per-vertex geological tint: wet dark tidal collar -> sunlit coastal slate & ochre -> mossy crown
       const strataCol = Math.sin(py * 2.1 + n1 * 2.4) * 0.5 + 0.5;
@@ -178,16 +187,29 @@ function createSeaArch(textures, disposables) {
   archGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   archGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   archGeo.setIndex(indices);
+  ensureUv1(archGeo);
   archGeo.computeVertexNormals();
 
   const archMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(0.72, 0.72),
     roughnessMap: textures.rock.roughnessMap,
-    roughness: 0.86,
+    aoMap: textures.rock.aoMap || null,
+    aoMapIntensity: 0.72,
+    roughness: 0.88,
     metalness: 0.04,
+  });
+  enhanceMaterial(archMat, {
+    detailNormalMap: textures.detailNormal,
+    detailScale: 1.9,
+    detailStrength: 0.26,
+    dirtStrength: 0.20,
+    dirtBaseY: 0.0,
+    dirtHeight: 2.2,
+    wetStrength: 0.85,
+    wetLevel: 0.95,
   });
 
   const archMesh = new THREE.Mesh(archGeo, archMat);
@@ -208,10 +230,22 @@ function createSeaArch(textures, disposables) {
     color: '#9c9487',
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(0.9, 0.9),
+    normalScale: new THREE.Vector2(0.66, 0.66),
     roughnessMap: textures.rock.roughnessMap,
-    roughness: 0.86,
+    aoMap: textures.rock.aoMap || null,
+    aoMapIntensity: 0.72,
+    roughness: 0.88,
     metalness: 0.03,
+  });
+  enhanceMaterial(buttressMat, {
+    detailNormalMap: textures.detailNormal,
+    detailScale: 2.1,
+    detailStrength: 0.24,
+    dirtStrength: 0.20,
+    wetStrength: 0.85,
+    wetLevel: 0.9,
+    useVertexAO: true,
+    aoStrength: 0.45,
   });
   disposables.push(buttressMat);
 
@@ -237,22 +271,47 @@ function createHeroRockFormations(textures, disposables) {
   group.name = 'StratifiedRockFormations';
 
   const cliffRockMat = new THREE.MeshStandardMaterial({
-    color: '#a39b8f',
+    color: '#9e978b',
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.68, 0.68),
     roughnessMap: textures.rock.roughnessMap,
-    roughness: 0.86,
+    aoMap: textures.rock.aoMap || null,
+    aoMapIntensity: 0.74,
+    roughness: 0.88,
     metalness: 0.03,
+  });
+  enhanceMaterial(cliffRockMat, {
+    detailNormalMap: textures.detailNormal,
+    detailScale: 2.2,
+    detailStrength: 0.24,
+    dirtStrength: 0.22,
+    wetStrength: 0.8,
+    wetLevel: 0.8,
+    useVertexAO: true,
+    aoStrength: 0.45,
   });
 
   const wetRimMat = new THREE.MeshStandardMaterial({
     color: '#5b6166',
     map: textures.rock.map,
     normalMap: textures.rock.normalMap,
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.62, 0.62),
+    roughnessMap: textures.rock.roughnessMap,
+    aoMap: textures.rock.aoMap || null,
+    aoMapIntensity: 0.65,
     roughness: 0.34,
     metalness: 0.05,
+  });
+  enhanceMaterial(wetRimMat, {
+    detailNormalMap: textures.detailNormal,
+    detailScale: 2.6,
+    detailStrength: 0.18,
+    dirtStrength: 0.15,
+    wetStrength: 0.9,
+    wetLevel: 1.0,
+    useVertexAO: true,
+    aoStrength: 0.4,
   });
   disposables.push(cliffRockMat, wetRimMat);
 
@@ -275,6 +334,7 @@ function createHeroRockFormations(textures, disposables) {
     { x: 33.8, z: -2.0, sx: 2.4, sy: 2.5, sz: 2.2, ry: -0.4, seed: 73, yOff: -0.95 },
   ];
 
+  const rockDecalPlacements = [];
   for (const f of formations) {
     const geo = createStratifiedRockGeometry(1.0, 1.0, f.seed);
     const mesh = new THREE.Mesh(geo, cliffRockMat);
@@ -290,33 +350,58 @@ function createHeroRockFormations(textures, disposables) {
     mesh.receiveShadow = true;
     group.add(mesh);
     disposables.push(geo);
-  }
 
-  // Flat wet basalt rock rims ringing both western tide pools
+    if (elev.centerY > 0.25) {
+      rockDecalPlacements.push({
+        x: f.x,
+        z: f.z,
+        rx: f.sx * 1.15,
+        rz: f.sz * 1.15,
+        yaw: f.ry,
+        yOffset: 0.06,
+      });
+    }
+  }
+  const rockDecals = createContactShadowDecals(rockDecalPlacements, textures?.contactShadow, disposables, {
+    opacity: 0.38,
+    name: 'HeroRockContactShadows',
+  });
+  if (rockDecals) group.add(rockDecals);
+
+  // Flat wet basalt rock rims ringing both western tide pools (batched into 1 InstancedMesh -> saves 25 draw calls!)
   const rng = createRng(5521);
   const rimRockGeo = createStratifiedRockGeometry(0.65, 0.45, 97);
   disposables.push(rimRockGeo);
 
+  const rimCountPerPool = 13;
+  const totalRimRocks = TIDE_POOLS.length * rimCountPerPool;
+  const rimInst = new THREE.InstancedMesh(rimRockGeo, wetRimMat, totalRimRocks);
+  disposables.push(rimInst);
+  rimInst.castShadow = true;
+  rimInst.receiveShadow = true;
+  const rimDummy = new THREE.Object3D();
+  let rimIdx = 0;
+
   for (const pool of TIDE_POOLS) {
-    const count = 13;
-    for (let i = 0; i < count; i += 1) {
-      const a = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+    for (let i = 0; i < rimCountPerPool; i += 1) {
+      const a = (i / rimCountPerPool) * Math.PI * 2 + (rng() - 0.5) * 0.22;
       const rx = pool.rx * lerp(0.95, 1.24, rng());
       const rz = pool.rz * lerp(0.95, 1.24, rng());
       const x = pool.x + Math.cos(a) * rx;
       const z = pool.z + Math.sin(a) * rz;
       const y = getIslandHeight(x, z);
 
-      const rimRock = new THREE.Mesh(rimRockGeo, wetRimMat);
-      rimRock.position.set(x, Math.min(y, pool.waterY + 0.25) - 0.12, z);
-      rimRock.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+      rimDummy.position.set(x, Math.min(y, pool.waterY + 0.25) - 0.12, z);
+      rimDummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
       const s = lerp(0.75, 1.28, rng());
-      rimRock.scale.set(s * 1.15, s * 0.45, s);
-      rimRock.castShadow = true;
-      rimRock.receiveShadow = true;
-      group.add(rimRock);
+      rimDummy.scale.set(s * 1.15, s * 0.45, s);
+      rimDummy.updateMatrix();
+      rimInst.setMatrixAt(rimIdx, rimDummy.matrix);
+      rimIdx += 1;
     }
   }
+  rimInst.instanceMatrix.needsUpdate = true;
+  group.add(rimInst);
 
   return group;
 }
