@@ -198,29 +198,25 @@ function injectNightSeedShader(mat, withHours) {
       : 'uniform float uTime;\nvarying float vNightSeed;';
     const emissiveChunk = withHours
       ? `
-{
-  float offH = 21.75 + fract(vNightSeed * 7.31) * 1.5;
-  float keeper = step(0.87, fract(vNightSeed * 3.17));
-  float lateNight = 1.0 - step(6.0, uHours);
-  float eveningFactor = mix(1.0 - smoothstep(0.0, 0.35, uHours - offH), 1.0, keeper);
-  float predawnFactor = (1.0 - smoothstep(4.6, 5.4, uHours)) * keeper;
-  float winF = mix(eveningFactor, predawnFactor, lateNight);
-  float varP = fract(vNightSeed * 11.7);
-  vec3 winCol = mix(
-    mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.85, 0.62), step(0.55, varP)),
-    vec3(1.0, 0.5, 0.2),
-    step(0.85, varP)
-  );
-  totalEmissiveRadiance = winCol * emissive * winF;
-}
+float offH = 21.75 + fract(vNightSeed * 7.31) * 1.5;
+float keeper = step(0.87, fract(vNightSeed * 3.17));
+float lateNight = 1.0 - step(6.0, uHours);
+float eveningFactor = mix(1.0 - smoothstep(0.0, 0.35, uHours - offH), 1.0, keeper);
+float predawnFactor = (1.0 - smoothstep(4.6, 5.4, uHours)) * keeper;
+float winF = mix(eveningFactor, predawnFactor, lateNight);
+float varP = fract(vNightSeed * 11.7);
+vec3 winCol = mix(
+  mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.85, 0.62), step(0.55, varP)),
+  vec3(1.0, 0.5, 0.2),
+  step(0.85, varP)
+);
+vec3 totalEmissiveRadiance = winCol * emissive * winF;
 `
       : `
-{
-  float hz = 2.4 + fract(vNightSeed * 5.7) * 2.2;
-  float wobble = 0.6 + 0.4 * sin(6.2832 * 0.37 * uTime + vNightSeed * 12.9);
-  float flickerF = 1.0 + 0.1 * sin(6.2832 * hz * uTime + vNightSeed * 6.2832) * wobble;
-  totalEmissiveRadiance = emissive * flickerF;
-}
+float hz = 2.4 + fract(vNightSeed * 5.7) * 2.2;
+float wobble = 0.6 + 0.4 * sin(6.2832 * 0.37 * uTime + vNightSeed * 12.9);
+float flickerF = 1.0 + 0.1 * sin(6.2832 * hz * uTime + vNightSeed * 6.2832) * wobble;
+vec3 totalEmissiveRadiance = emissive * flickerF;
 `;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${fragHead}`)

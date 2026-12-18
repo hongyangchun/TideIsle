@@ -112,6 +112,24 @@ test('window night factor: all lit at dusk, staggered shut-off, keeper wrap, no 
   }
 });
 
+test('window/festoon shader injections declare totalEmissiveRadiance at function scope', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/scene/createArchitecture.js', import.meta.url), 'utf8');
+  const winIdx = src.indexOf('float offH = 21.75 + fract(vNightSeed');
+  const festIdx = src.indexOf('float hz = 2.4 + fract(vNightSeed');
+  assert.ok(winIdx > 0 && festIdx > winIdx, 'both injected chunks present');
+  const winChunk = src.slice(winIdx, festIdx);
+  const festChunk = src.slice(festIdx, festIdx + 400);
+  // The chunk REPLACES the `vec3 totalEmissiveRadiance = emissive;` declaration, so it must
+  // (a) re-declare the variable itself and (b) not sit inside a { } block (which would scope
+  // it away from the outgoingLight use later in main() — the black-canvas regression).
+  assert.ok(/vec3 totalEmissiveRadiance = winCol \* emissive \* winF;/.test(winChunk), 'window chunk declares totalEmissiveRadiance');
+  assert.ok(/vec3 totalEmissiveRadiance = emissive \* flickerF;/.test(festChunk), 'festoon chunk declares totalEmissiveRadiance');
+  for (const [name, chunk] of [['window', winChunk], ['festoon', festChunk]]) {
+    assert.ok(!chunk.trimStart().startsWith('{'), `${name} chunk must not wrap in a scope block`);
+  }
+});
+
 test('window variants distribute across the three colourways', () => {
   const seeds = arch.nightLife.windowSeeds;
   const counts = [0, 0, 0];

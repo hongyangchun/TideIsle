@@ -408,6 +408,11 @@ function initApp() {
       fpsWindowStart = performance.now();
       measuredFps = 0;
     },
+    // Capture/automation affordance: restarts the render loop if the visibility gate
+    // stopped it (e.g. occluded automation window). No-op while the loop is running.
+    startRenderLoop: () => {
+      startRenderLoop();
+    },
     getPerfMetrics: () => {
       if (frameHistoryCount === 0) {
         return { samples: 0, avgFps: measuredFps, p95Ms: 0, onePercentLowFps: measuredFps, initDurationMs };
