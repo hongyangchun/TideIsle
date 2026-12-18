@@ -686,21 +686,63 @@ export function getBiome(x, z) {
 
 /**
  * Gerstner-like wave parameters shared between GLSL ocean shader and CPU buoyancy.
+ *
+ * M2-2 ocean rewrite A-batch: 6 deep-water dispersive components
+ * (λ 48/30/18/10.5/6/3.2, plan P0-05 item ①).
+ * - `freq` is the deep-water wavenumber k = 2π/λ
+ * - `speed` is the deep-water dispersion angular frequency ω = √(g·k)
+ * - `steepness` is the per-wave Gerstner steepness Q; the fleet is scaled so
+ *   that Σ Q·k·A ≈ 0.50 (sharp-but-loop-free crests, plan target 0.45–0.55)
+ * - directions carry a coherent swell bias from the open south-west sea
+ *   toward the village/jetty/lagoon shore.
  */
+function deepWaterWave(dirX, dirZ, wavelength, amp, steepness) {
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const freq = (Math.PI * 2) / wavelength;
+  return Object.freeze({
+    dirX: dirX / len,
+    dirZ: dirZ / len,
+    wavelength,
+    amp,
+    freq,
+    speed: Math.sqrt(9.81 * freq),
+    steepness,
+  });
+}
+
 export const WAVE_COMPONENTS = Object.freeze([
-  { dirX: 0.86, dirZ: 0.51, amp: 0.24, freq: 0.088, speed: 1.05 },
-  { dirX: -0.45, dirZ: 0.89, amp: 0.16, freq: 0.14, speed: 1.38 },
-  { dirX: 0.28, dirZ: -0.96, amp: 0.1, freq: 0.215, speed: 1.75 },
-  { dirX: -0.91, dirZ: -0.41, amp: 0.065, freq: 0.32, speed: 2.2 },
+  deepWaterWave(0.55, -0.83, 48, 0.15, 4.24),
+  deepWaterWave(0.72, -0.69, 30, 0.11, 3.61),
+  deepWaterWave(0.30, -0.95, 18, 0.075, 3.18),
+  deepWaterWave(0.90, -0.36, 10.5, 0.048, 2.90),
+  deepWaterWave(0.14, -0.99, 6, 0.028, 2.84),
+  deepWaterWave(0.62, -0.78, 3.2, 0.014, 3.03),
 ]);
 
+/** Shallow-water wave damping: mask shared verbatim by GPU vertex stage & CPU buoyancy. */
+export const WAVE_MASK_DEPTHS = Object.freeze({ near: 0.05, far: 3.2 });
+/** Radial far-field damp: waves fade out before the horizon rim (255 → 445 world units). */
+export const WAVE_MASK_FAR = Object.freeze({ near: 255, far: 445 });
+
 /**
- * Evaluates wave surface elevation at (x, z, time), dampened near shallow shoreline.
+ * Wave mask: calm waterline (no beach clipping), full swell beyond ~3.2 depth,
+ * fading out radially toward the horizon rim.
+ */
+export function getWaveMask(depth, radialDist) {
+  const shallow = smoothstep(WAVE_MASK_DEPTHS.near, WAVE_MASK_DEPTHS.far, depth);
+  const farDamp = 1 - smoothstep(WAVE_MASK_FAR.near, WAVE_MASK_FAR.far, radialDist);
+  return Math.pow(shallow, 0.8) * farDamp;
+}
+
+/**
+ * Evaluates wave surface elevation at (x, z, time) with the exact GPU mask
+ * (shallow damp ^0.8 * far-field damp), so CPU buoyancy matches the visuals.
  */
 export function getWaveHeight(x, z, time, terrainHeight = null) {
   const h = terrainHeight === null ? getIslandHeight(x, z) : terrainHeight;
   const depth = Math.max(0, SEA_LEVEL - h);
-  const shallowDamp = smoothstep(0.0, 4.2, depth);
+  const radialDist = Math.hypot(x, z);
+  const mask = getWaveMask(depth, radialDist);
 
   let y = 0;
   for (let i = 0; i < WAVE_COMPONENTS.length; i += 1) {
@@ -708,7 +750,7 @@ export function getWaveHeight(x, z, time, terrainHeight = null) {
     const phase = (x * w.dirX + z * w.dirZ) * w.freq + time * w.speed;
     y += Math.sin(phase) * w.amp;
   }
-  return y * (0.22 + 0.78 * shallowDamp);
+  return y * mask;
 }
 
 /**
