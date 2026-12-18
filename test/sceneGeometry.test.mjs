@@ -1604,6 +1604,62 @@ test('west-branch beach chain connects main path to lookout trail (M2-0 P2-1)', 
   }
 });
 
+test('steep slab trains are exactly the registered exemptions and carry handrail + warning marker (M2-0)', () => {
+  // M2-0 known limitation 1, formal disposition: slab trains whose mean chord exceeds 30deg cannot
+  // host a compliant flight (measured: the required riser exceeds the 0.19m limit at tread >=0.28m
+  // within each train's run), so they are exempted as warning-marked, handrailed steep paths. The
+  // registry must match the built scene exactly in both directions.
+  const STEEP_SLAB_EXEMPTIONS = new Map([
+    ['path-seg-9', 'mean chord 35.6deg, max hop 56deg; compliant flight needs riser 0.28m > 0.19m limit; 4 hop handrails on the west drop side + Steep! bollard at the south base'],
+    ['path-seg-16', 'mean chord 49.2deg; compliant flight needs riser 0.253m > 0.19m limit; 2 hop handrails on the west side + Steep! bollard at the south base'],
+  ]);
+  const terrainOf = (s) => getIslandHeight(s.x, s.z);
+  const trains = new Map();
+  for (const s of slabs) {
+    if (!s.name.startsWith('path-seg-')) continue;
+    if (!trains.has(s.name)) trains.set(s.name, []);
+    trains.get(s.name).push(s);
+  }
+  const steep = new Map();
+  for (const [name, arr] of trains) {
+    const spanX = Math.max(...arr.map((s) => s.x)) - Math.min(...arr.map((s) => s.x));
+    const spanZ = Math.max(...arr.map((s) => s.z)) - Math.min(...arr.map((s) => s.z));
+    const alongZ = spanZ >= spanX;
+    arr.sort((a, b) => (alongZ ? a.z - b.z : a.x - b.x));
+    const A = arr[0];
+    const B = arr[arr.length - 1];
+    const run = Math.hypot(B.x - A.x, B.z - A.z);
+    const rise = Math.abs(terrainOf(B) - terrainOf(A));
+    const deg = (Math.atan2(rise, run) * 180) / Math.PI;
+    if (deg > 30) steep.set(name, { arr, deg, alongZ });
+  }
+  assert.deepEqual(
+    [...steep.keys()].sort(),
+    [...STEEP_SLAB_EXEMPTIONS.keys()].sort(),
+    'steep slab trains must match STEEP_SLAB_EXEMPTIONS exactly (both directions)',
+  );
+  for (const [name, { arr, deg, alongZ }] of steep) {
+    assert.ok(STEEP_SLAB_EXEMPTIONS.get(name).length > 20, `exemption reason for ${name} must be documented`);
+    // Handrails: one railing run per hop, endpoints beside the train on the drop side.
+    const hopRails = railings.filter((r) => r.start && arr.some((s) => Math.hypot(r.start.x - s.x, r.start.z - s.z) < 1.0));
+    assert.ok(
+      hopRails.length >= arr.length - 1,
+      `${name} (${deg.toFixed(1)}deg) must carry one handrail run per hop (found ${hopRails.length}, need >=${arr.length - 1})`,
+    );
+    // Posts grounded: each rail endpoint y must match the terrain there (no floating rails).
+    for (const r of hopRails) {
+      const dyS = Math.abs(r.start.y - getIslandHeight(r.start.x, r.start.z));
+      const dyE = Math.abs(r.end.y - getIslandHeight(r.end.x, r.end.z));
+      assert.ok(dyS <= 0.05 && dyE <= 0.05, `${name} handrail endpoint off terrain by ${Math.max(dyS, dyE).toFixed(3)}m`);
+    }
+    // Warning bollard at the south base of the climb.
+    const south = arr[alongZ ? arr.length - 1 : 0];
+    const warn = props.find((p) => p.name === 'steep-warn' && Math.hypot(p.x - south.x, p.z - south.z) < 1.6);
+    assert.ok(warn, `${name} must have a Steep! warning bollard within 1.6m of its south base (${south.x.toFixed(2)},${south.z.toFixed(2)})`);
+  }
+  assert.equal(props.filter((p) => p.name === 'steep-warn').length, 2, 'exactly two steep-path warning bollards expected');
+});
+
 test('T11: festoon lamp post is registered as a prop and keeps >=0.30m net clearance (round-4 A3)', () => {
   const post = props.find((p) => p.name === 'festoon-post');
   assert.ok(post, 'missing festoon-post prop record (T11 registration)');
@@ -1724,14 +1780,14 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 18, pads: 29, props: 21 });
+  assert.deepEqual(before, { stairs: 18, pads: 29, props: 23 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
   assert.equal(rebuilt.stairs.length, 18);
   assert.equal(rebuilt.pads.length, 29);
-  assert.equal(rebuilt.props.length, 21);
+  assert.equal(rebuilt.props.length, 23);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
   assert.equal(getSceneGeometryLog().stairs.length, 18);

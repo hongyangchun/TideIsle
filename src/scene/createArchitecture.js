@@ -23,6 +23,7 @@ import {
   createGroundedPost,
   createLandingPad,
   createRailingRun,
+  createSteepPathWarning,
   createStoneStairFlight,
   createTrailLampPost,
   createWoodenSignpost,
@@ -3825,6 +3826,37 @@ export function createArchitecture(textures, disposables) {
       group.add(slab);
       recordSceneSlab('west-branch-link', c.x, c.z, c.w, c.d, c.yaw);
     }
+  }
+
+  // M2-0 (known limitation 1): the two steep slab trains (path-seg-9 mean chord 35.6deg, max hop
+  // 56deg; path-seg-16 mean chord 49.2deg) are formally exempted from the stair-grade envelope —
+  // compliant flights would need 0.28m / 0.253m risers, above the 0.19m limit at the >=0.28m tread
+  // within each train's run (measured; see STEEP_SLAB_EXEMPTIONS in sceneGeometry.test.mjs). The
+  // disposition per M1 convention: every hop gets a grounded 1.05m handrail run on the drop side
+  // (west) and a "Steep!" warning bollard stands at the south base of each climb.
+  for (const segName of ['path-seg-9', 'path-seg-16']) {
+    const train = getSceneGeometryLog().slabs.filter((s) => s.name === segName);
+    if (train.length < 2) continue;
+    const trainXs = train.map((s) => s.x);
+    const trainZs = train.map((s) => s.z);
+    const alongZ = Math.max(...trainZs) - Math.min(...trainZs) >= Math.max(...trainXs) - Math.min(...trainXs);
+    train.sort((a, b) => (alongZ ? a.z - b.z : a.x - b.x));
+    const railOffset = { x: Math.cos(train[0].yaw) * 0.78, z: -Math.sin(train[0].yaw) * 0.78 };
+    for (let i = 0; i < train.length - 1; i += 1) {
+      const A = train[i];
+      const B = train[i + 1];
+      createRailingRun(group,
+        { x: A.x + railOffset.x, y: getIslandHeight(A.x + railOffset.x, A.z + railOffset.z), z: A.z + railOffset.z },
+        { x: B.x + railOffset.x, y: getIslandHeight(B.x + railOffset.x, B.z + railOffset.z), z: B.z + railOffset.z },
+        { mats: mats.darkWood, geos, postSpacing: 1.2 },
+      );
+    }
+    createSteepPathWarning(group, {
+      x: segName === 'path-seg-9' ? 4.85 : 19.6,
+      z: segName === 'path-seg-9' ? 17.45 : 9.7,
+      mats,
+      geos,
+    });
   }
 
   // Longitudinal stringers (start at the bay end so they never cross the landing/bay steps)
