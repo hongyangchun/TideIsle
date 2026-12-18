@@ -14,14 +14,36 @@ import {
 } from '../data/islandMath.js';
 import { createStratifiedRockGeometry, sampleFootprintElevation } from './createLandforms.js';
 import { createContactShadowDecals, enhanceMaterial } from './textureForge.js';
+import { getWindState, createWindStateBuffer } from '../data/wind.js';
 
 /**
- * Attaches lightweight GPU vertex-shader wind sway to a MeshStandardMaterial via onBeforeCompile.
- * Zero CPU per-vertex overhead; respects world-space phase so adjacent plants ripple organically.
+ * Shared GPU wind uniforms. All wind-swayed vegetation materials reference these
+ * exact value objects via onBeforeCompile, so the render loop updates four floats
+ * per frame (one getWindState call) and every plant in the world responds —
+ * zero per-vertex or per-instance CPU work.
+ */
+function createWindUniforms() {
+  return {
+    uTime: { value: 0 },
+    uWindDir: { value: new THREE.Vector2(1, 0) },
+    uWindStrength: { value: 1 },
+    uWindGust: { value: 0.4 },
+  };
+}
+
+/**
+ * Attaches unified wind-field vertex sway to a MeshStandardMaterial via onBeforeCompile.
+ * The wind direction/strength/gust come from the shared world-wind uniforms so gusts
+ * travel across the island coherently; per-instance phase scatters the motion so
+ * neighbouring plants ripple organically instead of moving in lockstep.
+ * Zero CPU per-vertex overhead.
  */
 function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, heightScale = 1.0 } = {}) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uTime;
+    shader.uniforms.uWindDir = windUniforms.uWindDir;
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
+    shader.uniforms.uWindGust = windUniforms.uWindGust;
     shader.uniforms.uWindAmp = { value: amp };
     shader.uniforms.uWindFreq = { value: freq };
     shader.uniforms.uWindHeightScale = { value: heightScale };
@@ -32,6 +54,9 @@ function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, height
         /* glsl */ `
         #include <common>
         uniform float uWindTime;
+        uniform vec2 uWindDir;
+        uniform float uWindStrength;
+        uniform float uWindGust;
         uniform float uWindAmp;
         uniform float uWindFreq;
         uniform float uWindHeightScale;
@@ -46,11 +71,20 @@ function attachWindSway(material, windUniforms, { amp = 0.14, freq = 1.6, height
         #ifdef USE_INSTANCING
           instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         #endif
-        float phase = (instOrigin.x * 0.35 + instOrigin.z * 0.28 + position.x * 0.7 + position.z * 0.5) + uWindTime * uWindFreq;
-        float gust = sin(phase) + 0.38 * sin(phase * 2.13 + 1.1);
-        transformed.x += gust * uWindAmp * windMask;
-        transformed.z += cos(phase * 0.86) * uWindAmp * 0.65 * windMask;
-        transformed.y -= abs(gust) * uWindAmp * 0.14 * windMask;
+        // Travelling gust wave: phase advances along the world wind direction so
+        // gust fronts sweep across meadows as visible grass waves.
+        float waveCoord = dot(instOrigin.xz, uWindDir) * 0.42 + position.x * 0.6 + position.z * 0.5;
+        float travel = uWindTime * uWindFreq * (0.85 + uWindStrength * 0.9);
+        float gustWave = sin(waveCoord - travel) * 0.62 + 0.38 * sin(waveCoord * 1.83 - travel * 2.13 + 1.1);
+        float sway = uWindAmp * uWindStrength * (0.58 + 0.6 * uWindGust) * (0.5 + 0.5 * gustWave);
+        transformed.x += uWindDir.x * sway * windMask;
+        transformed.z += uWindDir.y * sway * windMask;
+        transformed.y -= abs(gustWave) * uWindAmp * 0.13 * uWindStrength * windMask;
+        // High-frequency leaf flutter, gated by gust energy.
+        float flutter = sin(uWindTime * (6.5 + uWindStrength * 3.5) + waveCoord * 2.7)
+          * uWindAmp * 0.2 * uWindStrength * (0.35 + uWindGust) * windMask;
+        transformed.x += flutter * 0.6;
+        transformed.z -= flutter * 0.45;
         `,
       );
   };
@@ -517,7 +551,9 @@ export function createVegetationAndEcology(textures, disposables) {
   const group = new THREE.Group();
   group.name = 'IslandEcology';
 
-  const windUniforms = { uTime: { value: 0 } };
+  const windUniforms = createWindUniforms();
+  const windState = createWindStateBuffer();
+  windState.angle = 0;
   const dummy = new THREE.Object3D();
   const colorTmp = new THREE.Color();
 
@@ -1463,7 +1499,12 @@ export function createVegetationAndEcology(textures, disposables) {
 
   // ---- Per-Frame Update ----
   function update(elapsedTime, celestial) {
+    // Unified world wind field -> 4 uniform writes per frame (see src/data/wind.js).
+    getWindState(elapsedTime, celestial.dayFactor, windState);
     windUniforms.uTime.value = elapsedTime;
+    windUniforms.uWindDir.value.set(windState.dirX, windState.dirZ);
+    windUniforms.uWindStrength.value = windState.strength;
+    windUniforms.uWindGust.value = windState.gust;
 
     // 1. Articulated seagulls
     const speedScale = lerp(0.62, 1.0, celestial.dayFactor);
@@ -1547,5 +1588,5 @@ export function createVegetationAndEcology(textures, disposables) {
     }
   }
 
-  return { group, update };
+  return { group, update, windUniforms, windState };
 }
