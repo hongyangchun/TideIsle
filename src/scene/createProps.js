@@ -10,12 +10,12 @@ import { createVegetationAndEcology } from './createVegetation.js';
  *   broadleaf canopy trees, banana plants, ferns, flowering shrubs, multi-blade grass & reeds,
  *   water lilies, hanging vines, grounded boulders, seagulls, butterflies, dragonflies & fireflies)
  */
-export function createProps({ textures = null } = {}) {
+export function createProps({ textures = null, quality = null, beamMode = null } = {}) {
   const group = new THREE.Group();
   group.name = 'IslandProps';
   const disposables = [];
 
-  const architecture = createArchitecture(textures, disposables);
+  const architecture = createArchitecture(textures, disposables, quality, { beamMode });
   const ecology = createVegetationAndEcology(textures, disposables);
 
   group.add(architecture.group, ecology.group);

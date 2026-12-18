@@ -48,7 +48,9 @@ function initApp() {
   if (!canvas) return;
 
   // ---- Quality Tier Detection & Adaptive Scaling ----
-  const initialTier = detectQualityTier({
+  // QA/debug override: ?quality=high|medium|low pins a tier for A/B captures.
+  const qualityOverride = new URLSearchParams(window.location.search).get('quality');
+  const detectedTier = detectQualityTier({
     width: window.innerWidth,
     height: window.innerHeight,
     devicePixelRatio: window.devicePixelRatio || 1,
@@ -56,6 +58,7 @@ function initApp() {
     userAgent: navigator.userAgent || '',
     hardwareConcurrency: navigator.hardwareConcurrency || 8,
   });
+  const initialTier = ['high', 'medium', 'low'].includes(qualityOverride) ? qualityOverride : detectedTier;
   const quality = getQualityConfig(initialTier);
   const adaptiveQuality = createAdaptiveQualityController(quality);
   const baseResScale = quality.defaultResolutionScale ?? 1.0;
@@ -122,7 +125,8 @@ function initApp() {
     ),
     shadowFar: getShadowQualityConfig(quality.tier).maxFar,
   });
-  const props = createProps({ textures });
+  const beamModeOverride = new URLSearchParams(window.location.search).get('beam');
+  const props = createProps({ textures, quality, beamMode: beamModeOverride });
 
   scene.add(sky.group, terrain.mesh, landforms.group, ocean.mesh, props.group);
 

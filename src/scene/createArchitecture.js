@@ -25,6 +25,10 @@ import {
   computeLanternBreath,
 } from '../data/nightLights.js';
 import {
+  computeBeamDayFade,
+  getLightBeamConfig,
+} from '../data/lightBeam.js';
+import {
   createGroundedPost,
   createLandingPad,
   createRailingRun,
@@ -160,6 +164,203 @@ function createBeamMaterial() {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
+}
+
+/**
+ * F2b High-tier volumetric beam: 14-step ray-march clipped to the beam's AABB
+ * (truncated cone in beam-local space), with 3D/2D dust-mist grain and distance
+ * attenuation. Additive, depth-tested, no depth write: one draw call per beam.
+ * The march runs in the beam material itself (no extra post pass / render target)
+ * so the effect stays inside the plan's pass and memory budgets.
+ */
+function createVolumetricBeamMaterial(config) {
+  const steps = Math.max(12, Math.min(16, config.marchSteps || 14));
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color('#ffebb2') },
+      uIntensity: { value: 0.0 },
+      uDayFade: { value: 0.0 },
+      uOpacity: { value: config.nightOpacity ?? 0.62 },
+      uTime: { value: 0 },
+      uApex: { value: new THREE.Vector3() },
+      uAxis: { value: new THREE.Vector3(0, 0, 1) },
+      uLength: { value: 54.0 },
+      uRadius: { value: 5.6 },
+      uNoiseScale: { value: config.noiseScale ?? 0.075 },
+      uGrain: { value: config.grainStrength ?? 0.55 },
+      uAngularScale: { value: config.angularNoiseScale ?? 2.4 },
+      uWidthSpread: { value: config.widthSpread ?? 0.06 },
+      uDensity: { value: config.density ?? 1.0 },
+      uRadialPower: { value: config.radialPower ?? 1.6 },
+      uAxialPower: { value: config.axialPower ?? 0.7 },
+      uDistanceFalloff: { value: config.distanceFalloff ?? 0.045 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #define BEAM_STEPS ${steps}
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      uniform float uDayFade;
+      uniform float uOpacity;
+      uniform float uTime;
+      uniform vec3 uApex;
+      uniform vec3 uAxis;
+      uniform float uLength;
+      uniform float uRadius;
+      uniform float uNoiseScale;
+      uniform float uGrain;
+      uniform float uAngularScale;
+      uniform float uWidthSpread;
+      uniform float uDensity;
+      uniform float uRadialPower;
+      uniform float uAxialPower;
+      uniform float uDistanceFalloff;
+      varying vec3 vWorldPos;
+
+      float hash13(vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.zyx + 31.32);
+        return fract((p.x + p.y) * p.z);
+      }
+      float vnoise3(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float n000 = hash13(i);
+        float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+        float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+        float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+        float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+        float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+        float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+        float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+        return mix(
+          mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+          mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+          f.z
+        );
+      }
+      float vnoise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash13(vec3(i, 0.0));
+        float b = hash13(vec3(i + vec2(1.0, 0.0), 0.0));
+        float c = hash13(vec3(i + vec2(0.0, 1.0), 0.0));
+        float d = hash13(vec3(i + vec2(1.0, 1.0), 0.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      // Truncated-cone intersection: apex at uApex, opening along uAxis, half-angle
+      // set by uRadius / uLength. Returns (tNear, tFar), clamped to the axial span.
+      vec2 coneHit(vec3 ro, vec3 rd) {
+        vec3 oc = ro - uApex;
+        float k = uRadius / uLength;
+        float dz = dot(rd, uAxis);
+        float oz = dot(oc, uAxis);
+        vec3 dr = rd - uAxis * dz;
+        vec3 orr = oc - uAxis * oz;
+        float a = dot(dr, dr) - k * k * dz * dz;
+        float b = 2.0 * (dot(orr, dr) - k * k * oz * dz);
+        float c = dot(orr, orr) - k * k * oz * oz;
+        float t0 = -1e9;
+        float t1 = 1e9;
+        if (abs(a) < 1e-6) {
+          if (abs(b) > 1e-6) {
+            float t = -c / b;
+            t0 = max(t0, t);
+            t1 = min(t1, t);
+          }
+        } else {
+          float disc = b * b - 4.0 * a * c;
+          if (disc < 0.0) return vec2(-1.0);
+          float sq = sqrt(disc);
+          float ta = (-b - sq) / (2.0 * a);
+          float tb = (-b + sq) / (2.0 * a);
+          if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
+          t0 = max(t0, ta);
+          t1 = min(t1, tb);
+        }
+        if (abs(dz) < 1e-6) {
+          if (oz < 0.0 || oz > uLength) return vec2(-1.0);
+        } else {
+          float tz0 = (0.0 - oz) / dz;
+          float tz1 = (uLength - oz) / dz;
+          if (tz0 > tz1) { float tmp = tz0; tz0 = tz1; tz1 = tmp; }
+          t0 = max(t0, tz0);
+          t1 = min(t1, tz1);
+        }
+        if (t1 <= max(t0, 0.0)) return vec2(-1.0);
+        return vec2(max(t0, 0.0), t1);
+      }
+
+      void main() {
+        vec3 ro = cameraPosition;
+        vec3 rd = normalize(vWorldPos - ro);
+        float tFrag = length(vWorldPos - ro);
+        vec2 hit = coneHit(ro, rd);
+        if (hit.x < 0.0) discard;
+        float t0 = hit.x;
+        float t1 = min(hit.y, tFrag);
+        if (t1 <= t0) discard;
+
+        vec3 t1v = normalize(cross(uAxis, abs(uAxis.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        vec3 t2v = cross(uAxis, t1v);
+
+        float dt = (t1 - t0) / float(BEAM_STEPS);
+        // Per-pixel jitter hides the discrete slice banding in the dust grain.
+        float jitter = hash13(vec3(gl_FragCoord.xy, uTime));
+        float trans = 1.0;
+        vec3 acc = vec3(0.0);
+        for (int i = 0; i < BEAM_STEPS; i++) {
+          float t = t0 + (float(i) + jitter) * dt;
+          vec3 p = ro + rd * t;
+          vec3 rel = p - uApex;
+          float z = dot(rel, uAxis);
+          float zt = clamp(z / uLength, 0.0, 1.0);
+          float r = length(rel - uAxis * z);
+          float rMax = max(zt * uRadius, 0.05);
+          float radial = clamp(r / rMax, 0.0, 1.0);
+          float radialD = pow(1.0 - radial, uRadialPower);
+          float axial = smoothstep(0.0, 0.06, zt) * pow(1.0 - zt, uAxialPower);
+
+          // Grain cells widen with range so the dust stays coherent as the cone opens.
+          float widthScale = 1.0 + t * uWidthSpread;
+          float n3a = vnoise3(p * (uNoiseScale / widthScale) + vec3(0.0, uTime * 0.35, uTime * 0.11));
+          float n3b = vnoise3(p * (uNoiseScale * 2.7 / widthScale) - vec3(uTime * 0.2, 0.0, uTime * 0.17));
+          float ang = atan(dot(rel, t2v), dot(rel, t1v));
+          float n2 = vnoise2(vec2(ang * uAngularScale, zt * 7.0 - uTime * 0.45));
+          float grain = 1.0 - uGrain + 2.0 * uGrain * (n3a * 0.5 + n3b * 0.3 + n2 * 0.2);
+
+          float distAtt = 1.0 / (1.0 + t * uDistanceFalloff);
+          float dens = radialD * axial * grain * uDensity * distAtt;
+          float stepAlpha = clamp(dens * dt * 0.5, 0.0, 0.35);
+          acc += uColor * stepAlpha * trans;
+          trans *= (1.0 - stepAlpha);
+          if (trans < 0.02) break;
+        }
+
+        vec3 col = acc * uIntensity * uDayFade * uOpacity;
+        if (max(col.r, max(col.g, col.b)) < 0.0015) discard;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+  });
+  material.userData.beamMode = 'volumetric';
+  material.userData.marchSteps = steps;
+  return material;
 }
 
 /**
@@ -832,7 +1033,12 @@ function batchStaticArchitectureMeshes(root, disposables = null) {
  * Builds all handcrafted Sprint 2 architecture, fishing village, jetty/boats,
  * campfire camp, coastal path, creek footbridge & shoreline life details.
  */
-export function createArchitecture(textures, disposables) {
+export function createArchitecture(textures, disposables, quality = null, options = {}) {
+  const beamConfig = getLightBeamConfig(quality?.tier || 'high');
+  // QA hook (?beam=cone|volumetric) for same-machine A/B captures; defaults to the tier config.
+  const beamModeOverride =
+    options.beamMode === 'cone' || options.beamMode === 'volumetric' ? options.beamMode : null;
+  const volumetricBeamMode = (beamModeOverride || beamConfig.mode) === 'volumetric';
   // Reset the dev geometry registry per build so repeated builds/tests never accumulate records.
   resetSceneGeometryLog();
   nightWindowSeedCounter = 0;
@@ -1605,21 +1811,42 @@ export function createArchitecture(textures, disposables) {
   }
   disposables.push(lensCoreGeo, prismRingGeo, bullseyeGeo);
 
-  const beamMat = createBeamMaterial();
   const beamGeo = new THREE.ConeGeometry(5.6, 54, 24, 1, true);
   beamGeo.translate(0, -27, 0);
   beamGeo.rotateX(-Math.PI / 2);
-  disposables.push(beamGeo, beamMat);
+  disposables.push(beamGeo);
 
-  // Negative X rotation dips the -Z cone mouth gently downward toward the ocean surface
-  const beam1 = new THREE.Mesh(beamGeo, beamMat);
-  beam1.rotation.x = -0.08;
-  beam1.renderOrder = 3;
-  const beam2 = new THREE.Mesh(beamGeo, beamMat);
-  beam2.rotation.y = Math.PI;
-  beam2.rotation.x = -0.08;
-  beam2.renderOrder = 3;
-  beamRig.add(beam1, beam2);
+  // High: volumetric ray-march materials (one per beam so apex/axis stay independent).
+  // Medium/Low: the original shared additive cone material.
+  let beamMat = null;
+  const volumetricBeams = [];
+  if (volumetricBeamMode) {
+    for (let i = 0; i < 2; i += 1) {
+      const volMat = createVolumetricBeamMaterial(beamConfig);
+      disposables.push(volMat);
+      const beam = new THREE.Mesh(beamGeo, volMat);
+      beam.name = `LighthouseBeam${i}`;
+      beam.rotation.x = -0.08;
+      beam.rotation.y = i === 0 ? 0 : Math.PI;
+      beam.renderOrder = 3;
+      beamRig.add(beam);
+      volumetricBeams.push({ mesh: beam, material: volMat });
+    }
+  } else {
+    beamMat = createBeamMaterial();
+    disposables.push(beamMat);
+    // Negative X rotation dips the -Z cone mouth gently downward toward the ocean surface
+    const beam1 = new THREE.Mesh(beamGeo, beamMat);
+    beam1.name = 'LighthouseBeam0';
+    beam1.rotation.x = -0.08;
+    beam1.renderOrder = 3;
+    const beam2 = new THREE.Mesh(beamGeo, beamMat);
+    beam2.name = 'LighthouseBeam1';
+    beam2.rotation.y = Math.PI;
+    beam2.rotation.x = -0.08;
+    beam2.renderOrder = 3;
+    beamRig.add(beam1, beam2);
+  }
 
   // Ribbed Verdigris Copper Cupola Dome + Brass Vent Ball + Weathervane Finial
   const domeGeo = new THREE.SphereGeometry(1.52, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56);
@@ -4815,7 +5042,21 @@ export function createArchitecture(textures, disposables) {
 
     // 1. Lighthouse rotating Fresnel lens & dual volumetric beams + 4 consolidated PointLights
     beamRig.rotation.y = elapsedTime * 0.56;
-    beamMat.uniforms.uIntensity.value = computeBeamIntensity(nightAmt, elapsedTime);
+    const beamIntensity = computeBeamIntensity(nightAmt, elapsedTime);
+    if (volumetricBeams.length) {
+      const dayFade = computeBeamDayFade(celestial.dayFactor, beamConfig.dayMaxOpacity);
+      for (const b of volumetricBeams) {
+        b.mesh.updateWorldMatrix(true, false);
+        const u = b.material.uniforms;
+        b.mesh.getWorldPosition(u.uApex.value);
+        u.uAxis.value.set(0, 0, 1).transformDirection(b.mesh.matrixWorld);
+        u.uTime.value = elapsedTime;
+        u.uIntensity.value = beamIntensity;
+        u.uDayFade.value = dayFade;
+      }
+    } else if (beamMat) {
+      beamMat.uniforms.uIntensity.value = beamIntensity;
+    }
     mats.lensGlow.emissiveIntensity = lerp(0.6, 5.4, nightAmt);
     mats.windowGlow.emissiveIntensity = lerp(0.08, 3.1, nightAmt);
     // M2-4: lantern breathing (3-6 Hz, ±5%) & per-window/per-bulb shader curves.
