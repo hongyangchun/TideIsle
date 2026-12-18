@@ -1,4 +1,4 @@
-# TideIsle · 潮屿 地形、建筑与生态布局设计（Sprint 1 + Sprint 2 + M1 可达性硬修）
+# TideIsle · 潮屿 地形、建筑与生态布局设计（Sprint 1 + Sprint 2 + M1 可达性硬修；M2-6 未改动几何）
 
 本文档定义 TideIsle 程序化海岛的地理格局、建筑群锚点、可达性步行网络、植被避让约定与高度参考。**所有坐标与源码 `src/data/islandMath.js` 中的 `LANDMARKS` / `FOOTPATH_POINTS` / `BRANCH_FOOTPATHS` 保持 100% 一致（唯一事实源）**。
 
@@ -109,6 +109,8 @@
   - 数据：木屋门廊 5 级 + 前院过渡 6 级；灯塔上段 3 级 + 下段 14 级 = 17 级；船屋陆侧 3 级 + 栈桥连接 3 级；渔屋 12 级（踏高 0.182/踏面 0.298）；湾屋 2+10 级；西崖观景台 19+8+3+6=36 级（4 个平台）；主路自动梯 `path-seg-3/7/8/15` = 5/9/8/7 级；栈桥头 2 级；晾网平台无梯段出口（见已知妥协 2）；石板共 55 块（含 `west-branch-link` 4 块、`campfire-branch` 3 块）；主路/支路 2.5 m 灯柱 9 盏（均距路中线 ≥0.8 m）+ 带 CanvasTexture 文字箭头的木路牌 3 处；登记道具共 21 件。
 
 ---
+
+> M2-6 说明：本阶段仅重设 6 个摄影机位参数与竖屏补偿/HUD 布局（见 `src/data/cameras.js` 与 README「M2-6」），**不移动任何建筑、地形锚点、净空带或步行网络**；上文全部坐标、18 段梯段 / 125 级 / 29 处平台 / 21 件道具 / 55 块石板计数保持与 `LANDMARKS`、`test/sceneGeometry.test.mjs` 一致。
 
 ## 5. 建筑净空与植被生态约束（`ARCHITECTURAL_FOOTPRINTS` & `isInsideClearZone`）
 
