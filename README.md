@@ -12,7 +12,7 @@
   - **守塔木屋与渔村聚落**：守塔木屋（石基半木构、陶瓦坡顶老虎窗、门廊灯、柴垛木桶、门廊 5 级条石台阶 + 转角平台 + 6 级过渡踏步落到真实前院平台）、码头船屋（木桩码坪、吊钩、救生圈、东缘 3 级陆侧石阶与南缘 3 级木连接梯）、半坡 L 形石砌渔屋（青瓦顶、落地木柱与斜撑阳台、12 级石阶，新长椅在独立台地上座高实测 0.49 m）、海湾条纹布棚木屋（4 根落地廊柱、从前缘栏杆开口向外 2 级 + 转角平台 + 10 级台阶，不穿甲板）、带棚晾网架工作平台（M2-0 登记为装饰性作业平台、不可达，西面留 1.2 m 平缓滩肩非正式进出，见 `docs/ISLAND_LAYOUT.md`）、**溪口 6.8 m 低拱木桥**（两端石台平台 + 主路东岸转向平台与石阶）与西崖观景台 **4 段 36 级**折返石阶支线（4 个平台，段间零相交），多座烟囱随昼夜飘散柔烟，石板主路（含支路、陡段自动石阶与 2.5 m 路灯柱、CanvasTexture 文字箭头路牌）串联全岛，主路不再穿屋/穿塔/穿桥下。
   - **栈桥渔舟与海滩营火**：逐桩入海床的斜撑木桩、1.05 m 绳索护栏栈桥、尖艏搭接板渔舟（船板/船座/船桨/船头灯/系岸缆绳）+ 滩头搁浅小艇、三脚架吊锅营火与毛毯浮木凳、潮汐池海星与贝壳。
 - **多层次风动热带植被与微生态**：重做弯曲渐细环纹椰子树（11–12 片细分羽状复叶 + GPU 顶点风摆 + 椰果簇），搭配热带阔叶冠树、芭蕉丛、蕨类、扶桑/鸡蛋花灌木、多叶弧形风动草丛、溪畔芦苇、深潭睡莲、拱门垂藤，以及盘旋海鸥、白昼蝴蝶与溪畔蜻蜓、入夜萤火虫。
-- **自定义 GLSL 动态海洋与 HDR 后期管线**：径向加密圆形海面 + 6 组深水频散 Gerstner 波（λ 48–3.2，ω=√(gk)，ΣQkA≈0.50，与 CPU 浮力共用量纲与波掩码）+ 多尺度水法线纹理波光 + Schlick Fresnel × 共享大气天空反射（含太阳/月亮光路与方位暖带）+ 三叶太阳/月亮波光高光 + 深度相关吸收与真透明浅滩透底 + Voronoi 焦散 + 四层自然泡沫（细浪前缘线/气泡细胞/礁石 collar/雅可比白浪）；配合自然低饱和摄影调色板（白昼清透、黄昏暖金不紫粉、夜晚暗部沉而暖光出挑）、主光主导的海岸光照比例（大幅削减 rim/hemi 影棚补光）、烘焙顶点 AO、接触阴影贴花、2048 软阴影与 `EffectComposer` HDR 后期（克制 Bloom + 摄影感 grade + ACESFilmic）及桌面/移动画质自适应；High 档内部渲染缩放 0.78 在 DPR=1（1440×900 实际渲染 1123×702）与 Retina（1.56×）下均生效，High 档 MSAA 由 4 降为 2，1440×900 稳跑 60 FPS。
+- **自定义 GLSL 动态海洋与 HDR 后期管线**：径向加密圆形海面 + 6 组深水频散 Gerstner 波（λ 48–3.2，ω=√(gk)，ΣQkA≈0.50，与 CPU 浮力共用量纲与波掩码）+ 多尺度水法线纹理波光 + Schlick Fresnel × 共享解析大气天空反射（逐通道 Rayleigh/Mie、太阳/月亮光路、方位暖带与 2D 云倒影）+ 三叶太阳/月亮波光高光 + 深度相关吸收与真透明浅滩透底 + Voronoi 焦散 + 四层自然泡沫（细浪前缘线/气泡细胞/礁石 collar/雅可比白浪）；**解析大气天穹**（逐通道 Rayleigh βR 气质量透射 + HG Mie 前向散射日晕 + 地平线雾霭 + 维纳斯带，昼夜平滑过渡、太阳/月亮方位与高度一致着色）+ **单一投影 2D 程序云层**（512² 四通道可平铺云噪声、自阴影与金边/月银边、统一风场漂移、海面反射同源云层，替代 165 球云 −58k 三角）；配合自然低饱和摄影调色板（白昼清透、黄昏暖金不紫粉、夜晚暗部沉而暖光出挑）、主光主导的海岸光照比例（大幅削减 rim/hemi 影棚补光）、烘焙顶点 AO、接触阴影贴花、2048 软阴影与 `EffectComposer` HDR 后期（克制 Bloom + 摄影感 grade + ACESFilmic）及桌面/移动画质自适应；High 档内部渲染缩放 0.78 在 DPR=1（1440×900 实际渲染 1123×702）与 Retina（1.56×）下均生效，High 档 MSAA 由 4 降为 2，1440×900 稳跑 60 FPS。
 - **24 小时连续昼夜循环与纯 Web Audio 合成声景**：连续日夜光影与星月天穹，同步驱动室内窗光、灯串、灯塔光束与营火；纯 Web Audio API 实时合成多层海浪涌动、拍岸白沫与随昼夜节奏变化的海鸥滑音啼叫。
 - **克制电影感响应式 HUD**：弱化底部提示条，将快捷操作收纳进顶部 `?` 弹出说明卡；随白昼/黄昏/深夜自适应磨砂玻璃透明度，桌面与移动端均无文案截断且触摸控件均 `≥ 44px`。
 
@@ -97,6 +97,20 @@
 | ![拱门飞瀑换代后](docs/screenshots/m2-ocean-after-cam4.png) |
 
 
+### M2-3 解析大气 + 2D 程序云（前后对比 · 同机位同时刻 1440×900，晨 06:40 / 午 12:00 / 暮 17:21 / 夜 21:30）
+
+共享 `atmosphereSky` 升级为解析大气散射（逐通道 Rayleigh βR 视线/太阳气质量透射——太阳高度一致着色、Henyey-Greenstein Mie 前向散射日晕、地平线雾霭带（向日暖/背日冷）、反日侧维纳斯带；月亮盘/银河保留），天穹与海面反射仍共用同一 GLSL 无分叉。165 球棉花云（58k 三角）删除，改为单一投影 2D 程序云层：512² 四通道可平铺云噪声（R 平滑团块场 / G 细节 / B Worley 侵蚀 / A Worley 反相），天穹全自阴影 + 高层拉伸卷云，海面反射用同源 2-tap 廉价变体；漂移由统一风场（`wind.js`）经 `cloudDrift.js` 纯函数推进（白昼海风快、夜间陆风慢、阵风调制），昼夜云色来自 `dayNight` 调色板。0 新增 draw call，三角 −8.9%。
+
+| 海湾全景 cam1：晨 → 夜（上「前」下「后」） | 拱门飞瀑 cam4：晨 → 夜（上「前」下「后」） |
+| :---: | :---: |
+| ![cam1 晨 前](docs/screenshots/m2-sky-before-dawn-cam1.png) → ![cam1 晨 后](docs/screenshots/m2-sky-after-dawn-cam1.png) | ![cam4 晨 前](docs/screenshots/m2-sky-before-dawn-cam4.png) → ![cam4 晨 后](docs/screenshots/m2-sky-after-dawn-cam4.png) |
+| ![cam1 午 前](docs/screenshots/m2-sky-before-noon-cam1.png) → ![cam1 午 后](docs/screenshots/m2-sky-after-noon-cam1.png) | ![cam4 午 前](docs/screenshots/m2-sky-before-noon-cam4.png) → ![cam4 午 后](docs/screenshots/m2-sky-after-noon-cam4.png) |
+| ![cam1 暮 前](docs/screenshots/m2-sky-before-dusk-cam1.png) → ![cam1 暮 后](docs/screenshots/m2-sky-after-dusk-cam1.png) | ![cam4 暮 前](docs/screenshots/m2-sky-before-dusk-cam4.png) → ![cam4 暮 后](docs/screenshots/m2-sky-after-dusk-cam4.png) |
+| ![cam1 夜 前](docs/screenshots/m2-sky-before-night-cam1.png) → ![cam1 夜 后](docs/screenshots/m2-sky-after-night-cam1.png) | ![cam4 夜 前](docs/screenshots/m2-sky-before-night-cam4.png) → ![cam4 夜 后](docs/screenshots/m2-sky-after-night-cam4.png) |
+
+渔村栈桥 cam2 四时刻前后对照（晨/午/暮/夜）：![cam2 晨 前](docs/screenshots/m2-sky-before-dawn-cam2.png) / ![cam2 晨 后](docs/screenshots/m2-sky-after-dawn-cam2.png) · ![cam2 午 前](docs/screenshots/m2-sky-before-noon-cam2.png) / ![cam2 午 后](docs/screenshots/m2-sky-after-noon-cam2.png) · ![cam2 暮 前](docs/screenshots/m2-sky-before-dusk-cam2.png) / ![cam2 暮 后](docs/screenshots/m2-sky-after-dusk-cam2.png) · ![cam2 夜 前](docs/screenshots/m2-sky-before-night-cam2.png) / ![cam2 夜 后](docs/screenshots/m2-sky-after-night-cam2.png)
+
+
 ### M1 性能、显存与降级口径
 
 - **浏览器实测**（Orca 内嵌 Chromium，1440×900，High，`getPerfMetrics()` 300 帧 rAF 窗口；临时基线 worktree 使用同一 `frameHistory` 仪器化口径，测完已删除）：
@@ -111,6 +125,10 @@
     - 基线 `f06d9d6`（M2-2 换代前）：cam1 avg **33.1** FPS（p95 49.3ms）/ cam2 avg **34.4**（p95 35.1）/ cam4 avg **37.3**（p95 35.0）；draw calls **435 / 435 / 406**（机位相关）、triangles **655,484 / 655,484 / 653,184**、textures 49。
     - M2-2 后（`30beb66`）：cam1 avg **33.5 / 32.3**（两轮，均值 32.9，-0.6%）、cam2 avg **34.9**（+1.5%）、cam4 avg **36.7**（-1.6%）；p95 48.1–49.6ms（cam1）/ ~35.2ms（cam2/cam4）与基线逐项持平（差异在单轮噪声 ±1 FPS 内，口径为「A/B 持平或提升」）；draw calls **435 / 435 / 406 逐项持平（增量 0 ≤ 2 上限）**、triangles **655,484 / 655,484 / 653,184 逐项持平（+0.00% ≤ 15% 上限，海面仍为单一网格批次）**、textures 51（新增 256² 水法线 + 256² 泡沫气泡纹理，0 draw call 增量）。
     - 备注：着色器开销 +≈1–2 ms/帧与计划 P0-05 A 批预算一致；新增 shadow 接收（PCFSoft 采样）与 4 层泡沫/焦散被 9→5 次纹理采样瘦身与分支门控对冲。
+  - **M2-3 解析大气 + 2D 云同机位 A/B 实测**（独立有头 Chrome 1440×900（CDP deviceScaleFactor 2）、High 档、暂停于 17:35、`resetPerfMetrics()` 后 300 帧窗口；**交错轮换口径**：基线 `88c5add` 临时 worktree（同仪器）与 M2-3 构建在同一段时段内逐轮交替各测 2 轮，抵消机器负载漂移；自适应档回落后两版同在 drawingBuffer 1752×1095；本时段环境 rAF 上限 ≈50 Hz 口径同上）：
+    - 基线 `88c5add`：cam1 avg **28.3 / 28.3**（均值 28.3，p95 50.1–51.2ms）/ cam2 avg **29.8 / 29.4**（均值 29.6，p95 ~50.2ms）；draw calls **442 / 428**（机位相关）、triangles **656,120 / 654,848**、textures 51。
+    - M2-3 后：cam1 avg **28.3 / 28.7**（均值 28.5，**+0.7% 持平**）/ cam2 avg **30.3 / 30.6**（均值 30.45，**+2.9% 持平略升**）；draw calls **441 / 427（−1：165 球云 InstancedMesh 删除，投影云层并入天穹片元 0 新增批次，增量 ≤3 上限）**、triangles **598,040 / 596,768（−8.9% ≪ +10% 上限，删除 58k 球云三角）**、textures 52（新增 512² 四通道云噪声 1MB，天穹/海面共享同一实例）、geometries 126、init 时长与基线同级（+≈0.1–0.5s 云噪声一次性生成）。
+    - 备注：云层着色开销（天穹 2–4 次云噪声采样 + 海面反射 2-tap 廉价变体 + 晴空像素早退分支）被 58k 三角与 165 球透明 overdraw 的删除对冲，交错 A/B 净持平或略升；云影投射（云层对地面/海面的低成本近似）本阶段未开启（计划 P0-06 标注可选，保留性能余量）。
   - 显存：`textureForge` Worker 7/7 升级完成（6 套 512² + 1 张 1024² 岩石 albedo），实测纹理内存 30.42MB，相对基线估算增量 **+26.7MB**（≤32MB 预算）；`bootstrapExtraBytes` 1,085,440。
 - **p95 口径**：DPR1 下 p95 仍比 16.6ms 红线高约 0.6–1.0ms（rAF 合成器抖动）；基线 DPR1 同方法 p95 17.20ms 表明该抖动并非 M1 新增。Retina 下 High 档 MSAA 由 4 降为 2（`src/data/quality.js:23`）配合 Worker 与 0.78× 内部缩放，将 p95 从 33.30ms 降至 17.30ms、1% low 从 29.4 提升到 55.2 FPS。
 - **Worker 降级**：无 `Worker` 或 Worker 初始化失败时，`textureForge` 进入 `fallback-boot`，保留 256² boot 贴图且不阻塞主线程（不做 idle 分片升级，也不回退主线程同步生成）；Medium/Low 档本身按低分辨率/低设置启动。移动端 390×844 冒烟：Low 档 390×844 画布、无横向溢出、avg 60 FPS。
@@ -183,12 +201,13 @@ TideIsle/
 │   │   ├── createStairs.js     # 落地石阶/平台/栏杆/柱基生成器（createStoneStairFlight 等）
 │   │   ├── createLandforms.js  # 天然海蚀拱门、层叠礁岩海蚀柱、潮汐池与动态瀑布/深潭/溪流水雾
 │   │   ├── createOcean.js      # 自定义 GLSL 频散 Gerstner 波、多尺度水法线波光、共享大气反射、真透明与四层泡沫海面
-│   │   ├── atmosphereSky.js    # 天穹/海面反射/雾平共享的大气天空 GLSL（单一来源）
+│   │   ├── atmosphereSky.js    # 天穹/海面反射/雾平共享的解析大气 GLSL + 共享 2D 云层（单一来源，M2-3）
+│   │   ├── cloudDrift.js       # 云层漂移：统一风场驱动的纯函数偏移推进（天穹与海面反射共用）
 │   │   ├── createArchitecture.js # 精雕灯塔、守塔木屋、渔村聚落、木拱溪桥、栈桥渔舟、吊锅营火与炊烟
 │   │   ├── createVegetation.js # 重做风动椰林、阔叶树、芭蕉、蕨类、花丛、草丛、芦苇、睡莲、海鸥与昆虫；M2-1 叶卡图集实例化批次与风场 uniforms 接线
 │   │   ├── createProps.js      # 建筑与生态总装配入口
 │   │   ├── createPostProcessing.js # HDR EffectComposer + 克制 Bloom + 电影感调色与移动降级
-│   │   ├── createSky.js        # 渐变天穹、闪烁星空与流动 3D 云层
+│   │   ├── createSky.js        # 解析大气天穹（Rayleigh/Mie + 地平线雾霭 + 维纳斯带）、星空与投影 2D 云层（M2-3）
 │   │   └── createCameraRig.js  # 平滑飞镜控制器与 OrbitControls 融合
 │   ├── audio/
 │   │   └── soundEngine.js      # Web Audio API 实时合成引擎
