@@ -580,6 +580,7 @@ export function createLandingPad(
     topMat = null,
     geos,
     embed = 0.75,
+    extra = null,
   },
 ) {
   const cosY = Math.cos(yaw);
@@ -637,6 +638,7 @@ export function createLandingPad(
     maxGround,
     aboveCenter: topY - centerGround,
     aboveMaxCorner: topY - maxGround,
+    ...(extra || {}),
   });
   return landingGroup;
 }

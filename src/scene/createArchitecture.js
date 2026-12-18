@@ -2822,6 +2822,18 @@ export function createArchitecture(textures, disposables) {
     topMat: mats.plankLight,
     geos,
     embed: 0.75,
+    // M2-0 (known limitation 2, formal disposition — platform purpose conversion): the platform is
+    // registered as a decorative net-drying WORK PLATFORM, not a route node, and must never be
+    // claimed reachable. Measured M2-0 four-side sampling from the pad centre (terrain below the
+    // 1.017m top at 0.3/0.6/0.9/1.2m): depth- face (west, toward the jetty root) 0.38/0.25/0.15/0.06
+    // — the slope rises back to flush within ~1.4m, so no compliant flight fits (at the usable
+    // 0.56m two-tread run the total drop is 0.277m, under the 0.28m two-riser minimum; treads
+    // spanning further are buried by the rising bank); width+ face (south-east bank) dips only
+    // 0.45-0.55 then rises flush at 1.5m (same infeasibility); depth+ face (east creek) and
+    // width- face (seaward) fall 1.2-1.5m into the lagoon. Confirms the round-4 B grid search: no
+    // formal exit exists in any direction, and re-locating LANDMARKS.netRack is outside scope. The
+    // west flat shelf (~1.2m at ±0.1, reaching the jetty-root sand) remains informal beach access.
+    extra: { purpose: 'decorative-work-platform', reachable: false },
   });
   // Round-4 B (coordinator decision A): NO formal stair exit from this platform — the former
   // netrack-transition-2 flight is deleted. Grid searches (round-4 B probes) found no feasible
@@ -2834,6 +2846,8 @@ export function createArchitecture(textures, disposables) {
   // platform top (1.017) stands 0.49m above the beach at its north face base (terrain 0.527) —
   // a known dead-end limitation recorded for the round-4 re-review and the owner (moving
   // LANDMARKS.netRack is outside the coordinator's authority). See the round-4 B report.
+  // M2-0: re-measured per-side profile above; the formal disposition (decorative purpose,
+  // not-reachable) is locked by the netrack disposition test in sceneGeometry.test.mjs.
 
   const netRack = new THREE.Group();
   netRack.name = 'NetDryingRack';

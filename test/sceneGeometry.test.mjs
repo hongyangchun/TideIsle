@@ -1660,6 +1660,50 @@ test('steep slab trains are exactly the registered exemptions and carry handrail
   assert.equal(props.filter((p) => p.name === 'steep-warn').length, 2, 'exactly two steep-path warning bollards expected');
 });
 
+test('netrack platform is formally registered as a decorative, unreachable work platform (M2-0 limitation 2)', () => {
+  // M2-0 known limitation 2, formal disposition = platform purpose conversion. Measured M2-0
+  // four-side sampling (terrain below the 1.017m top at 0.3/0.6/0.9/1.2m from the centre):
+  // west (depth- face, toward the jetty root) 0.38/0.25/0.15/0.06 — the bank rises back to flush
+  // within ~1.4m, so the usable 0.56m two-tread run only offers a 0.277m drop (< the 0.28m
+  // two-riser minimum) and longer treads are buried; the south-east bank dips just 0.45-0.55
+  // before rising flush at 1.5m; the east creek and seaward faces fall 1.2-1.5m into the lagoon.
+  // No compliant exit exists in any direction (confirms round-4 B), so the platform is registered
+  // as a decorative work platform that must never be claimed reachable.
+  const nr = pads.find((p) => p.name === 'netrack-platform');
+  assert.ok(nr, 'missing netrack-platform pad record');
+  assert.equal(nr.purpose, 'decorative-work-platform', 'netrack platform must be registered with its decorative purpose');
+  assert.equal(nr.reachable, false, 'netrack platform must be registered as not reachable');
+  assert.ok(Math.abs(nr.topY - 1.017) <= 0.01, `netrack platform top ${nr.topY.toFixed(3)} must stay 1.017 (M2-0 measured)`);
+  assert.ok(Math.abs(nr.width - 2.0) <= 0.01 && Math.abs(nr.depth - 1.25) <= 0.01, 'netrack platform must stay 2.00x1.25m');
+  // No formal exit: no flight endpoint (or tread) may sit on or beside any of its faces.
+  const facePts = [];
+  const c = Math.cos(nr.yaw);
+  const s = Math.sin(nr.yaw);
+  for (const [sx, sz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    facePts.push({ x: nr.x + sx * (nr.width / 2) * c + sz * (nr.depth / 2) * s, z: nr.z - sx * (nr.width / 2) * s + sz * (nr.depth / 2) * c });
+  }
+  for (const f of stairs) {
+    for (const end of [[f.startX, f.startZ], [f.endX, f.endZ]]) {
+      if (end[0] == null) continue;
+      for (const fp of facePts) {
+        const d = Math.hypot(end[0] - fp.x, end[1] - fp.z);
+        assert.ok(
+          d >= 0.30,
+          `flight ${f.name} endpoint sits ${d.toFixed(2)}m from the netrack platform face — a formal exit must not exist while the platform is unreachable`,
+        );
+      }
+    }
+  }
+  // The corrected measured claim: the west flank keeps a flat shelf (terrain within 0.62m of the
+  // platform top) for ~1.2m before dropping — informal beach access only.
+  const wdx = -c;
+  const wdz = -s;
+  for (const t of [0.3, 0.6, 0.9, 1.2]) {
+    const drop = nr.topY - getIslandHeight(nr.x + wdx * t, nr.z + wdz * t);
+    assert.ok(drop >= 0 && drop <= 0.62, `netrack west shelf at ${t.toFixed(1)}m measures ${drop.toFixed(2)}m below the top (doc claims 0.38/0.25/0.15/0.06, shelf <=0.62)`);
+  }
+});
+
 test('T11: festoon lamp post is registered as a prop and keeps >=0.30m net clearance (round-4 A3)', () => {
   const post = props.find((p) => p.name === 'festoon-post');
   assert.ok(post, 'missing festoon-post prop record (T11 registration)');
