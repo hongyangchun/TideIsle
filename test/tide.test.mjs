@@ -22,7 +22,7 @@ import {
 import { OCEAN_VERTEX_SHADER, OCEAN_FRAGMENT_SHADER, createOcean } from '../src/scene/createOcean.js';
 import { WATERFALL_FRAGMENT_SHADER, WATERFALL_VERTEX_SHADER, TIDE_POOL_FRAGMENT_SHADER } from '../src/scene/createLandforms.js';
 import { createTerrain } from '../src/scene/createTerrain.js';
-import { computeCelestialState, createCelestialStateBuffer } from '../src/data/dayNight.js';
+import { computeCelestialState, createCelestialStateBuffer, formatTime } from '../src/data/dayNight.js';
 import { formatTideReadout } from '../src/ui/hud.js';
 
 test('M2-5 tide: pure curve hits configurable high/low extrema at period phase offsets', () => {
@@ -30,6 +30,23 @@ test('M2-5 tide: pure curve hits configurable high/low extrema at period phase o
   assert.equal(ext.highLevel, 0.32);
   assert.equal(ext.lowLevel, -0.32);
   assert.ok(Math.abs(ext.periodHours - 12.42) < 1e-9);
+
+  // Default phase pinned to 10:00: a phase mutation (10 -> 9) must be caught here,
+  // not only by the custom-config case below (review P2-4).
+  assert.equal(TIDE_CONFIG.phaseOffsetHours, 10, 'default first high tide is 10:00');
+  const extDefault = getTideExtrema();
+  assert.ok(Math.abs(extDefault.highHours - 10) < 1e-9, `default high tide hour ${extDefault.highHours}`);
+  assert.ok(Math.abs(extDefault.highHourOffset - 10) < 1e-9, `default high tide offset ${extDefault.highHourOffset}`);
+  assert.ok(Math.abs(extDefault.lowHours - 3.79) < 1e-9, `default low tide hour ${extDefault.lowHours}`);
+  // Same instants as the README/HUD wording: 10:00 high, 16:12 low, 22:25 second high.
+  const unwrappedLow = extDefault.lowHours + TIDE_CONFIG.periodHours;
+  const secondHigh = extDefault.highHours + TIDE_CONFIG.periodHours;
+  assert.ok(Math.abs(unwrappedLow - 16.21) < 1e-9, `unwrapped low tide ${unwrappedLow}`);
+  assert.ok(Math.abs(secondHigh - 22.42) < 1e-9, `second high tide ${secondHigh}`);
+  assert.equal(formatTime(extDefault.highHours), '10:00');
+  assert.equal(formatTime(extDefault.lowHours), '03:47');
+  assert.equal(formatTime(unwrappedLow), '16:12');
+  assert.equal(formatTime(secondHigh), '22:25');
 
   const high = getTideState(ext.highHours);
   const low = getTideState(ext.lowHours);
