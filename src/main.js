@@ -37,6 +37,7 @@ import {
   createPlanarReflection,
   registerStaticReflectionLayers,
 } from './scene/createReflections.js';
+import { createShadowSystem } from './scene/createShadowSystem.js';
 import { createSoundEngine } from './audio/soundEngine.js';
 import { createHud } from './ui/hud.js';
 
@@ -90,17 +91,9 @@ function initApp() {
 
   // ---- Natural Key-Dominant Coastal Lighting + Pre-baked PMREM IBL ----
   const keyLight = new THREE.DirectionalLight('#fff2e0', 2.6);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
-  keyLight.shadow.camera.near = 10;
-  keyLight.shadow.camera.far = 250;
-  const shadowSpan = 58;
-  keyLight.shadow.camera.left = -shadowSpan;
-  keyLight.shadow.camera.right = shadowSpan;
-  keyLight.shadow.camera.top = shadowSpan;
-  keyLight.shadow.camera.bottom = -shadowSpan;
-  keyLight.shadow.bias = -0.00045;
-  keyLight.shadow.normalBias = 0.04;
+  // Shadow rig (legacy single map or CSM cascades) is configured by createShadowSystem
+  // once the world is built, so the map budget can follow the quality tier.
+  keyLight.castShadow = false;
   scene.add(keyLight);
 
   // Faint atmospheric sky bounce (heavily attenuated from legacy studio rimLight to preserve shadow volume)
@@ -202,6 +195,21 @@ function initApp() {
 
   // ---- HDR Post-Processing Pipeline (Bloom + Photographic Grade + ACES OutputPass) ----
   const postProcessing = createPostProcessing(renderer, scene, camera, quality);
+
+  // ---- Shadow rig: CSM cascades + PCSS on High, 2 cascades on Medium, legacy 1024 on Low ----
+  const shadowParams = new URLSearchParams(window.location.search);
+  const shadowModeOverride = shadowParams.get('shadow');
+  const shadowSystem = createShadowSystem({
+    renderer,
+    scene,
+    camera,
+    quality,
+    keyLight,
+    rimLight,
+    requestedMode: shadowModeOverride === 'legacy' ? 'legacy' : null,
+    pcssEnabled: shadowParams.get('pcss') !== '0',
+  });
+  registerStaticReflectionLayers(shadowSystem.getLights());
   const initDurationMs = Number((performance.now() - initStartMs).toFixed(1));
 
   // ---- Application State ----
@@ -444,6 +452,7 @@ function initApp() {
     ocean.update(elapsedTime, celestialState, tideState.level);
     props.update(elapsedTime, celestialState, tideState.level);
     cameraRig.update(dt, elapsedTime);
+    shadowSystem.update();
 
     if (celestialState.minuteBucket !== lastHudMinute) {
       lastHudMinute = celestialState.minuteBucket;
@@ -517,6 +526,7 @@ function initApp() {
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
   // Expose lightweight runtime inspection hook for QA & automated verification
+  window.__TIDEISLE_DEBUG__ = { scene, renderer, camera, keyLight, postProcessing, shadowSystem };
   window.__TIDEISLE__ = {
     getFps: () => measuredFps,
     getHours: () => currentHours,
@@ -590,6 +600,7 @@ function initApp() {
       initDurationMs,
       forge: textures.getForgeStatus ? textures.getForgeStatus() : null,
     }),
+    getShadowState: () => shadowSystem.getState(),
     resetPerfMetrics: () => {
       frameHistoryIdx = 0;
       frameHistoryCount = 0;
@@ -698,6 +709,7 @@ function initApp() {
     cubeReflection.dispose();
     planarTide.dispose();
     planarPlunge.dispose();
+    shadowSystem.dispose();
     if (environments) environments.dispose();
     textures.dispose();
     renderer.dispose();
