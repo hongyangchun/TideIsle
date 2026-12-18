@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWaterNormalTextures, createFoamBubbleTexture } from '../src/scene/createProceduralTextures.js';
+import { ATMOSPHERE_SKY_GLSL } from '../src/scene/atmosphereSky.js';
+import { SKY_FRAGMENT_SHADER } from '../src/scene/createSky.js';
+
+test('M2-2 shared atmosphere: sky dome shader is wired to the shared atmosphereSky GLSL', () => {
+  assert.ok(SKY_FRAGMENT_SHADER.includes(ATMOSPHERE_SKY_GLSL), 'sky fragment must embed the shared GLSL verbatim');
+  assert.ok(SKY_FRAGMENT_SHADER.includes('atmosphereSky('), 'sky fragment must call atmosphereSky()');
+  // math moved out: no duplicated inlined gradient/halo code left in the sky main body
+  const bodyAfterCall = SKY_FRAGMENT_SHADER.slice(SKY_FRAGMENT_SHADER.lastIndexOf('atmosphereSky('));
+  assert.ok(!bodyAfterCall.includes('sunHaloWide'), 'sky main must not re-inline halo math');
+});
 
 test('M2-2 water normal texture: tileable, valid channels, deterministic from seed', () => {
   const tex = createWaterNormalTextures(128, 18, 90210);

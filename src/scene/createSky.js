@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, lerp } from '../data/islandMath.js';
+import { ATMOSPHERE_SKY_GLSL } from './atmosphereSky.js';
 
 const SKY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
@@ -10,7 +11,7 @@ const SKY_VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const SKY_FRAGMENT_SHADER = /* glsl */ `
+export const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uZenithColor;
   uniform vec3 uMidColor;
   uniform vec3 uHorizonColor;
@@ -23,49 +24,21 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
 
   varying vec3 vWorldDir;
 
+  ${ATMOSPHERE_SKY_GLSL}
+
   void main() {
     vec3 dir = normalize(vWorldDir);
-    float up = clamp(dir.y, 0.0, 1.0);
-
-    // 3-stop atmospheric sky gradient:
-    // Horizon (warm gold/apricot) -> Mid Band (peach/rose/lavender) -> Zenith (deep cobalt/indigo)
-    float lowerBand = smoothstep(0.0, 0.25, up);
-    float upperBand = smoothstep(0.18, 0.78, up);
-    vec3 sky = mix(uHorizonColor, uMidColor, lowerBand);
-    sky = mix(sky, uZenithColor, upperBand);
-
-    // Seamless below-horizon blend matching horizon color
-    if (dir.y < 0.0) {
-      sky = mix(uHorizonColor, uMidColor * 0.7, clamp(-dir.y * 4.5, 0.0, 1.0));
-    }
-
-    // Solar atmospheric scatter halo + luminous solar disc (pow bases protected >= 1e-4)
-    float sunCos = max(dot(dir, normalize(uSunDir)), 1e-4);
-    float sunHaloWide = pow(sunCos, 7.0) * (0.16 + 0.32 * uSunsetFactor);
-    float sunHaloTight = pow(sunCos, 54.0) * 0.55;
-    float sunDisc = smoothstep(0.9985, 0.99945, sunCos) * 2.4;
-    float sunVisibility = smoothstep(-0.08, 0.04, uSunDir.y);
-
-    sky += uSunGlowColor * (sunHaloWide + sunHaloTight) * sunVisibility;
-    sky += vec3(1.0, 0.97, 0.88) * sunDisc * sunVisibility;
-
-    // Gentle directional horizon warmth concentrated near the sun azimuth
-    float sunAzimuthGlow = pow(sunCos, 3.2) * pow(max(1.0 - up, 1e-4), 5.5) * uSunsetFactor * 0.38;
-    sky += uSunGlowColor * sunAzimuthGlow;
-
-    // Luminous full moon disc & dreamy silver-blue night halo
-    float moonCos = max(dot(dir, normalize(uMoonDir)), 1e-4);
-    float moonVis = smoothstep(-0.05, 0.08, uMoonDir.y) * (0.28 + 0.72 * uNightFactor);
-    float moonHaloWide = pow(moonCos, 10.0) * 0.14;
-    float moonHaloTight = pow(moonCos, 85.0) * 0.42;
-    float moonDisc = smoothstep(0.9982, 0.99905, moonCos) * 1.85;
-    sky += vec3(0.45, 0.65, 1.0) * (moonHaloWide + moonHaloTight) * moonVis;
-    sky += vec3(0.95, 0.98, 1.0) * moonDisc * moonVis;
-
-    // Subtle Milky Way diagonal glow at deep night
-    float mwCoord = abs(dot(dir, normalize(vec3(0.42, 0.25, -0.87))));
-    float milkyWay = exp(-mwCoord * mwCoord * 16.0) * smoothstep(0.04, 0.45, up) * uNightFactor;
-    sky += vec3(0.015, 0.03, 0.07) * milkyWay;
+    vec3 sky = atmosphereSky(
+      dir,
+      normalize(uSunDir),
+      normalize(uMoonDir),
+      uZenithColor,
+      uMidColor,
+      uHorizonColor,
+      uSunGlowColor,
+      uSunsetFactor,
+      uNightFactor
+    );
 
     gl_FragColor = vec4(sky, 1.0);
     #include <tonemapping_fragment>
