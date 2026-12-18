@@ -1855,3 +1855,74 @@ test('computeRenderPixelRatio enables 0.78x internal scaling at DPR=1 while keep
   // Low tier base scale 1 at DPR 1 stays 1
   assert.equal(computeRenderPixelRatio(1, QUALITY_TIERS.low, QUALITY_TIERS.low.defaultResolutionScale, 1), 1);
 });
+
+// ---- F3: instanced tiled roofs & 48-segment lighthouse banding -------------------
+test('F3 tiled roofs: ~1500 instanced shingles batched to one draw per roof material', () => {
+  const stats = archGroup.userData.roofTileStats;
+  assert.ok(stats, 'roof tile stats recorded on the architecture group');
+  assert.ok(stats.totalTiles >= 1200 && stats.totalTiles <= 2400, `total tiles ${stats.totalTiles} outside plan range`);
+  assert.ok(stats.totalRidgeCaps >= 80, `expected a ridge-cap run per gable, got ${stats.totalRidgeCaps}`);
+  for (const building of ['keepers-cottage', 'boat-repair-shed', 'fisherman-house', 'cove-cottage']) {
+    const b = stats.perBuilding[building];
+    assert.ok(b, `missing tiled roof for ${building}`);
+    assert.ok(b.tiles >= 150 && b.tiles <= 400, `${building}: ${b.tiles} tiles outside the 150-400 plan range`);
+  }
+  for (const [key, r] of Object.entries(stats.perRoof)) {
+    assert.ok(r.rows >= 2 && r.cols >= 2, `${key}: degenerate grid ${r.rows}x${r.cols}`);
+    assert.ok(r.tiles > 0, `${key}: no tiles`);
+  }
+  // Every shingle shares one 2-triangle geometry and the static batcher collapsed them
+  // into exactly one InstancedMesh per roof material (the draw-call guarantee).
+  const shingleMeshes = [];
+  archGroup.traverse((o) => {
+    if (!o.isMesh || !o.geometry?.userData?.roofShingle) return;
+    shingleMeshes.push(o);
+    assert.equal(o.geometry.index.count / 3, 2, 'each shingle is 2 triangles (allowed 2-4)');
+  });
+  assert.equal(shingleMeshes.length, 3, `expected 3 batched shingle InstancedMeshes (terracotta/slate/cedar), got ${shingleMeshes.length}`);
+  const instances = shingleMeshes.reduce((sum, m) => {
+    assert.ok(m.isInstancedMesh, 'every shingle must end up in an InstancedMesh');
+    return sum + m.count;
+  }, 0);
+  assert.equal(instances, stats.totalTiles + stats.totalRidgeCaps, 'batched instance count matches the recorded tile + ridge-cap tally');
+});
+
+test('F3 lighthouse: 48-segment shaft in six red/white bands plus cornice', () => {
+  const meta = archGroup.userData.lighthouse;
+  assert.ok(meta, 'lighthouse metadata recorded on the architecture group');
+  assert.equal(meta.shaftSegments, 48);
+  assert.equal(meta.bands.length, 6);
+  assert.deepEqual(meta.bands.map((b) => b.tone), ['white', 'red', 'white', 'red', 'white', 'red']);
+  assert.equal(meta.bands[0].t0, 0, 'bands start at the shaft foot');
+  assert.equal(meta.bands[5].t1, 1, 'bands reach the gallery');
+  for (let i = 1; i < meta.bands.length; i += 1) {
+    assert.ok(Math.abs(meta.bands[i].t0 - meta.bands[i - 1].t1) < 1e-9, `band ${i} does not start where band ${i - 1} ends`);
+  }
+
+  const tower = archGroup.getObjectByName('SculptedLighthouse');
+  assert.ok(tower, 'lighthouse group present');
+  const white = tower.getObjectByName('LighthouseShaftWhite');
+  const red = tower.getObjectByName('LighthouseShaftRed');
+  assert.ok(white && red, 'both band meshes present');
+  assert.notEqual(white.material.uuid, red.material.uuid, 'red and white keep independent materials');
+
+  // Geometric proof of 48 radial segments: distinct ring angles at the lowest ring.
+  const ringAngles = (geometry) => {
+    const pos = geometry.attributes.position;
+    let minY = Infinity;
+    for (let i = 0; i < pos.count; i += 1) minY = Math.min(minY, pos.getY(i));
+    const angles = new Set();
+    for (let i = 0; i < pos.count; i += 1) {
+      if (Math.abs(pos.getY(i) - minY) > 1e-6) continue;
+      const a = ((Math.atan2(pos.getX(i), pos.getZ(i)) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      angles.add(Math.round(a * 1000));
+    }
+    return angles.size;
+  };
+  assert.equal(ringAngles(white.geometry), 48, 'white band ring has 48 radial segments');
+  assert.equal(ringAngles(red.geometry), 48, 'red band ring has 48 radial segments');
+
+  const cornice = tower.getObjectByName('LighthouseShaftCornice');
+  assert.ok(cornice, 'shaft cornice present');
+  assert.equal(cornice.geometry.parameters.radialSegments, 48);
+});

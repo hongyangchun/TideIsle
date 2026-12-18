@@ -468,22 +468,36 @@ function addDetailedWindow(parent, opts, mats, geos) {
   hBar.position.z = 0.02;
   wg.add(vBar, hBar);
 
-  // Protruding stone/wood sill
+  // Protruding stone/wood sill with a drip lip under the front edge (F3)
   const sill = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
-  sill.scale.set(w + 0.24, 0.09, 0.24);
-  sill.position.set(0, -h * 0.5 - 0.06, 0.05);
+  sill.scale.set(w + 0.30, 0.10, 0.30);
+  sill.position.set(0, -h * 0.5 - 0.06, 0.07);
   sill.castShadow = true;
-  wg.add(sill);
+  const sillDrip = new THREE.Mesh(geos.unitBox, mats.stoneTrim);
+  sillDrip.scale.set(w + 0.26, 0.035, 0.06);
+  sillDrip.position.set(0, -h * 0.5 - 0.125, 0.21);
+  sillDrip.castShadow = true;
+  wg.add(sill, sillDrip);
 
   if (shutters) {
     const shW = w * 0.44;
     for (const side of [-1, 1]) {
+      // Thicker boarded shutter + two battens (F3), as one small yawed group.
+      const shGroup = new THREE.Group();
+      shGroup.position.set(side * (w * 0.5 + shW * 0.5 + 0.08), 0, 0.05);
+      shGroup.rotation.y = side * -0.18;
       const sh = new THREE.Mesh(geos.unitBox, shutterMat);
-      sh.scale.set(shW, h + 0.06, 0.06);
-      sh.position.set(side * (w * 0.5 + shW * 0.5 + 0.08), 0, 0.05);
-      sh.rotation.y = side * -0.18;
+      sh.scale.set(shW, h + 0.06, 0.10);
       sh.castShadow = true;
-      wg.add(sh);
+      shGroup.add(sh);
+      for (const by of [0.32]) {
+        const batten = new THREE.Mesh(geos.unitBox, shutterMat);
+        batten.scale.set(shW * 0.94, 0.06, 0.12);
+        batten.position.set(0, by * h, 0);
+        batten.castShadow = true;
+        shGroup.add(batten);
+      }
+      wg.add(shGroup);
     }
   }
 
@@ -1460,6 +1474,45 @@ export function createArchitecture(textures, disposables, quality = null, option
     return roofTileStats.perRoof[key];
   }
 
+  // F3 building details: protruding door casing + threshold, and alternating corner quoins.
+  // Both use the shared unit box so the static batcher folds them into existing material
+  // buckets (no extra draw calls).
+  function addDoorCasing(parent, { x, y, z, w, h, depth = 0.13, mat = mats.darkWood, sillMat = mats.stoneTrim }) {
+    const jambW = 0.10;
+    for (const sx of [-1, 1]) {
+      const jamb = new THREE.Mesh(geos.unitBox, mat);
+      jamb.scale.set(jambW, h + 0.10, depth);
+      jamb.position.set(x + sx * (w * 0.5 + jambW * 0.5), y, z);
+      jamb.castShadow = true;
+      parent.add(jamb);
+    }
+    const header = new THREE.Mesh(geos.unitBox, mat);
+    header.scale.set(w + jambW * 2, 0.13, depth + 0.03);
+    header.position.set(x, y + h * 0.5 + 0.065, z);
+    header.castShadow = true;
+    parent.add(header);
+    const threshold = new THREE.Mesh(geos.unitBox, sillMat);
+    threshold.scale.set(w + jambW * 2 + 0.08, 0.07, depth + 0.18);
+    threshold.position.set(x, y - h * 0.5 - 0.035, z + 0.02);
+    threshold.castShadow = true;
+    parent.add(threshold);
+  }
+
+  function addQuoins(parent, { cx, cz, nx, nz, y0, count = 7, step = 0.27, wide = 0.46, narrow = 0.16, mat = mats.stoneTrim }) {
+    for (let i = 0; i < count; i += 1) {
+      const long = i % 2 === 0;
+      const q = new THREE.Mesh(geos.unitBox, mat);
+      q.scale.set(long ? wide : narrow, step * 0.8, long ? narrow : wide);
+      q.position.set(
+        cx - nx * (long ? wide * 0.33 : -0.02),
+        y0 + i * step,
+        cz - nz * (long ? -0.02 : wide * 0.33),
+      );
+      q.castShadow = true;
+      parent.add(q);
+    }
+  }
+
   // ============================================================================
   // 1. HERO LANDMARK: SCULPTED CLIFFSIDE LIGHTHOUSE (LANDMARKS.lighthouse)
   // ============================================================================
@@ -2230,6 +2283,7 @@ export function createArchitecture(textures, disposables, quality = null, option
   cotDoorSill.scale.set(1.24, 0.10, 0.28);
   cotDoorSill.position.set(-1.15, 0.84, 2.02);
   cottage.add(cotDoor, cotDoorTrim, cotDoorSill);
+  addDoorCasing(cottage, { x: -1.15, y: 1.80, z: 2.02, w: 0.96, h: 1.98 });
   addHangingLantern(cottage, -0.45, 2.82, 2.65, mats, geos);
 
   // Edge-anchored cottage stairs: porch 5-step flight from porch deck edge to 2.0x1.9m
@@ -2866,6 +2920,9 @@ export function createArchitecture(textures, disposables, quality = null, option
   fhChimPot.scale.set(0.15, 0.38, 0.15);
   fhChimPot.position.set(-1.65, 6.62, -0.82);
   fisherHouse.add(fhChim, fhChimPot);
+  for (const [nx, nz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+    addQuoins(fisherHouse, { cx: -0.55 + nx * 2.05, cz: -0.15 + nz * 1.8, nx, nz, y0: 0.95, count: 7, step: 0.30 });
+  }
 
   fisherHouse.updateMatrixWorld(true);
   const fhChimWorld = new THREE.Vector3(-1.65, 6.82, -0.82).applyMatrix4(fisherHouse.matrixWorld);
@@ -3008,6 +3065,7 @@ export function createArchitecture(textures, disposables, quality = null, option
   fhDoorFrame.scale.set(1.12, 2.06, 0.11);
   fhDoorFrame.position.set(-1.42, 2.00, 1.64);
   fisherHouse.add(fhDoor, fhDoorFrame);
+  addDoorCasing(fisherHouse, { x: -1.42, y: 1.98, z: 1.72, w: 0.94, h: 1.96, mat: mats.wood });
   addHangingLantern(fisherHouse, -0.78, 2.74, 2.02, mats, geos);
 
   // Multi-pane shuttered windows (including upper attic gable window!)
@@ -3366,6 +3424,10 @@ export function createArchitecture(textures, disposables, quality = null, option
   chDoorFrame.scale.set(1.12, 2.06, 0.11);
   chDoorFrame.position.set(-1.12, 1.90, 1.82);
   coveHouse.add(chDoor, chDoorFrame);
+  addDoorCasing(coveHouse, { x: -1.12, y: 1.88, z: 1.90, w: 0.94, h: 1.96, mat: mats.wood });
+  for (const [nx, nz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+    addQuoins(coveHouse, { cx: nx * 2.425, cz: nz * 1.825, nx, nz, y0: 0.9, count: 7, step: 0.30 });
+  }
   addHangingLantern(coveHouse, -1.12, 2.62, 2.48, mats, geos);
   addHangingLantern(coveHouse, 1.25, 2.62, 2.48, mats, geos);
 

@@ -7,6 +7,7 @@ import {
   computePilingMetrics,
   computeRailingPostCount,
   classifyPathSlope,
+  planShingleGrid,
 } from '../src/data/architectureMetrics.js';
 import {
   LANDMARKS,
@@ -69,4 +70,32 @@ test('branch footpaths connect every landmark and main path no longer clips buil
   assert.ok(minDistance(LANDMARKS.lighthouse) > 3.9, 'Main path must stop outside lighthouse plinth');
   assert.ok(minDistance(LANDMARKS.fisherHouse) > 2.2, 'Main path must not clip Fisherman House');
   assert.ok(minDistance(LANDMARKS.coveHouse) > 2.2, 'Main path must not clip Cove House');
+});
+
+test('F3 planShingleGrid: staggered bond covers the slope with overlapping rows', () => {
+  const grid = planShingleGrid({ acrossLen: 6.15, slopeLen: 2.95, tileWidth: 0.34, rowPitch: 0.28, tileLength: 0.42, margin: 0.06 });
+  assert.equal(grid.cols, 18, '6.03m usable width / 0.34m tile');
+  assert.equal(grid.rows, 10, 'rows sized so the last row reaches the eave');
+  assert.ok(Math.abs(grid.stepX * grid.cols - grid.spanAcross) < 1e-9, 'columns exactly span the usable width');
+  assert.ok(grid.pitch < grid.tileLength, 'rows must overlap (pitch < tile length)');
+  assert.ok(grid.overlap > 0.1 && grid.overlap < 0.2, `expected ~0.15m overlap, got ${grid.overlap}`);
+  assert.equal(grid.stagger, 0.5, 'alternate rows offset by half a tile');
+  assert.equal(grid.tiles, grid.rows * grid.cols);
+  assert.ok(Math.abs((grid.rows - 1) * grid.pitch + grid.tileLength - grid.spanSlope) < 1e-9, 'first to last row exactly covers the slope');
+});
+
+test('F3 planShingleGrid: degenerate slopes stay finite with at least one tile', () => {
+  for (const opts of [
+    { acrossLen: 0, slopeLen: 0 },
+    { acrossLen: 0.05, slopeLen: 0.05 },
+    { acrossLen: 2, slopeLen: 0.1 },
+    { acrossLen: Number.NaN, slopeLen: Number.NaN },
+    { acrossLen: 3, slopeLen: 1, rowPitch: 5, tileLength: 0.4 },
+  ]) {
+    const grid = planShingleGrid(opts);
+    assert.ok(grid.cols >= 1 && grid.rows >= 1);
+    assert.ok(Number.isFinite(grid.stepX) && Number.isFinite(grid.pitch));
+    assert.ok(grid.overlap >= 0, 'overlap never goes negative');
+    assert.ok(grid.tiles >= 1);
+  }
 });
