@@ -78,68 +78,39 @@ function createRoofShingleGeometry() {
 }
 
 /**
- * Generates a high-craft maritime red-and-white masonry plaster CanvasTexture for the lighthouse.
+ * Merges indexed geometries that share the position/normal/uv layout into one
+ * BufferGeometry. Used by F3 to keep the lighthouse's red/white material bands at
+ * two draw calls instead of one per band.
  */
-function createLighthouseTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 1024;
-  const ctx = canvas.getContext('2d');
-
-  // Warm sun-weathered coastal limewash cream base
-  ctx.fillStyle = '#f2ece0';
-  ctx.fillRect(0, 0, 512, 1024);
-
-  // Classic coastal lighthouse vermilion-terracotta bands (high recognizability)
-  ctx.fillStyle = '#b9372a';
-  ctx.fillRect(0, 170, 512, 212);
-  ctx.fillRect(0, 580, 512, 228);
-
-  // Subtle lower coastal salt-weathered stone plinth band
-  ctx.fillStyle = '#736d65';
-  ctx.fillRect(0, 912, 512, 112);
-
-  // Crisp coursed ashlar stone & plaster seams
-  ctx.strokeStyle = 'rgba(34, 27, 21, 0.13)';
-  ctx.lineWidth = 1.5;
-  const rowH = 24;
-  for (let y = 0; y < 1024; y += rowH) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(512, y);
-    ctx.stroke();
-
-    const rowIdx = Math.floor(y / rowH);
-    const offset = (rowIdx % 2) * 32;
-    for (let x = offset; x < 512; x += 64) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + rowH);
-      ctx.stroke();
-    }
+function mergeIndexedGeometries(list) {
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const g of list) {
+    vertexCount += g.attributes.position.count;
+    indexCount += g.index.count;
   }
-
-  // Subtle weathered coastal plaster mottling & vertical rain streaks near top/bands
-  const rng = createRng(4049);
-  for (let i = 0; i < 2200; i += 1) {
-    const x = rng() * 512;
-    const y = rng() * 1024;
-    const a = rng() * 0.08;
-    ctx.fillStyle = rng() > 0.5 ? `rgba(255,250,240,${a})` : `rgba(38,28,22,${a})`;
-    ctx.fillRect(x, y, 2 + rng() * 5, 2 + rng() * 2);
+  const position = new Float32Array(vertexCount * 3);
+  const normal = new Float32Array(vertexCount * 3);
+  const uv = new Float32Array(vertexCount * 2);
+  const index = new Uint32Array(indexCount);
+  let vOff = 0;
+  let iOff = 0;
+  for (const g of list) {
+    position.set(g.attributes.position.array, vOff * 3);
+    normal.set(g.attributes.normal.array, vOff * 3);
+    uv.set(g.attributes.uv.array, vOff * 2);
+    const idx = g.index.array;
+    for (let i = 0; i < idx.length; i += 1) index[iOff + i] = idx[i] + vOff;
+    vOff += g.attributes.position.count;
+    iOff += idx.length;
   }
-  // Faint sea-spray damp staining near base
-  const grad = ctx.createLinearGradient(0, 820, 0, 1024);
-  grad.addColorStop(0, 'rgba(42, 50, 36, 0.0)');
-  grad.addColorStop(1, 'rgba(38, 46, 30, 0.28)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 820, 512, 204);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  merged.setIndex(new THREE.BufferAttribute(index, 1));
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 /**
@@ -1499,20 +1470,37 @@ export function createArchitecture(textures, disposables, quality = null, option
   towerGroup.position.set(lhPos.x, lhY - 0.55, lhPos.z);
   group.add(towerGroup);
 
-  const towerTex = createLighthouseTexture();
-  const towerMat = enhanceMaterial(
-    new THREE.MeshStandardMaterial({
-      map: towerTex,
-      normalMap: plasterNorm,
-      normalScale: new THREE.Vector2(0.68, 0.68),
-      roughnessMap: plasterRough,
-      aoMap: plasterAo,
-      aoMapIntensity: 0.55,
-      roughness: 0.82,
-    }),
-    { detailNormalMap: detailNorm, detailScale: 2.8, detailStrength: 0.18, dirtStrength: 0.20, dirtBaseY: 11.5, dirtHeight: 3.0 },
-  );
-  disposables.push(towerTex, towerMat);
+  // F3: the tower shaft is built as independent red/white material bands (48 radial
+  // segments) instead of one painted canvas texture, so each band shades and weathers
+  // on its own. Radii still interpolate the original rBot -> rTop taper exactly.
+  const SHAFT_SEGMENTS = 48;
+  const lhBandMaterials = {
+    white: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#efe9db',
+        normalMap: plasterNorm,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughnessMap: plasterRough,
+        aoMap: plasterAo,
+        aoMapIntensity: 0.52,
+        roughness: 0.84,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.1, detailStrength: 0.16, dirtStrength: 0.20, dirtBaseY: 5.0, dirtHeight: 5.5 },
+    ),
+    red: enhanceMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#b23a2a',
+        normalMap: plasterNorm,
+        normalScale: new THREE.Vector2(0.62, 0.62),
+        roughnessMap: plasterRough,
+        aoMap: plasterAo,
+        aoMapIntensity: 0.52,
+        roughness: 0.80,
+      }),
+      { detailNormalMap: detailNorm, detailScale: 3.1, detailStrength: 0.16, dirtStrength: 0.22, dirtBaseY: 5.0, dirtHeight: 5.5 },
+    ),
+  };
+  disposables.push(lhBandMaterials.white, lhBandMaterials.red);
 
   // Tiered octagonal carved stone masonry plinth + deep retaining skirt (eliminates downhill overhang)
   const plinthRetainGeo = ensureUv1(new THREE.CylinderGeometry(3.82, 4.55, 2.35, 8));
@@ -1774,30 +1762,71 @@ export function createArchitecture(textures, disposables, quality = null, option
     railRight: false,
   });
 
-  // Main tapered masonry tower shaft (rBottom=2.45 -> rTop=1.55, y=2.65..13.85)
+  // Main tapered masonry tower shaft (rBottom=2.45 -> rTop=1.55, y=2.65..13.85), 48 segments,
+  // split into six alternating red/white material bands (F3).
   const shaftH = 11.2;
   const shaftBottomY = 2.65;
   const rBot = 2.45;
   const rTop = 1.55;
-  const shaftGeo = new THREE.CylinderGeometry(rTop, rBot, shaftH, 24);
-  const shaft = new THREE.Mesh(shaftGeo, towerMat);
-  shaft.position.y = shaftBottomY + shaftH * 0.5;
-  shaft.castShadow = true;
-  shaft.receiveShadow = true;
-  towerGroup.add(shaft);
-  disposables.push(shaftGeo);
+  const lhBandSpecs = [
+    { t0: 0.0, t1: 0.16, tone: 'white' },
+    { t0: 0.16, t1: 0.34, tone: 'red' },
+    { t0: 0.34, t1: 0.52, tone: 'white' },
+    { t0: 0.52, t1: 0.70, tone: 'red' },
+    { t0: 0.70, t1: 0.85, tone: 'white' },
+    { t0: 0.85, t1: 1.0, tone: 'red' },
+  ];
+  const lhBandRecords = [];
+  const lhBandGeos = { white: [], red: [] };
+  lhBandSpecs.forEach((band, i) => {
+    const y0 = shaftBottomY + shaftH * band.t0;
+    const y1 = shaftBottomY + shaftH * band.t1;
+    const r0 = lerp(rBot, rTop, band.t0);
+    const r1 = lerp(rBot, rTop, band.t1);
+    const bandGeo = new THREE.CylinderGeometry(r1, r0, y1 - y0, SHAFT_SEGMENTS, 1, true);
+    bandGeo.translate(0, (y0 + y1) * 0.5, 0);
+    lhBandGeos[band.tone].push(bandGeo);
+    lhBandRecords.push({ index: i, tone: band.tone, t0: band.t0, t1: band.t1 });
+  });
+  // One merged mesh per tone: the whole shaft stays at 2 draw calls while red and
+  // white keep independent materials.
+  for (const tone of ['white', 'red']) {
+    const mergedGeo = ensureUv1(mergeIndexedGeometries(lhBandGeos[tone]));
+    const bandMesh = new THREE.Mesh(mergedGeo, lhBandMaterials[tone]);
+    bandMesh.name = tone === 'white' ? 'LighthouseShaftWhite' : 'LighthouseShaftRed';
+    bandMesh.castShadow = true;
+    bandMesh.receiveShadow = true;
+    bandMesh.userData.bandTone = tone;
+    towerGroup.add(bandMesh);
+    disposables.push(mergedGeo);
+    for (const g of lhBandGeos[tone]) g.dispose();
+  }
+  group.userData.lighthouse = {
+    shaftSegments: SHAFT_SEGMENTS,
+    bands: lhBandRecords,
+    bandMaterialCount: 2,
+  };
 
-  // Decorative stone string-course belt rings around shaft
+  // Decorative stone string-course belt rings around shaft (48 segments to match the shaft)
   for (const beltT of [0.34, 0.68]) {
     const by = shaftBottomY + shaftH * beltT;
     const br = lerp(rBot, rTop, beltT) + 0.04;
-    const beltGeo = new THREE.TorusGeometry(br, 0.055, 6, 24);
+    const beltGeo = new THREE.TorusGeometry(br, 0.055, 6, SHAFT_SEGMENTS);
     beltGeo.rotateX(Math.PI / 2);
     const belt = new THREE.Mesh(beltGeo, mats.stoneTrim);
     belt.position.y = by;
     towerGroup.add(belt);
     disposables.push(beltGeo);
   }
+
+  // Projecting stone cornice tucked under the gallery corbels (F3)
+  const shaftCorniceGeo = ensureUv1(new THREE.CylinderGeometry(rTop + 0.17, rTop + 0.06, 0.22, SHAFT_SEGMENTS));
+  const shaftCornice = new THREE.Mesh(shaftCorniceGeo, mats.stoneTrim);
+  shaftCornice.name = 'LighthouseShaftCornice';
+  shaftCornice.position.y = shaftBottomY + shaftH - 0.55;
+  shaftCornice.castShadow = true;
+  towerGroup.add(shaftCornice);
+  disposables.push(shaftCorniceGeo);
 
   // 4 Recessed Arched Windows (flush inside tapered tower contour, never protruding!)
   const archWinSpecs = [
