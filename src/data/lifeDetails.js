@@ -43,7 +43,6 @@ export const VILLAGE_WORK_YARD = Object.freeze({
   crate: Object.freeze({ x: 3.95, z: 24.35 }),
   basket: Object.freeze({ x: 5.5, z: 24.25 }),
   ropeCoil: Object.freeze({ x: 5.35, z: 23.55 }),
-  stonePile: Object.freeze({ x: 3.55, z: 23.6 }),
   lanePatch: Object.freeze({ x: 4.5, z: 23.6, width: 3.4, depth: 2.3, yaw: -0.24 }),
 });
 

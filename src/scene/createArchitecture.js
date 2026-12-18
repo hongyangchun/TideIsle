@@ -5284,7 +5284,6 @@ export function createArchitecture(textures, disposables, quality = null, option
     );
     parent.add(rope);
   };
-
   // ---- 7A. Fishing-village work yard: drying rack, net-repair table, baskets & rope ----
   {
     const yard = VILLAGE_WORK_YARD;
@@ -5323,7 +5322,7 @@ export function createArchitecture(textures, disposables, quality = null, option
       }
     }
     for (const by of [rackH - 0.12, rackH - 0.62]) {
-      const beam = new THREE.Mesh(geos.unitCyl, mats.plankLight);
+      const beam = new THREE.Mesh(geos.unitCyl, mats.darkWood);
       beam.rotation.z = Math.PI / 2;
       beam.scale.set(0.042, LIFE_METRICS.fishRackLength, 0.042);
       beam.position.set(0, by, 0);
@@ -5395,6 +5394,8 @@ export function createArchitecture(textures, disposables, quality = null, option
     const shelf = new THREE.Mesh(geos.unitBox, mats.plankLight);
     shelf.scale.set(1.15, 0.05, 0.5);
     shelf.position.y = 0.28;
+    shelf.castShadow = true;
+    shelf.receiveShadow = true;
     table.add(shelf);
 
     // Half-laid fishing net draped over the table top with a billowing free edge.
@@ -5438,6 +5439,7 @@ export function createArchitecture(textures, disposables, quality = null, option
     seat.scale.set(0.95, 0.06, 0.28);
     seat.position.y = 0.42;
     seat.castShadow = true;
+    seat.receiveShadow = true;
     stool.add(seat);
     for (const lx of [-0.38, 0.38]) {
       const leg = new THREE.Mesh(geos.unitBox, mats.darkWood);
@@ -5454,7 +5456,7 @@ export function createArchitecture(textures, disposables, quality = null, option
     const basketBody = new THREE.Mesh(geos.unitCyl, mats.rope);
     basketBody.scale.set(0.21, 0.3, 0.21);
     basketBody.position.set(bk.x, getIslandHeight(bk.x, bk.z) + 0.15, bk.z);
-    const basketRim = new THREE.Mesh(geos.barrelHoop, mats.rope);
+    const basketRim = new THREE.Mesh(geos.unitCyl, mats.rope);
     basketRim.scale.setScalar(0.85);
     basketRim.position.set(bk.x, getIslandHeight(bk.x, bk.z) + 0.3, bk.z);
     f4Group.add(basketBody, basketRim);
@@ -5462,22 +5464,13 @@ export function createArchitecture(textures, disposables, quality = null, option
     const rc = yard.ropeCoil;
     const rcBase = getIslandHeight(rc.x, rc.z);
     for (let i = 0; i < 3; i += 1) {
-      const coil = new THREE.Mesh(geos.barrelHoop, mats.rope);
-      coil.scale.set(1.0 - i * 0.14, 1.0, 1.0 - i * 0.14);
-      coil.position.set(rc.x, rcBase + 0.035 + i * 0.045, rc.z);
+      const coil = new THREE.Mesh(geos.unitCyl, mats.rope);
+      coil.scale.set(0.2 - i * 0.03, 0.035, 0.2 - i * 0.03);
+      coil.position.set(rc.x, rcBase + 0.02 + i * 0.04, rc.z);
       coil.rotation.y = i * 0.5;
       f4Group.add(coil);
     }
     recordSceneProp('yard-rope', rc.x, rc.z, 0.3);
-    const sp = yard.stonePile;
-    for (let i = 0; i < 5; i += 1) {
-      const st = new THREE.Mesh(geos.smallSphere, mats.darkStone);
-      const s = 0.1 + (i % 3) * 0.05;
-      st.scale.set(s * 1.4, s * 0.6, s);
-      st.position.set(sp.x + (rngF4() - 0.5) * 0.42, getIslandHeight(sp.x, sp.z) + 0.05 + i * 0.035, sp.z + (rngF4() - 0.5) * 0.4);
-      st.rotation.y = rngF4() * Math.PI;
-      f4Group.add(st);
-    }
   }
   // Small fish basket stowed on the netRack work platform (registered as an on-pad prop).
   {
@@ -5486,7 +5479,7 @@ export function createArchitecture(textures, disposables, quality = null, option
     const nbBasket = new THREE.Mesh(geos.unitCyl, mats.rope);
     nbBasket.scale.set(0.17, 0.24, 0.17);
     nbBasket.position.set(nb.x, nbY + 0.12, nb.z);
-    const nbRim = new THREE.Mesh(geos.barrelHoop, mats.rope);
+    const nbRim = new THREE.Mesh(geos.unitCyl, mats.rope);
     nbRim.scale.setScalar(0.72);
     nbRim.position.set(nb.x, nbY + 0.24, nb.z);
     f4Group.add(nbBasket, nbRim);
@@ -5496,6 +5489,13 @@ export function createArchitecture(textures, disposables, quality = null, option
   // ---- 7B. Sand-spit camp: canvas ridge tent, two deck chairs and a buoy string ----
   {
     const camp = SPIT_CAMP;
+    // Plain weathered canvas for tent and chair fabric (one shared material = one batch).
+    const canvasMat = new THREE.MeshStandardMaterial({
+      color: '#d9c8a4',
+      roughness: 0.93,
+      side: THREE.DoubleSide,
+    });
+    disposables.push(canvasMat);
     // Canvas ridge tent (A-frame prism, ridge pole, end poles, guy ropes and pegs).
     const tp = camp.tent;
     const tentBase = getIslandHeight(tp.x, tp.z);
@@ -5508,7 +5508,7 @@ export function createArchitecture(textures, disposables, quality = null, option
     const peak = LIFE_METRICS.tentPeakHeight;
     const slopeLen = Math.hypot(halfW, peak);
     for (const side of [-1, 1]) {
-      const canvasPanel = new THREE.Mesh(geos.unitBox, mats.awning);
+      const canvasPanel = new THREE.Mesh(geos.unitBox, canvasMat);
       canvasPanel.scale.set(0.035, slopeLen, LIFE_METRICS.tentLength);
       canvasPanel.position.set(side * halfW * 0.5, peak * 0.5, 0);
       canvasPanel.rotation.z = side * Math.atan2(halfW, peak);
@@ -5516,10 +5516,13 @@ export function createArchitecture(textures, disposables, quality = null, option
       canvasPanel.receiveShadow = true;
       tent.add(canvasPanel);
     }
-    const backPanel = new THREE.Mesh(geos.unitBox, mats.awning);
-    backPanel.scale.set(LIFE_METRICS.tentWidth, peak, 0.03);
-    backPanel.position.set(0, peak * 0.5, -halfL);
-    tent.add(backPanel);
+    for (const side of [-1, 1]) {
+      const backEave = new THREE.Mesh(geos.unitBox, canvasMat);
+      backEave.scale.set(0.035, slopeLen, 0.05);
+      backEave.position.set(side * halfW * 0.5, peak * 0.5, -halfL);
+      backEave.rotation.z = side * Math.atan2(halfW, peak);
+      tent.add(backEave);
+    }
     const ridge = new THREE.Mesh(geos.unitCyl, mats.darkWood);
     ridge.rotation.x = Math.PI * 0.5;
     ridge.scale.set(0.035, LIFE_METRICS.tentLength + 0.3, 0.035);
@@ -5541,7 +5544,7 @@ export function createArchitecture(textures, disposables, quality = null, option
       peg.position.set(0, 0.02, ez);
       tent.add(peg);
     }
-    const groundCloth = new THREE.Mesh(geos.unitBox, mats.awning);
+    const groundCloth = new THREE.Mesh(geos.unitBox, canvasMat);
     groundCloth.scale.set(LIFE_METRICS.tentWidth - 0.25, 0.02, LIFE_METRICS.tentLength - 0.3);
     groundCloth.position.y = 0.02;
     tent.add(groundCloth);
@@ -5554,31 +5557,41 @@ export function createArchitecture(textures, disposables, quality = null, option
       chairGroup.position.set(chair.x, cb, chair.z);
       chairGroup.rotation.y = chair.yaw;
       f4Group.add(chairGroup);
+      // Two tilted side rails carry a canvas sling of cross slats (recliner profile).
       for (const side of [-1, 1]) {
         const rail = new THREE.Mesh(geos.unitBox, mats.darkWood);
-        rail.scale.set(0.05, 0.05, 1.05);
-        rail.position.set(side * 0.27, 0.3, 0);
-        rail.rotation.x = -0.18;
+        rail.scale.set(0.05, 0.05, 1.15);
+        rail.position.set(side * 0.27, 0.34, 0);
+        rail.rotation.x = -0.32;
         chairGroup.add(rail);
-        const legF = new THREE.Mesh(geos.unitBox, mats.darkWood);
-        legF.scale.set(0.05, 0.32, 0.05);
-        legF.position.set(side * 0.27, 0.16, 0.4);
-        const legB = new THREE.Mesh(geos.unitBox, mats.darkWood);
-        legB.scale.set(0.05, 0.32, 0.05);
-        legB.position.set(side * 0.27, 0.16, -0.4);
-        chairGroup.add(legF, legB);
+        for (const [lz, ly] of [
+          [0.4, 0.18],
+          [-0.35, 0.5],
+        ]) {
+          const leg = new THREE.Mesh(geos.unitBox, mats.darkWood);
+          leg.scale.set(0.05, 0.36, 0.05);
+          leg.position.set(side * 0.27, ly, lz);
+          chairGroup.add(leg);
+        }
       }
-      const seatCanvas = new THREE.Mesh(geos.unitBox, mats.awning);
-      seatCanvas.scale.set(0.52, 0.035, 0.72);
-      seatCanvas.position.set(0, 0.35, -0.12);
-      seatCanvas.rotation.x = -0.18;
-      chairGroup.add(seatCanvas);
-      const backCanvas = new THREE.Mesh(geos.unitBox, mats.awning);
-      backCanvas.scale.set(0.52, 0.035, 0.58);
-      backCanvas.position.set(0, 0.58, -0.5);
-      backCanvas.rotation.x = -1.05;
-      chairGroup.add(backCanvas);
+      for (let s = 0; s < 6; s += 1) {
+        const t = s / 5;
+        const slat = new THREE.Mesh(geos.unitBox, canvasMat);
+        slat.scale.set(0.54, 0.03, 0.13);
+        slat.position.set(0, lerp(0.25, 0.72, t), lerp(0.48, -0.52, t));
+        slat.rotation.x = -0.32;
+        chairGroup.add(slat);
+      }
       recordSceneProp(idx === 0 ? 'camp-chair-a' : 'camp-chair-b', chair.x, chair.z, 0.42);
+    }
+    // One shadow-flag pattern for every canvas mesh so the whole fabric set batches once.
+    for (const rootObj of [tent, ...f4Group.children.filter((o) => o.isGroup && o !== tent)]) {
+      rootObj.traverse((o) => {
+        if (o.isMesh && o.material === canvasMat) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
     }
 
     // Buoy string: two stakes and a sagging rope hung with cork/glass floats.
@@ -5650,19 +5663,13 @@ export function createArchitecture(textures, disposables, quality = null, option
     const capS = new THREE.Vector3();
     for (let i = 0; i < CREEK_STEPPING_STONES.length; i += 1) {
       const st = CREEK_STEPPING_STONES[i];
-      const capH = 0.14;
       const topY = st.topY;
       const botY = st.bedY - st.embed;
-      const pedestalH = Math.max(0.2, topY - capH - botY);
-      const pedestal = new THREE.Mesh(geos.unitCyl, mats.darkStone);
-      pedestal.scale.set(st.radius * 0.82, pedestalH, st.radius * 0.7);
-      pedestal.position.set(st.x, botY + pedestalH * 0.5, st.z);
-      pedestal.rotation.y = i * 0.7;
-      f4Group.add(pedestal);
+      const stoneH = Math.max(0.2, topY - botY);
       capE.set(0, i * 0.7, 0);
       capQ.setFromEuler(capE);
-      capP.set(st.x, topY - capH * 0.5, st.z);
-      capS.set(st.radius, capH, st.radius * 0.88);
+      capP.set(st.x, botY + stoneH * 0.5, st.z);
+      capS.set(st.radius, stoneH, st.radius * 0.88);
       capM.compose(capP, capQ, capS);
       caps.setMatrixAt(i, capM);
       recordSceneSlab('creek-stepping-stone', st.x, st.z, st.radius * 2, st.radius * 1.76, i * 0.7);
@@ -5810,7 +5817,7 @@ export function createArchitecture(textures, disposables, quality = null, option
     ledgeCap.position.set(wp.ledge.x, wp.ledge.topY - 0.03, wp.ledge.z);
     f4Group.add(ledgeCap);
     // Log bench on the ledge facing the waterfall.
-    const benchLog = new THREE.Mesh(geos.unitCyl, mats.wood);
+    const benchLog = new THREE.Mesh(geos.unitBox, mats.plankLight);
     benchLog.rotation.x = Math.PI * 0.5;
     benchLog.scale.set(0.1, wp.bench.length, 0.1);
     benchLog.position.set(wp.bench.x, wp.bench.seatY - 0.1, wp.bench.z);
@@ -5846,19 +5853,19 @@ export function createArchitecture(textures, disposables, quality = null, option
     const ln = wp.lantern;
     const lnBase = ln.baseY;
     const lanternSpecs = [
-      { y: 0.08, sx: 0.2, sy: 0.16, sz: 0.2, mat: mats.darkStone },
-      { y: 0.24, sx: 0.13, sy: 0.16, sz: 0.13, mat: mats.darkStone },
+      { y: 0.08, sx: 0.2, sy: 0.16, sz: 0.2, mat: mats.masonry },
+      { y: 0.24, sx: 0.13, sy: 0.16, sz: 0.13, mat: mats.masonry },
     ];
     for (const ls of lanternSpecs) {
-      const s = new THREE.Mesh(geos.unitCyl, ls.mat);
+      const s = new THREE.Mesh(geos.unitBox, ls.mat);
       s.scale.set(ls.sx, ls.sy, ls.sz);
       s.position.set(ln.x, lnBase + ls.y, ln.z);
       f4Group.add(s);
     }
-    const lnGlow = new THREE.Mesh(geos.unitBox, mats.lanternGlow);
+    const lnGlow = new THREE.Mesh(geos.unitCyl, mats.lanternGlow);
     lnGlow.scale.set(0.13, 0.14, 0.13);
     lnGlow.position.set(ln.x, lnBase + 0.4, ln.z);
-    const lnCap = new THREE.Mesh(geos.smallCone, mats.iron);
+    const lnCap = new THREE.Mesh(geos.unitCyl, mats.iron);
     lnCap.scale.set(0.2, 0.1, 0.2);
     lnCap.position.set(ln.x, lnBase + 0.52, ln.z);
     f4Group.add(lnGlow, lnCap);
