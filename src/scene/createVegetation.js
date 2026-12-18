@@ -1786,7 +1786,7 @@ export function createVegetationAndEcology(textures, disposables) {
     const seenMats = new Set();
     group.traverse((obj) => {
       const m = obj.material;
-      if (!m || !m.isMeshStandardMaterial || m.vertexColors || seenMats.has(m.uuid)) return;
+      if (!m || !m.isMeshStandardMaterial || seenMats.has(m.uuid)) return;
       seenMats.add(m.uuid);
       const c = m.color;
       if (c.g > c.r * 1.02 && c.g > c.b) {

@@ -90,11 +90,12 @@ export function computeWindowNightFactor(hours, seed) {
   const lateNight = hours < WINDOW_PREDAWN_WRAP_HOUR ? 1 : 0;
   const off = windowShutoffHour(seed);
   const eveningOff = smoothstep01((hours - off) / WINDOW_SHUTDOWN_FADE_HOURS);
-  const eveningFactor = 1 - eveningOff;
+  const keeper = isLateNightKeeper(seed);
+  const eveningFactor = keeper ? 1 : 1 - eveningOff;
   const dawnFade = smoothstep01(
     (hours - WINDOW_KEEPER_FADE_START_H) / (WINDOW_KEEPER_FADE_END_H - WINDOW_KEEPER_FADE_START_H),
   );
-  const predawnFactor = (1 - dawnFade) * (isLateNightKeeper(seed) ? 1 : 0);
+  const predawnFactor = (1 - dawnFade) * (keeper ? 1 : 0);
   return lateNight * predawnFactor + (1 - lateNight) * eveningFactor;
 }
 

@@ -202,7 +202,7 @@ function injectNightSeedShader(mat, withHours) {
   float offH = 21.75 + fract(vNightSeed * 7.31) * 1.5;
   float keeper = step(0.87, fract(vNightSeed * 3.17));
   float lateNight = 1.0 - step(6.0, uHours);
-  float eveningFactor = 1.0 - smoothstep(0.0, 0.35, uHours - offH);
+  float eveningFactor = mix(1.0 - smoothstep(0.0, 0.35, uHours - offH), 1.0, keeper);
   float predawnFactor = (1.0 - smoothstep(4.6, 5.4, uHours)) * keeper;
   float winF = mix(eveningFactor, predawnFactor, lateNight);
   float varP = fract(vNightSeed * 11.7);
@@ -227,6 +227,7 @@ function injectNightSeedShader(mat, withHours) {
       .replace('vec3 totalEmissiveRadiance = emissive;', emissiveChunk);
   };
   mat.userData.nightUniforms = uniforms;
+  mat.userData.nightSeedHours = Boolean(withHours);
   return uniforms;
 }
 
