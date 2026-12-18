@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   CREEK_POINTS,
   LANDMARKS,
@@ -13,6 +14,7 @@ import {
   isInsideClearZone,
   lerp,
 } from '../data/islandMath.js';
+import { FIREFLY_COUNT, computeFireflyIntensity } from '../data/nightLights.js';
 import { createStratifiedRockGeometry, sampleFootprintElevation } from './createLandforms.js';
 import { createContactShadowDecals, enhanceMaterial } from './textureForge.js';
 import { createLeafCardAtlasTexture, LEAF_CARD_CELLS } from './createProceduralTextures.js';
@@ -1311,21 +1313,41 @@ export function createVegetationAndEcology(textures, disposables) {
     [-2.8, 2.39, 7.6, false],
     [-3.4, 1.67, 10.6, true],
   ];
+  // M2-4 batch: pads & blossoms collapse into 2 static InstancedMeshes (was 12 draw calls).
+  const lilyPadInst = new THREE.InstancedMesh(lilyGeo, lilyMat, lilySpecs.length);
+  lilyPadInst.name = 'WaterLilyPads';
+  lilyPadInst.renderOrder = 2;
+  const bloomSpecs = lilySpecs.filter((s) => s[3]);
+  const lilyBloomInst = new THREE.InstancedMesh(lotusGeo, lotusMat, bloomSpecs.length);
+  lilyBloomInst.name = 'WaterLilyBlooms';
+  const lilyMat4 = new THREE.Matrix4();
+  const lilyQ = new THREE.Quaternion();
+  const lilyE = new THREE.Euler();
+  const lilyP = new THREE.Vector3();
+  const lilyS = new THREE.Vector3();
+  let bloomIdx = 0;
   for (let i = 0; i < lilySpecs.length; i += 1) {
     const [lx, ly, lz, hasBloom] = lilySpecs[i];
-    const pad = new THREE.Mesh(lilyGeo, lilyMat);
-    pad.position.set(lx, ly, lz);
-    pad.rotation.y = i * 1.1;
-    pad.scale.setScalar(lerp(0.75, 1.18, (i * 0.37) % 1));
-    pad.renderOrder = 2;
-    group.add(pad);
+    const s = lerp(0.75, 1.18, (i * 0.37) % 1);
+    lilyE.set(0, i * 1.1, 0);
+    lilyQ.setFromEuler(lilyE);
+    lilyP.set(lx, ly, lz);
+    lilyS.set(s, s, s);
+    lilyMat4.compose(lilyP, lilyQ, lilyS);
+    lilyPadInst.setMatrixAt(i, lilyMat4);
     if (hasBloom) {
-      const bloom = new THREE.Mesh(lotusGeo, lotusMat);
-      bloom.position.set(lx, ly + 0.06, lz);
-      bloom.scale.set(1.0, 0.65, 1.0);
-      group.add(bloom);
+      lilyE.set(0, i * 1.1, 0);
+      lilyQ.setFromEuler(lilyE);
+      lilyP.set(lx, ly + 0.06, lz);
+      lilyS.set(1.0, 0.65, 1.0);
+      lilyMat4.compose(lilyP, lilyQ, lilyS);
+      lilyBloomInst.setMatrixAt(bloomIdx, lilyMat4);
+      bloomIdx += 1;
     }
   }
+  lilyPadInst.instanceMatrix.needsUpdate = true;
+  lilyBloomInst.instanceMatrix.needsUpdate = true;
+  group.add(lilyPadInst, lilyBloomInst);
 
   // ---- 3F. Hanging Coastal Vines on Sea Arch Crown & Waterfall Cliff Overhang ----
   const archInfo = getSeaArchInfo();
@@ -1455,16 +1477,31 @@ export function createVegetationAndEcology(textures, disposables) {
   if (ecoContactShadows) group.add(ecoContactShadows);
 
   // ============================================================================
-  // 5. ARTICULATED SEAGULLS (KEPT CLEAR OF ALL 6 CAMERA PERCHES)
+  // 5. ARTICULATED SEAGULLS — INSTANCED FLOCK (M2-4: 3 draw calls, was 70)
+  // Body+beak+tail merge into one vertex-tinted geometry; wings stay separate instances
+  // so the flap articulation is preserved via per-instance matrices.
   // ============================================================================
   const gullGroup = new THREE.Group();
   gullGroup.name = 'SeagullFlock';
   group.add(gullGroup);
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: '#f8f9fb', roughness: 0.65 });
+  const gullSkinMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65, vertexColors: true });
   const mantleMat = new THREE.MeshStandardMaterial({ color: '#cfd7e0', roughness: 0.72 });
   const tipMat = new THREE.MeshStandardMaterial({ color: '#27303a', roughness: 0.78 });
-  const beakMat = new THREE.MeshStandardMaterial({ color: '#e8a832', roughness: 0.55 });
+
+  /** Fill a constant vertex-color attribute so parts can merge into one material batch. */
+  function tintGullPart(geo, hex) {
+    const c = new THREE.Color(hex);
+    const count = geo.attributes.position.count;
+    const arr = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      arr[i * 3] = c.r;
+      arr[i * 3 + 1] = c.g;
+      arr[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    return geo;
+  }
 
   const lathePts = [
     new THREE.Vector2(0.005, -0.46),
@@ -1476,22 +1513,27 @@ export function createVegetationAndEcology(textures, disposables) {
     new THREE.Vector2(0.032, 0.43),
     new THREE.Vector2(0.004, 0.46),
   ];
-  const bodyGeo = new THREE.LatheGeometry(lathePts, 10);
+  // ExtrudeGeometry (tail) is non-indexed while Lathe/Cone are indexed — mergeGeometries
+  // requires a consistent layout, so all three parts are expanded to non-indexed first.
+  const bodyGeo = tintGullPart(new THREE.LatheGeometry(lathePts, 10).toNonIndexed(), '#f8f9fb');
   bodyGeo.rotateX(Math.PI / 2);
-  const beakGeo = new THREE.ConeGeometry(0.026, 0.16, 6);
+  const beakGeo = tintGullPart(new THREE.ConeGeometry(0.026, 0.16, 6).toNonIndexed(), '#e8a832');
   beakGeo.rotateX(Math.PI / 2);
+  beakGeo.translate(0, -0.01, 0.5);
 
   const tailShape = new THREE.Shape();
   tailShape.moveTo(0, 0);
   tailShape.lineTo(0.17, -0.26);
   tailShape.quadraticCurveTo(0, -0.22, -0.17, -0.26);
   tailShape.closePath();
-  const tailGeo = new THREE.ExtrudeGeometry(tailShape, { depth: 0.016, bevelEnabled: false });
+  const tailGeo = tintGullPart(new THREE.ExtrudeGeometry(tailShape, { depth: 0.016, bevelEnabled: false }), '#f8f9fb');
   tailGeo.rotateX(-Math.PI / 2);
+  tailGeo.translate(0, 0.01, -0.4);
 
+  const mergedBodyGeo = mergeGeometries([bodyGeo, beakGeo, tailGeo], false);
   const innerWingGeo = createGullWingSegmentGeo(0.46, 0.25, 0.2, 0.06, 0.06);
   const outerWingGeo = createGullWingSegmentGeo(0.52, 0.19, 0.055, 0.22, -0.1);
-  disposables.push(bodyMat, mantleMat, tipMat, beakMat, bodyGeo, beakGeo, tailGeo, innerWingGeo, outerWingGeo);
+  disposables.push(gullSkinMat, mantleMat, tipMat, bodyGeo, beakGeo, tailGeo, mergedBodyGeo, innerWingGeo, outerWingGeo);
 
   const rngGull = createRng(7177);
   const gulls = [];
@@ -1508,44 +1550,40 @@ export function createVegetationAndEcology(textures, disposables) {
     { cx: -20, cz: 26, rx: 16, rz: 12, alt: 17, speed: 0.25 },
   ];
 
+  const gullBodyInst = new THREE.InstancedMesh(mergedBodyGeo, gullSkinMat, orbitSpecs.length);
+  const gullInnerInst = new THREE.InstancedMesh(innerWingGeo, mantleMat, orbitSpecs.length * 2);
+  const gullOuterInst = new THREE.InstancedMesh(outerWingGeo, tipMat, orbitSpecs.length * 2);
+  gullBodyInst.name = 'GullBodies';
+  gullInnerInst.name = 'GullInnerWings';
+  gullOuterInst.name = 'GullOuterWings';
+  gullBodyInst.frustumCulled = false;
+  gullInnerInst.frustumCulled = false;
+  gullOuterInst.frustumCulled = false;
+  gullGroup.add(gullBodyInst, gullInnerInst, gullOuterInst);
+
+  // Reusable per-frame matrix scratch (no allocations in the update loop)
+  const gullBodyM = new THREE.Matrix4();
+  const gullM = new THREE.Matrix4();
+  const gullT = new THREE.Matrix4();
+  const gullR = new THREE.Matrix4();
+  const gullSx = new THREE.Matrix4();
+  const gullE = new THREE.Euler();
+  const gullQ = new THREE.Quaternion();
+  const gullP = new THREE.Vector3();
+  const gullS = new THREE.Vector3();
+  const insBodyM = new THREE.Matrix4();
+  const insM = new THREE.Matrix4();
+  const insT = new THREE.Matrix4();
+  const insRz = new THREE.Matrix4();
+  const insSx = new THREE.Matrix4();
+  const insE = new THREE.Euler();
+  const insQ = new THREE.Quaternion();
+  const insP = new THREE.Vector3();
+  const insS = new THREE.Vector3(1, 1, 1);
+
   for (let i = 0; i < orbitSpecs.length; i += 1) {
     const spec = orbitSpecs[i];
-    const bird = new THREE.Group();
-    bird.scale.setScalar(lerp(0.58, 0.84, rngGull()));
-
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
-    const beak = new THREE.Mesh(beakGeo, beakMat);
-    beak.position.set(0, -0.01, 0.5);
-    const tail = new THREE.Mesh(tailGeo, bodyMat);
-    tail.position.set(0, 0.01, -0.4);
-    bird.add(body, beak, tail);
-
-    const rightInner = new THREE.Group();
-    rightInner.position.set(0.06, 0.04, 0.06);
-    rightInner.add(new THREE.Mesh(innerWingGeo, mantleMat));
-    const rightOuter = new THREE.Group();
-    rightOuter.position.set(0.45, 0.06, -0.06);
-    rightOuter.add(new THREE.Mesh(outerWingGeo, tipMat));
-    rightInner.add(rightOuter);
-
-    const leftInner = new THREE.Group();
-    leftInner.position.set(-0.06, 0.04, 0.06);
-    leftInner.scale.x = -1;
-    leftInner.add(new THREE.Mesh(innerWingGeo, mantleMat));
-    const leftOuter = new THREE.Group();
-    leftOuter.position.set(0.45, 0.06, -0.06);
-    leftOuter.add(new THREE.Mesh(outerWingGeo, tipMat));
-    leftInner.add(leftOuter);
-
-    bird.add(leftInner, rightInner);
-    gullGroup.add(bird);
-
     gulls.push({
-      bird,
-      leftInner,
-      leftOuter,
-      rightInner,
-      rightOuter,
       centerX: spec.cx,
       centerZ: spec.cz,
       radiusX: spec.rx,
@@ -1555,11 +1593,12 @@ export function createVegetationAndEcology(textures, disposables) {
       phase: rngGull() * Math.PI * 2,
       flapSpeed: lerp(4.8, 6.8, rngGull()),
       bobAmp: lerp(0.6, 1.35, rngGull()),
+      scale: lerp(0.58, 0.84, rngGull()),
     });
   }
 
   // ============================================================================
-  // 6. DAYTIME TROPICAL BUTTERFLIES & CREEKSIDE DRAGONFLIES (SUBTLE MICRO-LIFE)
+  // 6. DAYTIME INSECTS — INSTANCED BATCH (M2-4: 5 draw calls, was 28)
   // ============================================================================
   const insectGroup = new THREE.Group();
   insectGroup.name = 'DaytimeInsects';
@@ -1601,17 +1640,7 @@ export function createVegetationAndEcology(textures, disposables) {
   for (let i = 0; i < bflyCenters.length; i += 1) {
     const [cx, cz] = bflyCenters[i];
     const baseY = getIslandHeight(cx, cz) + lerp(1.1, 2.2, rngIns());
-    const bf = new THREE.Group();
-    const wMat = bflyMats[i % bflyMats.length];
-    const wL = new THREE.Mesh(wingGeo, wMat);
-    wL.scale.x = -1;
-    const wR = new THREE.Mesh(wingGeo, wMat);
-    bf.add(wL, wR);
-    insectGroup.add(bf);
     butterflies.push({
-      bf,
-      wL,
-      wR,
       cx,
       baseY,
       cz,
@@ -1619,6 +1648,7 @@ export function createVegetationAndEcology(textures, disposables) {
       rz: lerp(1.0, 2.2, rngIns()),
       speed: lerp(0.55, 0.95, rngIns()),
       phase: rngIns() * Math.PI * 2,
+      variant: i % bflyMats.length,
     });
   }
 
@@ -1631,18 +1661,7 @@ export function createVegetationAndEcology(textures, disposables) {
   ];
   for (let i = 0; i < dfCenters.length; i += 1) {
     const [cx, cy, cz] = dfCenters[i];
-    const df = new THREE.Group();
-    df.add(new THREE.Mesh(dfBodyGeo, dfMat));
-    const w1 = new THREE.Mesh(dfWingGeo, dfWingMat);
-    w1.position.z = 0.04;
-    const w2 = new THREE.Mesh(dfWingGeo, dfWingMat);
-    w2.position.z = -0.04;
-    df.add(w1, w2);
-    insectGroup.add(df);
     dragonflies.push({
-      df,
-      w1,
-      w2,
       cx,
       cy,
       cz,
@@ -1653,44 +1672,87 @@ export function createVegetationAndEcology(textures, disposables) {
     });
   }
 
+  // One InstancedMesh per butterfly wing colour (2 mirrored instances each) + shared
+  // dragonfly body/wing batches — identical motion, fraction of the draw calls.
+  const bflyVariantCount = [0, 0, 0];
+  for (const b of butterflies) bflyVariantCount[b.variant] += 1;
+  const bflyWingInsts = bflyMats.map((mat, v) => {
+    const inst = new THREE.InstancedMesh(wingGeo, mat, bflyVariantCount[v] * 2);
+    inst.name = `ButterflyWingsV${v}`;
+    inst.frustumCulled = false;
+    insectGroup.add(inst);
+    return inst;
+  });
+  const dfBodyInst = new THREE.InstancedMesh(dfBodyGeo, dfMat, dfCenters.length);
+  const dfWingInst = new THREE.InstancedMesh(dfWingGeo, dfWingMat, dfCenters.length * 2);
+  dfBodyInst.name = 'DragonflyBodies';
+  dfWingInst.name = 'DragonflyWings';
+  dfBodyInst.frustumCulled = false;
+  dfWingInst.frustumCulled = false;
+  insectGroup.add(dfBodyInst, dfWingInst);
+
   // ============================================================================
-  // 7. PULSING TROPICAL FIREFLIES (DUSK & STARLIT NIGHT)
+  // 7. FIREFLIES — TRUE-NIGHT WET-BAND SWARM (M2-4 rewrite)
+  // 30 compact 3-7px blinking motes restricted to creek/tide-pool/plunge-pool moisture
+  // bands, gated by sun elevation (invisible at dusk & day — was a 72-orb dusk spectacle).
   // ============================================================================
   const rngFf = createRng(44991);
-  const ffCount = 72;
+  const ffCount = FIREFLY_COUNT;
   const ffBase = new Float32Array(ffCount * 3);
   const ffPos = new Float32Array(ffCount * 3);
   const ffPhases = new Float32Array(ffCount);
+  const ffPeriods = new Float32Array(ffCount);
+
+  const ffWetZones = [
+    { x: LANDMARKS.tidePool.x, z: LANDMARKS.tidePool.z, r: 6.5 },
+    { x: LANDMARKS.tidePoolUpper.x, z: LANDMARKS.tidePoolUpper.z, r: 5.0 },
+    { x: LANDMARKS.plungePool.x, z: LANDMARKS.plungePool.z, r: 5.5 },
+    { x: LANDMARKS.waterfallTop.x, z: LANDMARKS.waterfallTop.z, r: 4.5 },
+    { x: LANDMARKS.streamMouth.x, z: LANDMARKS.streamMouth.z, r: 6.0 },
+  ];
 
   let ffPlaced = 0;
-  for (let i = 0; i < 420 && ffPlaced < ffCount; i += 1) {
-    const x = lerp(-22, 18, rngFf());
-    const z = lerp(-6, 22, rngFf());
+  for (let i = 0; i < 700 && ffPlaced < ffCount; i += 1) {
+    const x = lerp(-26, 20, rngFf());
+    const z = lerp(-8, 24, rngFf());
     const h = getIslandHeight(x, z);
-    if (h < 1.2 || h > 11.0) continue;
+    if (h < 0.8 || h > 11.0) continue;
+    const creekWetness = getCreekProximity(x, z).wetness;
+    let zoneWetness = 0;
+    for (const wz of ffWetZones) {
+      zoneWetness = Math.max(zoneWetness, 1 - Math.hypot(x - wz.x, z - wz.z) / wz.r);
+    }
+    const moisture = Math.max(creekWetness, zoneWetness);
+    if (rngFf() > 0.18 + 0.82 * moisture) continue;
     ffBase[ffPlaced * 3] = x;
-    ffBase[ffPlaced * 3 + 1] = h + lerp(0.9, 3.4, rngFf());
+    ffBase[ffPlaced * 3 + 1] = h + lerp(0.5, 1.9, rngFf());
     ffBase[ffPlaced * 3 + 2] = z;
     ffPhases[ffPlaced] = rngFf() * Math.PI * 2;
+    ffPeriods[ffPlaced] = lerp(1.8, 3.6, rngFf());
     ffPlaced += 1;
   }
 
   const ffGeo = new THREE.BufferGeometry();
   ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
   ffGeo.setAttribute('aPhase', new THREE.BufferAttribute(ffPhases, 1));
+  ffGeo.setAttribute('aPeriod', new THREE.BufferAttribute(ffPeriods, 1));
+  ffGeo.setDrawRange(0, ffPlaced);
 
   const ffUniforms = { uTime: { value: 0 }, uIntensity: { value: 0 } };
   const ffMat = new THREE.ShaderMaterial({
     uniforms: ffUniforms,
     vertexShader: /* glsl */ `
       attribute float aPhase;
+      attribute float aPeriod;
       uniform float uTime;
       uniform float uIntensity;
       varying float vPulse;
       void main() {
-        vPulse = (0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * 2.6 + aPhase * 3.0))) * uIntensity;
+        // True firefly blinking: cubic sine pulses with per-fly 1.8-3.6s periods.
+        float blink = pow(0.5 + 0.5 * sin(uTime * 6.2832 / max(aPeriod, 0.5) + aPhase * 3.0), 3.0);
+        vPulse = blink * uIntensity;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = (18.0 + 14.0 * vPulse) * (16.0 / max(-mvPos.z, 1.0));
+        gl_PointSize = clamp((3.5 + 4.0 * blink) * (26.0 / max(-mvPos.z, 1.0)), 2.5, 7.0);
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -1701,7 +1763,7 @@ export function createVegetationAndEcology(textures, disposables) {
         if (d > 0.5 || vPulse < 0.01) discard;
         float glow = exp(-d * d * 18.0);
         vec3 col = mix(vec3(0.65, 1.0, 0.35), vec3(1.0, 0.94, 0.52), glow);
-        gl_FragColor = vec4(col, glow * vPulse);
+        gl_FragColor = vec4(col, glow * vPulse * 0.55);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -1717,6 +1779,25 @@ export function createVegetationAndEcology(textures, disposables) {
   group.add(fireflies);
   disposables.push(ffGeo, ffMat);
 
+  // ---- M2-4: vegetation night desaturation registry ----
+  // Green-dominant standard materials drift ~25% toward grey-green at night (P0-10 ①).
+  const nightDesatTargets = [];
+  {
+    const seenMats = new Set();
+    group.traverse((obj) => {
+      const m = obj.material;
+      if (!m || !m.isMeshStandardMaterial || m.vertexColors || seenMats.has(m.uuid)) return;
+      seenMats.add(m.uuid);
+      const c = m.color;
+      if (c.g > c.r * 1.02 && c.g > c.b) {
+        const hsl = { h: 0, s: 0, l: 0 };
+        c.getHSL(hsl, THREE.SRGBColorSpace);
+        const desat = new THREE.Color().setHSL(hsl.h, hsl.s * 0.72, Math.min(1, hsl.l * 0.94), THREE.SRGBColorSpace);
+        nightDesatTargets.push({ mat: m, base: c.clone(), desat });
+      }
+    });
+  }
+
   // ---- Per-Frame Update ----
   function update(elapsedTime, celestial) {
     // Unified world wind field -> 4 uniform writes per frame (see src/data/wind.js).
@@ -1726,7 +1807,7 @@ export function createVegetationAndEcology(textures, disposables) {
     windUniforms.uWindStrength.value = windState.strength;
     windUniforms.uWindGust.value = windState.gust;
 
-    // 1. Articulated seagulls
+    // 1. Instanced seagull flock — body + 4 wing instances per bird (3 draw calls total)
     const speedScale = lerp(0.62, 1.0, celestial.dayFactor);
     for (let i = 0; i < gulls.length; i += 1) {
       const g = gulls[i];
@@ -1738,38 +1819,64 @@ export function createVegetationAndEcology(textures, disposables) {
       const vx = -Math.sin(t) * g.radiusX * g.angularSpeed;
       const vz = Math.cos(t) * g.radiusZ * g.angularSpeed;
 
-      g.bird.position.set(x, y, z);
-      g.bird.rotation.y = Math.atan2(vx, vz);
-      g.bird.rotation.z = Math.sign(g.angularSpeed) * 0.2;
-
       const glideCycle = Math.sin(elapsedTime * 0.48 + g.phase * 2.1);
       const flapBlend = clamp((glideCycle + 0.2) * 1.4, 0, 1);
       const beatPhase = elapsedTime * g.flapSpeed + g.phase;
       const innerAngle = lerp(0.24, Math.sin(beatPhase) * 0.42 + 0.14, flapBlend);
       const outerAngle = lerp(-0.36, Math.sin(beatPhase - 0.6) * 0.48 - 0.24, flapBlend);
 
-      g.rightInner.rotation.z = innerAngle;
-      g.rightOuter.rotation.z = outerAngle;
-      g.leftInner.rotation.z = -innerAngle;
-      g.leftOuter.rotation.z = outerAngle;
-    }
+      gullE.set(0, Math.atan2(vx, vz), Math.sign(g.angularSpeed) * 0.2);
+      gullQ.setFromEuler(gullE);
+      gullP.set(x, y, z);
+      gullS.set(g.scale, g.scale, g.scale);
+      gullBodyM.compose(gullP, gullQ, gullS);
+      gullBodyInst.setMatrixAt(i, gullBodyM);
 
-    // 3. Daytime butterflies & dragonflies (visible in daylight & golden hour, hidden at night)
+      gullM.copy(gullBodyM)
+        .multiply(gullT.makeTranslation(0.06, 0.04, 0.06))
+        .multiply(gullR.makeRotationZ(innerAngle));
+      gullInnerInst.setMatrixAt(i * 2, gullM);
+      gullM.multiply(gullT.makeTranslation(0.45, 0.06, -0.06)).multiply(gullR.makeRotationZ(outerAngle));
+      gullOuterInst.setMatrixAt(i * 2, gullM);
+
+      gullM.copy(gullBodyM)
+        .multiply(gullT.makeTranslation(-0.06, 0.04, 0.06))
+        .multiply(gullR.makeRotationZ(-innerAngle))
+        .multiply(gullSx.makeScale(-1, 1, 1));
+      gullInnerInst.setMatrixAt(i * 2 + 1, gullM);
+      gullM.multiply(gullT.makeTranslation(0.45, 0.06, -0.06)).multiply(gullR.makeRotationZ(outerAngle));
+      gullOuterInst.setMatrixAt(i * 2 + 1, gullM);
+    }
+    gullBodyInst.instanceMatrix.needsUpdate = true;
+    gullInnerInst.instanceMatrix.needsUpdate = true;
+    gullOuterInst.instanceMatrix.needsUpdate = true;
+
+    // 3. Daytime insects (visible in daylight & golden hour, hidden at night) — instanced
     const showInsects = celestial.dayFactor > 0.18 || celestial.sunsetFactor > 0.25;
     insectGroup.visible = showInsects;
     if (showInsects) {
+      const wingCursor = [0, 0, 0];
       for (let i = 0; i < butterflies.length; i += 1) {
         const b = butterflies[i];
         const t = elapsedTime * b.speed + b.phase;
         const x = b.cx + Math.sin(t) * b.rx;
         const z = b.cz + Math.cos(t * 0.82) * b.rz;
         const y = b.baseY + Math.sin(t * 2.7) * 0.35;
-        b.bf.position.set(x, y, z);
-        b.bf.rotation.y = Math.atan2(Math.cos(t) * b.rx, -Math.sin(t * 0.82) * b.rz * 0.82);
+        insE.set(0, Math.atan2(Math.cos(t) * b.rx, -Math.sin(t * 0.82) * b.rz * 0.82), 0);
+        insQ.setFromEuler(insE);
+        insP.set(x, y, z);
+        insS.set(1, 1, 1);
+        insBodyM.compose(insP, insQ, insS);
         const flap = Math.sin(elapsedTime * 15.0 + b.phase) * 0.78;
-        b.wR.rotation.y = flap;
-        b.wL.rotation.y = -flap;
+        const inst = bflyWingInsts[b.variant];
+        const k = wingCursor[b.variant] * 2;
+        wingCursor[b.variant] += 1;
+        insM.copy(insBodyM).multiply(insT.makeRotationY(flap));
+        inst.setMatrixAt(k, insM);
+        insM.copy(insBodyM).multiply(insT.makeRotationY(-flap)).multiply(insSx.makeScale(-1, 1, 1));
+        inst.setMatrixAt(k + 1, insM);
       }
+      for (const inst of bflyWingInsts) inst.instanceMatrix.needsUpdate = true;
 
       for (let i = 0; i < dragonflies.length; i += 1) {
         const d = dragonflies[i];
@@ -1777,16 +1884,24 @@ export function createVegetationAndEcology(textures, disposables) {
         const x = d.cx + Math.cos(t) * d.rx;
         const z = d.cz + Math.sin(t * 1.35) * d.rz;
         const y = d.cy + Math.sin(t * 2.1) * 0.22;
-        d.df.position.set(x, y, z);
-        d.df.rotation.y = Math.atan2(-Math.sin(t) * d.rx, Math.cos(t * 1.35) * d.rz * 1.35);
+        insE.set(0, Math.atan2(-Math.sin(t) * d.rx, Math.cos(t * 1.35) * d.rz * 1.35), 0);
+        insQ.setFromEuler(insE);
+        insP.set(x, y, z);
+        insS.set(1, 1, 1);
+        insBodyM.compose(insP, insQ, insS);
+        dfBodyInst.setMatrixAt(i, insBodyM);
         const buzz = Math.sin(elapsedTime * 36.0 + d.phase) * 0.26;
-        d.w1.rotation.z = buzz;
-        d.w2.rotation.z = -buzz;
+        insM.copy(insBodyM).multiply(insT.makeTranslation(0, 0, 0.04)).multiply(insRz.makeRotationZ(buzz));
+        dfWingInst.setMatrixAt(i * 2, insM);
+        insM.copy(insBodyM).multiply(insT.makeTranslation(0, 0, -0.04)).multiply(insRz.makeRotationZ(-buzz));
+        dfWingInst.setMatrixAt(i * 2 + 1, insM);
       }
+      dfBodyInst.instanceMatrix.needsUpdate = true;
+      dfWingInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 4. Dusk & night fireflies
-    const ffInt = celestial.nightLightsIntensity;
+    // 4. True-night fireflies — hard sun-elevation gate (dusk sky stays firefly-free)
+    const ffInt = computeFireflyIntensity(celestial.sunElevation);
     ffUniforms.uTime.value = elapsedTime;
     ffUniforms.uIntensity.value = ffInt;
     fireflies.visible = ffInt > 0.02;
@@ -1799,14 +1914,21 @@ export function createVegetationAndEcology(textures, disposables) {
         const ph = ffPhases[i];
         attr.setXYZ(
           i,
-          bx + Math.sin(elapsedTime * 0.55 + ph) * 1.1,
-          by + Math.sin(elapsedTime * 0.9 + ph * 1.7) * 0.45,
-          bz + Math.cos(elapsedTime * 0.48 + ph * 1.3) * 1.1,
+          bx + Math.sin(elapsedTime * 0.55 + ph) * 0.8,
+          by + Math.sin(elapsedTime * 0.9 + ph * 1.7) * 0.35,
+          bz + Math.cos(elapsedTime * 0.48 + ph * 1.3) * 0.8,
         );
       }
       attr.needsUpdate = true;
     }
+
+    // 5. Night vegetation desaturation — greens drift ~25% toward grey-green at full night
+    const desatAmt = celestial.nightFactor * 0.25;
+    for (let i = 0; i < nightDesatTargets.length; i += 1) {
+      const entry = nightDesatTargets[i];
+      entry.mat.color.copy(entry.base).lerp(entry.desat, desatAmt);
+    }
   }
 
-  return { group, update, windUniforms, windState };
+  return { group, update, windUniforms, windState, nightDesatTargets, fireflyCount: ffPlaced };
 }

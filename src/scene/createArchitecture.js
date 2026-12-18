@@ -4660,9 +4660,12 @@ export function createArchitecture(textures, disposables) {
   // ============================================================================
   // 6. TIDE POOL & COVE SHORELINE MICRO-DETAILS (STARFISH & SEASHELLS)
   // ============================================================================
-  const starMat = new THREE.MeshStandardMaterial({ color: '#de6a47', roughness: 0.72 });
-  const shellMat = new THREE.MeshStandardMaterial({ color: '#efe3cf', roughness: 0.62 });
-  disposables.push(starMat, shellMat);
+  // M2-4 负分修复: starfish no longer sit on dry sand — every one lives INSIDE a tide pool,
+  // below the waterline on the wet pool bed, with darker wet-rock coloration.
+  const starMat = new THREE.MeshStandardMaterial({ color: '#9c4638', roughness: 0.8 });
+  const shellCreamMat = new THREE.MeshStandardMaterial({ color: '#efe3cf', roughness: 0.62 });
+  const shellCoralMat = new THREE.MeshStandardMaterial({ color: '#d9b294', roughness: 0.66 });
+  disposables.push(starMat, shellCreamMat, shellCoralMat);
 
   const starShape = new THREE.Shape();
   for (let i = 0; i < 10; i += 1) {
@@ -4677,35 +4680,83 @@ export function createArchitecture(textures, disposables) {
   disposables.push(starGeo);
 
   const rngShore = createRng(6623);
-  const starfishSpots = [
-    [TIDE_POOLS[0].x + 1.65, TIDE_POOLS[0].z + 1.25],
-    [TIDE_POOLS[0].x - 1.55, TIDE_POOLS[0].z - 0.85],
-    [TIDE_POOLS[1].x + 1.25, TIDE_POOLS[1].z + 0.95],
-    [13.8, 22.8],
-    [16.2, 24.0],
-    [-8.6, 20.4],
+  const starPlacements = [
+    { pool: TIDE_POOLS[0], fx: 0.42, fz: 0.38 },
+    { pool: TIDE_POOLS[0], fx: -0.5, fz: -0.3 },
+    { pool: TIDE_POOLS[0], fx: 0.1, fz: -0.55 },
+    { pool: TIDE_POOLS[1], fx: 0.35, fz: 0.3 },
+    { pool: TIDE_POOLS[1], fx: -0.45, fz: 0.12 },
+    { pool: TIDE_POOLS[1], fx: 0.05, fz: -0.42 },
   ];
-  for (const [sx, sz] of starfishSpots) {
-    const sy = getIslandHeight(sx, sz);
-    const star = new THREE.Mesh(starGeo, starMat);
-    star.position.set(sx, sy + 0.03, sz);
-    star.rotation.y = rngShore() * Math.PI * 2;
-    star.scale.setScalar(lerp(0.85, 1.25, rngShore()));
-    group.add(star);
+  const starInst = new THREE.InstancedMesh(starGeo, starMat, starPlacements.length);
+  starInst.name = 'TidePoolStarfish';
+  {
+    const starM = new THREE.Matrix4();
+    const starQ = new THREE.Quaternion();
+    const starE = new THREE.Euler();
+    const starP = new THREE.Vector3();
+    const starS = new THREE.Vector3();
+    for (let i = 0; i < starPlacements.length; i += 1) {
+      const sp = starPlacements[i];
+      starE.set(0, rngShore() * Math.PI * 2, 0);
+      starQ.setFromEuler(starE);
+      starP.set(sp.pool.x + sp.fx * sp.pool.rx, sp.pool.waterY - sp.pool.bedDepth + 0.04, sp.pool.z + sp.fz * sp.pool.rz);
+      const s = lerp(0.85, 1.25, rngShore());
+      starS.set(s, s, s);
+      starM.compose(starP, starQ, starS);
+      starInst.setMatrixAt(i, starM);
+    }
+    starInst.instanceMatrix.needsUpdate = true;
   }
+  group.add(starInst);
 
-  // Scattered cream seashells along the wet sand & sand spit
-  for (let i = 0; i < 18; i += 1) {
-    const sx = i < 10 ? lerp(8.0, 20.5, rngShore()) : lerp(-26.5, -10.5, rngShore());
-    const sz = i < 10 ? lerp(20.5, 26.2, rngShore()) : lerp(17.5, 22.2, rngShore());
+  // Wrack-line seashells: 3 shell forms (limpet cones / clam discs / tilted whelks) across
+  // 2 colourways — 3 explicit InstancedMeshes instead of 18 loose meshes (M2-4 batch).
+  const shellBandSpecs = [];
+  for (let i = 0; i < 21; i += 1) {
+    const sx = i < 12 ? lerp(8.0, 20.5, rngShore()) : lerp(-26.5, -10.5, rngShore());
+    const sz = i < 12 ? lerp(20.5, 26.2, rngShore()) : lerp(17.5, 22.2, rngShore());
     const sy = getIslandHeight(sx, sz);
     if (sy < 0.08 || sy > 1.8) continue;
-    const shell = new THREE.Mesh(geos.smallCone, shellMat);
-    shell.scale.set(0.12, 0.22, 0.08);
-    shell.position.set(sx, sy + 0.03, sz);
-    shell.rotation.set(Math.PI * 0.45, rngShore() * Math.PI * 2, 0);
-    group.add(shell);
+    shellBandSpecs.push({ sx, sy, sz, yaw: rngShore() * Math.PI * 2, s: lerp(0.8, 1.3, rngShore()) });
   }
+  const limpetGeo = geos.smallCone;
+  const clamGeo = geos.smallSphere;
+  const whelkGeo = geos.smallCone;
+  const shellBandCounts = [0, 0, 0];
+  for (let i = 0; i < shellBandSpecs.length; i += 1) shellBandCounts[i % 3] += 1;
+  const shellLimpetInst = new THREE.InstancedMesh(limpetGeo, shellCreamMat, Math.max(1, shellBandCounts[0]));
+  const shellClamInst = new THREE.InstancedMesh(clamGeo, shellCoralMat, Math.max(1, shellBandCounts[1]));
+  const shellWhelkInst = new THREE.InstancedMesh(whelkGeo, shellCreamMat, Math.max(1, shellBandCounts[2]));
+  shellLimpetInst.name = 'ShellLimpets';
+  shellClamInst.name = 'ShellClams';
+  shellWhelkInst.name = 'ShellWhelks';
+  {
+    const shellM = new THREE.Matrix4();
+    const shellQ = new THREE.Quaternion();
+    const shellE = new THREE.Euler();
+    const shellP = new THREE.Vector3();
+    const shellScl = new THREE.Vector3();
+    const cursor = [0, 0, 0];
+    for (let i = 0; i < shellBandSpecs.length; i += 1) {
+      const sp = shellBandSpecs[i];
+      const kind = i % 3;
+      shellE.set(Math.PI * 0.42, sp.yaw, 0);
+      shellQ.setFromEuler(shellE);
+      shellP.set(sp.sx, sp.sy + 0.03, sp.sz);
+      let scl;
+      if (kind === 0) scl = [0.12 * sp.s, 0.22 * sp.s, 0.1 * sp.s];
+      else if (kind === 1) scl = [0.15 * sp.s, 0.05 * sp.s, 0.13 * sp.s];
+      else scl = [0.09 * sp.s, 0.26 * sp.s, 0.09 * sp.s];
+      shellScl.set(scl[0], scl[1], scl[2]);
+      shellM.compose(shellP, shellQ, shellScl);
+      const target = kind === 0 ? shellLimpetInst : kind === 1 ? shellClamInst : shellWhelkInst;
+      target.setMatrixAt(cursor[kind], shellM);
+      cursor[kind] += 1;
+    }
+    for (const inst of [shellLimpetInst, shellClamInst, shellWhelkInst]) inst.instanceMatrix.needsUpdate = true;
+  }
+  group.add(shellLimpetInst, shellClamInst, shellWhelkInst);
 
   // ---- Shared Animated Chimney Smoke Plumes ----
   // M2-4: campfire joins the shared smoke system (营火余烬与烟) — a low, lazy fire column.
