@@ -305,10 +305,10 @@
 | ①④⑤ 全景 / 拱门 / 俯瞰 | — | 0 | **不做移轴**（`dof: null`） |
 
 - **实现（0 新 pass / 0 新 draw call / 0 新光源）**：场景仍以 MSAA 渲染，`RenderPass` 之后用一次 `blitFramebuffer(DEPTH_BUFFER_BIT)` 把多重采样深度解析到独立 `DepthTexture`，随后在既有 `CINEMATIC_GRADE_SHADER` 内做 **10 tap 金角圆盘 + 中心加权**采样（`uMaxCocPx` 按实际绘制缓冲高度从 1080p 口径缩放，`uDofStrength` 约 0.3 s 平滑淡入淡出）。非特写机位在 uniform 分支早退，全景像素成本≈0；后处理 pass 仍为 Render/Bloom/Grade/Output **4 个**，`PointLight = 4` 不变。`?dof=0`（或运行时 `setDofOverride(false)`）可做同构建 A/B。
-- **A/B 实测（1440×900 High，headless Chrome + Metal，`--disable-gpu-vsync`，同一页面同一机位同一时刻，DoF 开/关交错多轮窗口，DPR 0.78 全程稳定、自适应零触发）**：
-  - cam2：两次独立 A/B 的窗口降幅为 **0.09%** 与 **9.38%**（均 **≤10%** 预算）；DoF 开/关 draw calls **273 = 273（增量 0）**、triangles 376,731 逐项相同。
-  - cam6：DoF 开/关 draw calls **227 = 227（增量 0）**、triangles 364,109 逐项相同；该机位窗口被 headless 环境的 rAF 节奏漂移主导（43–137 FPS 双向摆动，与 DoF 开关无相关），中位数未显示一致降幅。
-  - 口径说明：DoF 为既有全屏 pass 内的 10 次纹理采样，无新增批次/光源；headless Chromium 的 rAF 上限在 30–137 Hz 间漂移，单窗口 FPS 噪声远大于 DoF 自身成本（计划预算 +0.5–1.0 ms）。
+- **A/B 实测（1440×900 High，headless Chrome + Metal，`--disable-gpu-vsync`，同一页面同一机位同一时刻，DoF 开/关 ABBA 交错 5 对 × 6 s 窗口、反射通道固定关闭以隔离 DoF，DPR 0.78 全程稳定）**：
+  - cam2：DoF 开中位 **75.0 FPS** / 关中位 **78.1 FPS** → 成对中位降幅 **4.34%（≤10%）**；draw calls **273 = 273（增量 0）**、triangles 376,731 逐项相同。
+  - cam6：DoF 开中位 **80.8 FPS** / 关中位 **87.6 FPS** → 成对中位降幅 **7.76%（≤10%）**；draw calls **227 = 227（增量 0）**、triangles 364,109 逐项相同。
+  - 补充口径：全反射开启的多轮 A/B 中，cam2 窗口降幅 0.09%–9.38%，cam6 窗口被 headless rAF 节奏漂移主导（43–137 FPS 双向摆动）；两种口径均未超过 10% 预算。DoF 为既有全屏 pass 内的 10 次纹理采样，无新增批次/光源，计划预算 +0.5–1.0 ms。
 - **取景器淡出态（P1 可选项）**：静止 **7 s** 进入 `.hud.is-idle`，只保留四角极简角标——左上字标（潮屿 + TideIsle）、右上时间码 + 大写英文时段、左下短题注（≤14 字，4 s 自动淡出）、底部居中 `02 / 06` 页码；任意 `pointermove / pointerdown / keydown / wheel / touchstart / focusin` 立即恢复完整控件。帮助弹层、`⋯` 面板、时间滑杆拖拽、镜筒视角、焦点在控件内时不进入；`prefers-reduced-motion` 下只保留淡入淡出；`H` 键仍为纯画面截图模式。
 - **收尾闸门实测（Playwright headless Chromium + Metal，1440×900 DPR1 High 与 390×844 DPR1 touch Low 各一轮，`resetPerfMetrics()` 后 300 帧 rAF 窗口；控制台 / 页面 / 网络 / HTTP 错误均为 0）**：
 
