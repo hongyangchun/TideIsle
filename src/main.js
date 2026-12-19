@@ -73,6 +73,9 @@ function initApp() {
   });
   const initialTier = ['high', 'medium', 'low'].includes(qualityOverride) ? qualityOverride : detectedTier;
   const quality = getQualityConfig(initialTier);
+  // QA override: ?dof=0 pins the close-up depth-of-field off for same-build A/B captures.
+  // Runtime override is also exposed on __TIDEISLE__.setDofOverride for evidence shots.
+  let dofOverride = new URLSearchParams(window.location.search).get('dof') === '0' ? false : null;
   // F6 story modes are default OFF; URL config (?season=autumn&festival=1&rain=1)
   // only enables them for the opt-in easter-egg captures.
   const storyOptions = parseStoryOptions(window.location.search, quality.tier);
@@ -649,6 +652,7 @@ function initApp() {
     props.update(elapsedTime, celestialState, tideState.level);
     rain.update(elapsedTime, camera);
     cameraRig.update(dt, elapsedTime);
+    postProcessing.setDof(dofOverride === false ? null : cameraRig.getDofState());
     shadowSystem.update();
 
     if (celestialState.minuteBucket !== lastHudMinute) {
@@ -806,6 +810,13 @@ function initApp() {
     }),
     getShadowState: () => shadowSystem.getState(),
     getCloudShadowState: () => cloudShadows.getState(),
+    // F7 close-up DoF / viewfinder idle HUD inspection hooks.
+    getDofState: () => ({ ...postProcessing.getDofState(), preset: cameraRig.getActivePreset().id, override: dofOverride }),
+    setDofOverride: (flag) => {
+      dofOverride = flag === null ? null : Boolean(flag);
+      return dofOverride;
+    },
+    setHudIdle: (idle) => hud.setIdle(Boolean(idle)),
     // F5 living ambience: perched-gull anchors, migration gate, moon phase and meteor event.
     getLife2State: () => ({
       ...props.getLifeState(),

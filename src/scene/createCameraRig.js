@@ -245,8 +245,16 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     camera.lookAt(controls.target);
   }
 
-  function update(dt, elapsedTime) {
-    // ---- F6 telescope override drives the camera exclusively while locked ----
+  // F7 photographic state: close-up DoF only while the curated preset view is
+  // settled (not during flights, manual orbit, telescope or free inspection).
+  function getDofState() {
+    if (telescope.isLockingControls() || inspectMode || isTransitioning || userInteracted) return null;
+    const preset = CAMERA_PRESETS[activeIndex];
+    if (!preset || !preset.dof) return null;
+    return { enabled: true, focusDistance: preset.dof.focusDistance, maxCocPx: preset.dof.maxCocPx };
+  }
+
+  function update(dt, elapsedTime) {    // ---- F6 telescope override drives the camera exclusively while locked ----
     const scopeFrame = telescope.update(dt);
     if (scopeFrame.phase !== TELESCOPE_PHASE.IDLE) {
       if (scopeFrame.phase === TELESCOPE_PHASE.ENTERING) {
@@ -381,6 +389,7 @@ export function createCameraRig(camera, domElement, onPresetChange) {
     }),
     getActiveIndex: () => activeIndex,
     getActivePreset: () => CAMERA_PRESETS[activeIndex],
+    getDofState,
     dispose: () => {
       controls.dispose();
     },

@@ -2,6 +2,40 @@ import { CAMERA_PRESETS, formatPresetHour } from '../data/cameras.js';
 
 const FORM_CONTROL_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
+/** F7 viewfinder auto-fade: idle delay and short-caption lifetime. */
+export const HUD_IDLE_DELAY_MS = 7000;
+export const HUD_IDLE_CAPTION_MS = 4000;
+
+const IDLE_WAKE_EVENTS = new Set(['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart', 'focusin']);
+
+/**
+ * Pure helper: any of these input events restores the full HUD from its idle state.
+ */
+export function isIdleWakeEvent(type) {
+  return IDLE_WAKE_EVENTS.has(type);
+}
+
+/**
+ * Pure helper deciding whether the viewfinder idle state may be entered.
+ * `isBlocked` covers help/menu open, HUD hidden, focus inside controls, etc.
+ */
+export function shouldEnterIdle({ elapsedMs = 0, delayMs = HUD_IDLE_DELAY_MS, isIdle = false, isBlocked = false } = {}) {
+  if (isIdle || isBlocked) return false;
+  return Number.isFinite(elapsedMs) && elapsedMs >= delayMs;
+}
+
+/** Formats the idle bottom-center page counter as `02 / 06`. */
+export function formatIdlePage(index, total = CAMERA_PRESETS.length) {
+  const safeTotal = Number.isFinite(total) && total > 0 ? Math.round(total) : 6;
+  const clamped = Number.isFinite(index) ? Math.min(Math.max(Math.round(index), 0), safeTotal - 1) : 0;
+  return `${String(clamped + 1).padStart(2, '0')} / ${String(safeTotal).padStart(2, '0')}`;
+}
+
+/** Uppercases the English phase label for the idle timecode corner. */
+export function formatIdlePhase(phaseEn) {
+  return String(phaseEn || '').trim().toUpperCase();
+}
+
 /**
  * Pure helper determining whether global single-key shortcuts should be ignored
  * because a form control or editable region currently holds focus.
@@ -83,6 +117,94 @@ export function createHud(callbacks) {
   let helpOpen = false;
   let lastAtmosphere = '';
   const cameraButtons = [];
+
+  // ---- F7 viewfinder auto-fade ----
+  const idleTimeEl = document.getElementById('idle-time');
+  const idlePhaseEl = document.getElementById('idle-phase');
+  const idleCaptionEl = document.getElementById('idle-caption');
+  const idlePageEl = document.getElementById('idle-page');
+  let isIdle = false;
+  let activeCameraIndex = 0;
+  let idleTimer = 0;
+  let idleCaptionTimer = 0;
+  let lastActivityMs = performance.now();
+  let lastIdleScheduleMs = 0;
+
+  function idleBlocked() {
+    if (hudHidden || helpOpen || document.hidden) return true;
+    if (controlsPanel && controlsPanel.classList.contains('is-mobile-open')) return true;
+    if (isScrubbingTime) return true;
+    if (scopeOverlay && !scopeOverlay.hidden) return true;
+    if (hudRoot.contains(document.activeElement)) return true;
+    return false;
+  }
+
+  function updateIdleMeta() {
+    if (!isIdle) return;
+    const preset = CAMERA_PRESETS[activeCameraIndex] || CAMERA_PRESETS[0];
+    if (idlePageEl) idlePageEl.textContent = formatIdlePage(activeCameraIndex);
+    if (idleCaptionEl) idleCaptionEl.textContent = preset.idleCaption || preset.name;
+  }
+
+  function scheduleIdle(delay = HUD_IDLE_DELAY_MS) {
+    window.clearTimeout(idleTimer);
+    idleTimer = 0;
+    if (isIdle || hudHidden) return;
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0;
+      const elapsed = performance.now() - lastActivityMs;
+      if (shouldEnterIdle({ elapsedMs: elapsed, isIdle, isBlocked: idleBlocked() })) {
+        setIdle(true);
+      } else {
+        scheduleIdle(Math.max(500, HUD_IDLE_DELAY_MS - elapsed));
+      }
+    }, Math.max(0, delay));
+  }
+
+  function setIdle(next) {
+    const target = Boolean(next);
+    if (isIdle === target) return;
+    isIdle = target;
+    hudRoot.classList.toggle('is-idle', isIdle);
+    if (isIdle) {
+      setMobileControlsOpen(false);
+      if (helpOpen) setHelpOpen(false);
+      updateIdleMeta();
+      if (idleCaptionEl) {
+        idleCaptionEl.classList.remove('is-visible');
+        // Restart the CSS fade when re-entering idle.
+        void idleCaptionEl.offsetWidth;
+        idleCaptionEl.classList.add('is-visible');
+        window.clearTimeout(idleCaptionTimer);
+        idleCaptionTimer = window.setTimeout(() => idleCaptionEl.classList.remove('is-visible'), HUD_IDLE_CAPTION_MS);
+      }
+      window.clearTimeout(idleTimer);
+      idleTimer = 0;
+    } else {
+      window.clearTimeout(idleCaptionTimer);
+      if (idleCaptionEl) idleCaptionEl.classList.remove('is-visible');
+      lastActivityMs = performance.now();
+      scheduleIdle();
+    }
+  }
+
+  function handleIdleActivity(e) {
+    if (!isIdleWakeEvent(e.type)) return;
+    lastActivityMs = performance.now();
+    if (isIdle) {
+      setIdle(false);
+      return;
+    }
+    // Throttle pointermove so we do not churn timers on every mouse event.
+    if (e.type === 'pointermove' && lastActivityMs - lastIdleScheduleMs < 250) return;
+    lastIdleScheduleMs = lastActivityMs;
+    scheduleIdle();
+  }
+
+  for (const type of IDLE_WAKE_EVENTS) {
+    window.addEventListener(type, handleIdleActivity, { passive: type !== 'keydown' && type !== 'focusin' });
+  }
+  scheduleIdle();
 
   // Build 6 camera buttons dynamically from pure CAMERA_PRESETS data
   cameraBar.innerHTML = '';
@@ -209,7 +331,14 @@ export function createHud(callbacks) {
 
   function setHudHidden(hidden) {
     hudHidden = Boolean(hidden);
-    if (hudHidden) setMobileControlsOpen(false);
+    if (hudHidden) {
+      setIdle(false);
+      window.clearTimeout(idleTimer);
+      idleTimer = 0;
+      setMobileControlsOpen(false);
+    } else {
+      scheduleIdle();
+    }
     if (hudHidden && helpOpen) setHelpOpen(false);
     hudRoot.classList.toggle('hud-hidden', hudHidden);
     hudRoot.setAttribute('aria-hidden', String(hudHidden));
@@ -285,6 +414,8 @@ export function createHud(callbacks) {
     timeTextEl.textContent = celestial.formattedTime;
     phaseZhEl.textContent = celestial.phase.zh;
     phaseEnEl.textContent = celestial.phase.en;
+    if (idleTimeEl) idleTimeEl.textContent = celestial.formattedTime;
+    if (idlePhaseEl) idlePhaseEl.textContent = formatIdlePhase(celestial.phase.en);
 
     const atm = resolveHudAtmosphere(celestial);
     if (atm !== lastAtmosphere) {
@@ -308,6 +439,7 @@ export function createHud(callbacks) {
   }
 
   function updateCameraUI(preset, activeIndex) {
+    activeCameraIndex = activeIndex;
     for (let i = 0; i < cameraButtons.length; i += 1) {
       const active = i === activeIndex;
       cameraButtons[i].classList.toggle('is-active', active);
@@ -322,6 +454,7 @@ export function createHud(callbacks) {
       matchTimeBtn.setAttribute('aria-label', `匹配当前机位推荐时段 ${clock}`);
       matchTimeBtn.title = `匹配当前机位推荐时段 ${clock}（${preset.name}）`;
     }
+    updateIdleMeta();
   }
 
   function updateTideUI(tideState) {
@@ -361,8 +494,21 @@ export function createHud(callbacks) {
     setScopeActive,
     setHudHidden,
     setHelpOpen,
-    getDebugState: () => ({ isScrubbingTime, hudHidden, helpOpen, atmosphere: lastAtmosphere }),
+    setIdle,
+    getDebugState: () => ({
+      isScrubbingTime,
+      hudHidden,
+      helpOpen,
+      atmosphere: lastAtmosphere,
+      idle: isIdle,
+      idleBlocked: idleBlocked(),
+      idleDelayMs: HUD_IDLE_DELAY_MS,
+      lastActivityAgeMs: Math.round(performance.now() - lastActivityMs),
+    }),
     dispose: () => {
+      window.clearTimeout(idleTimer);
+      window.clearTimeout(idleCaptionTimer);
+      for (const type of IDLE_WAKE_EVENTS) window.removeEventListener(type, handleIdleActivity);
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('click', handleDocumentClick);
       window.removeEventListener('pointerup', releaseTimeScrub);
