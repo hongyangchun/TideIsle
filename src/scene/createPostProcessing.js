@@ -235,9 +235,21 @@ export function createPostProcessing(renderer, scene, camera, quality) {
         magFilter: THREE.NearestFilter,
         generateMipmaps: false,
       });
+      // The depth target is only used as a blit destination, so initialize its
+      // framebuffer up front (otherwise __webglFramebuffer never exists).
+      if (typeof renderer.initRenderTarget === 'function') {
+        renderer.initRenderTarget(depthTarget);
+      } else {
+        renderer.setRenderTarget(depthTarget);
+        renderer.setRenderTarget(null);
+      }
       gradePass.uniforms.tDepth.value = depthTexture;
-    } else if (depthTarget.width !== w || depthTarget.height !== h) {
-      depthTarget.setSize(w, h);
+    } else if (depthTarget.width !== Math.floor(width) || depthTarget.height !== Math.floor(height)) {
+      // Resize by recreation: the depth FBO is initialized eagerly above, so a
+      // plain setSize would leave the attached depth texture at the old size.
+      depthTarget.dispose();
+      depthTarget = null;
+      ensureDepthTarget(width, height);
     }
   }
 
@@ -251,6 +263,14 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     const sourceFb = targetProps && (targetProps.__webglMultisampledFramebuffer || targetProps.__webglFramebuffer);
     const depthFb = depthProps && depthProps.__webglFramebuffer;
     if (!sourceFb || !depthFb) return;
+
+    // Drain stale GL errors (texture-forge upgrades emit benign warnings) so the
+    // first-frames probe below only sees errors from this blit.
+    if (dofResolveChecks < 2) {
+      while (gl.getError() !== gl.NO_ERROR) {
+        // discard pre-existing errors
+      }
+    }
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sourceFb);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, depthFb);
@@ -268,7 +288,11 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     // Only probe GL errors for the first few frames (getError forces a sync).
     if (dofResolveChecks < 2) {
       dofResolveChecks += 1;
-      if (gl.getError() !== gl.NO_ERROR) dofDepthHealthy = false;
+      const err = gl.getError();
+      if (err !== gl.NO_ERROR) {
+        dofDepthHealthy = false;
+        console.warn(`[dof] depth blit failed: GL error 0x${err.toString(16)}`);
+      }
     }
   }
 
