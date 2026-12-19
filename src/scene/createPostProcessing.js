@@ -14,7 +14,7 @@ import { computeDofCocPixels } from '../data/cameras.js';
  * - Hourly white balance (temperature + green/magenta tint) & restrained cool-shadow split-tone
  * - Soft optical solar veil (no hard radial spokes) only when facing low sun
  * - Subtle elliptical vignette (0.10-0.13) and micro film grain eliminating sky banding
- * - F7 close-up depth of field: a 12-tap disc gather driven by the resolved scene depth,
+ * - F7 close-up depth of field: a 10-tap disc gather driven by the resolved scene depth,
  *   merged into this same pass (0 extra passes, 0 extra draw calls, no tilt-shift on panoramas).
  */
 const CINEMATIC_GRADE_SHADER = {
@@ -89,7 +89,7 @@ const CINEMATIC_GRADE_SHADER = {
       return coc * uDofStrength;
     }
 
-    // 12-tap golden-angle disc gather (center weighted) merged into this pass.
+    // 10-tap golden-angle disc gather (center weighted) merged into this pass.
     vec3 sampleDof(vec2 uv, vec3 center) {
       if (uDofStrength < 0.002) return center;
       float rawDepth = texture2D(tDepth, uv).x;
@@ -100,10 +100,10 @@ const CINEMATIC_GRADE_SHADER = {
 
       vec3 acc = center * 1.6;
       float wsum = 1.6;
-      for (int i = 0; i < 12; i++) {
+      for (int i = 0; i < 10; i++) {
         float fi = float(i) + 0.5;
         float ang = fi * 2.39996323;
-        float rr = sqrt(fi / 12.0) * radius;
+        float rr = sqrt(fi / 10.0) * radius;
         vec2 off = vec2(cos(ang), sin(ang)) * rr / uResolution;
         acc += texture2D(tDiffuse, uv + off).rgb;
         wsum += 1.0;
