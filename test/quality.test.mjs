@@ -40,8 +40,7 @@ test('getQualityConfig returns valid rendering budgets and disables heavy postpr
   assert.equal(fallback, QUALITY_TIERS.medium);
 });
 
-test('computeEffectiveDpr clamps high DPR values and respects adaptive scale factor', () => {
-  const high = getQualityConfig('high');
+test('computeEffectiveDpr clamps high DPR values and respects adaptive scale factor', () => {  const high = getQualityConfig('high');
   const low = getQualityConfig('low');
 
   assert.equal(computeEffectiveDpr(3, high, 1.0), 2.0);
@@ -73,4 +72,12 @@ test('createAdaptiveQualityController steps down only on sustained low FPS and r
   for (let i = 0; i < 8; i += 1) last = ctrl.evaluate(60);
   assert.equal(last.changed, true);
   assert.equal(last.bloomActive, true);
+});
+
+test('F7 close-up DoF is enabled on High only and never on Medium/Low', () => {
+  assert.equal(getQualityConfig('high').dofEnabled, true);
+  assert.equal(getQualityConfig('medium').dofEnabled, false);
+  assert.equal(getQualityConfig('low').dofEnabled, false);
+  // Low disables post-processing entirely, so DoF cannot run there regardless.
+  assert.equal(getQualityConfig('low').usePostProcessing, false);
 });

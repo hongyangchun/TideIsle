@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAMERA_PRESETS,
+  computeDofCocPixels,
   computeResponsiveCameraParams,
   easeInOutCubic,
   enforceCameraClearance,
   formatPresetHour,
+  resolveDofSettings,
   validateCameraPresets,
+  validateDofPresets,
 } from '../src/data/cameras.js';
 import { getIslandHeight } from '../src/data/islandMath.js';
 
@@ -151,5 +154,57 @@ test('computeResponsiveCameraParams uses the mild portrait formula (narrow*14 FO
     const tablet = computeResponsiveCameraParams(preset, 768 / 1024);
     assert.ok(tablet.fov > preset.fov && tablet.fov < mob.fov);
     assert.ok(tablet.distanceScale > 1.21 && tablet.distanceScale < mob.distanceScale);
+  }
+});
+
+test('F7 close-up DoF is limited to near presets with planned focus distances and 6-8px CoC', () => {
+  const result = validateDofPresets(CAMERA_PRESETS);
+  assert.equal(result.valid, true, `DoF validation errors: ${result.errors.join('; ')}`);
+
+  const byId = Object.fromEntries(CAMERA_PRESETS.map((p) => [p.id, p]));
+  assert.deepEqual(resolveDofSettings(byId['fishing-village'], 'high'), {
+    enabled: true,
+    focusDistance: 20,
+    maxCocPx: 7,
+  });
+  assert.deepEqual(resolveDofSettings(byId['moonlit-camp'], 'high'), {
+    enabled: true,
+    focusDistance: 24,
+    maxCocPx: 7,
+  });
+  const cliff = resolveDofSettings(byId['cliff-lighthouse'], 'high');
+  assert.equal(cliff.enabled, true);
+  assert.equal(cliff.focusDistance, 60);
+  assert.ok(cliff.maxCocPx > 0 && cliff.maxCocPx <= 8);
+
+  // Panoramas must never get a tilt-shift style blur.
+  for (const id of ['bay-panorama', 'arch-waterfall', 'summit-overlook']) {
+    assert.equal(resolveDofSettings(byId[id], 'high').enabled, false, `${id} must stay DoF-free`);
+  }
+
+  // cam6 focus stays inside the planned 22-26 m band.
+  const camp = resolveDofSettings(byId['moonlit-camp'], 'high');
+  assert.ok(camp.focusDistance >= 22 && camp.focusDistance <= 26);
+
+  // Medium/Low always disable DoF.
+  for (const tier of ['medium', 'low']) {
+    for (const preset of CAMERA_PRESETS) {
+      assert.equal(resolveDofSettings(preset, tier).enabled, false, `${preset.id} DoF must be off on ${tier}`);
+    }
+  }
+});
+
+test('computeDofCocPixels scales the 1080p cap with the drawing buffer and stays bounded', () => {
+  assert.equal(computeDofCocPixels(7, 1080), 7);
+  assert.equal(computeDofCocPixels(7, 540), 3.5);
+  assert.ok(Math.abs(computeDofCocPixels(7, 1440) - 9.3333) < 0.001);
+  assert.equal(computeDofCocPixels(99, 1080), 8); // clamped to the design cap
+  assert.equal(computeDofCocPixels(7, 0), 7); // falls back to the 1080p reference
+});
+
+test('idle viewfinder captions stay short (<=14 chars) for every camera', () => {
+  for (const preset of CAMERA_PRESETS) {
+    assert.equal(typeof preset.idleCaption, 'string');
+    assert.ok(preset.idleCaption.length > 0 && preset.idleCaption.length <= 14, `idleCaption too long: ${preset.idleCaption}`);
   }
 });

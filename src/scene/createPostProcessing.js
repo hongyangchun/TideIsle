@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { clamp, lerp } from '../data/islandMath.js';
+import { computeDofCocPixels } from '../data/cameras.js';
 
 /**
  * Combined ultra-fast HDR photographic grading pass (runs in linear HDR space before OutputPass):
@@ -13,10 +14,13 @@ import { clamp, lerp } from '../data/islandMath.js';
  * - Hourly white balance (temperature + green/magenta tint) & restrained cool-shadow split-tone
  * - Soft optical solar veil (no hard radial spokes) only when facing low sun
  * - Subtle elliptical vignette (0.10-0.13) and micro film grain eliminating sky banding
+ * - F7 close-up depth of field: a 10-tap disc gather driven by the resolved scene depth,
+ *   merged into this same pass (0 extra passes, 0 extra draw calls, no tilt-shift on panoramas).
  */
 const CINEMATIC_GRADE_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
+    tDepth: { value: null },
     uTime: { value: 0 },
     uVignetteStrength: { value: 0.11 },
     uGrainStrength: { value: 0.007 },
@@ -29,6 +33,12 @@ const CINEMATIC_GRADE_SHADER = {
     uSunGlowIntensity: { value: 0.0 },
     uSunGlowColor: { value: new THREE.Color('#ffbd72') },
     uAspect: { value: 1.6 },
+    uNear: { value: 0.5 },
+    uFar: { value: 1200 },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uFocusDistance: { value: 20 },
+    uMaxCocPx: { value: 0 },
+    uDofStrength: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -51,6 +61,13 @@ const CINEMATIC_GRADE_SHADER = {
     uniform float uSunGlowIntensity;
     uniform vec3 uSunGlowColor;
     uniform float uAspect;
+    uniform sampler2D tDepth;
+    uniform float uNear;
+    uniform float uFar;
+    uniform vec2 uResolution;
+    uniform float uFocusDistance;
+    uniform float uMaxCocPx;
+    uniform float uDofStrength;
 
     varying vec2 vUv;
 
@@ -58,9 +75,45 @@ const CINEMATIC_GRADE_SHADER = {
       return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
     }
 
+    // Perspective depth (0..1) -> view-space distance along the camera axis.
+    float linearViewDistance(float depth) {
+      float z = depth * 2.0 - 1.0;
+      return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
+    }
+
+    // Cheap thin-lens approximation: subject plane sharp, near/far falloff
+    // saturating at the authored CoC cap (6-8 px @1080p on close-ups).
+    float circleOfConfusion(float dist) {
+      float delta = abs(dist - uFocusDistance);
+      float coc = uMaxCocPx * clamp(delta / max(uFocusDistance * 1.7, 1.0), 0.0, 1.0);
+      return coc * uDofStrength;
+    }
+
+    // 10-tap golden-angle disc gather (center weighted) merged into this pass.
+    vec3 sampleDof(vec2 uv, vec3 center) {
+      if (uDofStrength < 0.002) return center;
+      float rawDepth = texture2D(tDepth, uv).x;
+      // A zero depth means the depth resolve failed; keep the frame sharp instead of mushing it.
+      if (rawDepth <= 0.0001) return center;
+      float radius = circleOfConfusion(linearViewDistance(rawDepth));
+      if (radius < 0.35) return center;
+
+      vec3 acc = center * 1.6;
+      float wsum = 1.6;
+      for (int i = 0; i < 10; i++) {
+        float fi = float(i) + 0.5;
+        float ang = fi * 2.39996323;
+        float rr = sqrt(fi / 10.0) * radius;
+        vec2 off = vec2(cos(ang), sin(ang)) * rr / uResolution;
+        acc += texture2D(tDiffuse, uv + off).rgb;
+        wsum += 1.0;
+      }
+      return acc / wsum;
+    }
+
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = max(tex.rgb, vec3(0.0));
+      vec3 col = max(sampleDof(vUv, tex.rgb), vec3(0.0));
 
       // Restrained optical solar veil + faint anamorphic streak (only facing low sun)
       if (uSunGlowIntensity > 0.003) {
@@ -139,6 +192,19 @@ export function createPostProcessing(renderer, scene, camera, quality) {
   let outputPass = null;
   let renderTarget = null;
 
+  // ---- F7 close-up DoF (merged into the existing grade pass) ----
+  // The scene depth lives in the composer's multisampled depth renderbuffer; we
+  // resolve it with a single depth blit into this standalone depth target, which
+  // is then sampled by the grade shader. No extra composer pass, no extra draws.
+  const dofAvailable = Boolean(quality.dofEnabled && enabled);
+  let depthTarget = null;
+  let dofDepthHealthy = dofAvailable;
+  let dofResolveChecks = 0;
+  const dofTarget = { enabled: false, focusDistance: 20, maxCocPx: 0 };
+  let dofStrength = 0;
+  let lastRenderElapsed = -1;
+  const drawingSize = new THREE.Vector2(1, 1);
+
   const tmpSunWorld = new THREE.Vector3();
   const tmpSunProj = new THREE.Vector3();
   const tmpCamDir = new THREE.Vector3();
@@ -150,7 +216,91 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     bloomPass.setSize(bw, bh);
   }
 
+  // Lazily allocates the standalone depth target used only by close-up DoF.
+  function ensureDepthTarget(width, height) {
+    if (!dofAvailable || !gradePass) return;
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    if (!depthTarget) {
+      const depthTexture = new THREE.DepthTexture(w, h);
+      depthTexture.type = THREE.UnsignedIntType;
+      depthTexture.format = THREE.DepthFormat;
+      depthTexture.minFilter = THREE.NearestFilter;
+      depthTexture.magFilter = THREE.NearestFilter;
+      depthTarget = new THREE.WebGLRenderTarget(w, h, {
+        depthTexture,
+        depthBuffer: true,
+        stencilBuffer: false,
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        generateMipmaps: false,
+      });
+      // The depth target is only used as a blit destination, so initialize its
+      // framebuffer up front (otherwise __webglFramebuffer never exists).
+      if (typeof renderer.initRenderTarget === 'function') {
+        renderer.initRenderTarget(depthTarget);
+      } else {
+        renderer.setRenderTarget(depthTarget);
+        renderer.setRenderTarget(null);
+      }
+      gradePass.uniforms.tDepth.value = depthTexture;
+    } else if (depthTarget.width !== Math.floor(width) || depthTarget.height !== Math.floor(height)) {
+      // Resize by recreation: the depth FBO is initialized eagerly above, so a
+      // plain setSize would leave the attached depth texture at the old size.
+      depthTarget.dispose();
+      depthTarget = null;
+      ensureDepthTarget(width, height);
+    }
+  }
+
+  // Resolves the multisampled scene depth into the depth target with one blit.
+  // Runs right after RenderPass so the depth is still valid for this frame.
+  function resolveSceneDepth(sceneTarget) {
+    if (!depthTarget || !sceneTarget || !dofDepthHealthy) return;
+    const gl = renderer.getContext();
+    const targetProps = renderer.properties.get(sceneTarget);
+    const depthProps = renderer.properties.get(depthTarget);
+    const sourceFb = targetProps && (targetProps.__webglMultisampledFramebuffer || targetProps.__webglFramebuffer);
+    const depthFb = depthProps && depthProps.__webglFramebuffer;
+    if (!sourceFb || !depthFb) return;
+
+    // Drain stale GL errors (texture-forge upgrades emit benign warnings) so the
+    // first-frames probe below only sees errors from this blit.
+    if (dofResolveChecks < 2) {
+      while (gl.getError() !== gl.NO_ERROR) {
+        // discard pre-existing errors
+      }
+    }
+
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sourceFb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, depthFb);
+    gl.blitFramebuffer(
+      0, 0, depthTarget.width, depthTarget.height,
+      0, 0, depthTarget.width, depthTarget.height,
+      gl.DEPTH_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    // Keep three's cached framebuffer bindings in sync with the raw GL calls above.
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, sourceFb);
+    renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sourceFb);
+
+    // Only probe GL errors for the first few frames (getError forces a sync).
+    if (dofResolveChecks < 2) {
+      dofResolveChecks += 1;
+      const err = gl.getError();
+      if (err !== gl.NO_ERROR) {
+        dofDepthHealthy = false;
+        console.warn(`[dof] depth blit failed: GL error 0x${err.toString(16)}`);
+      }
+    }
+  }
+
   function disposeResources() {
+    if (depthTarget) {
+      depthTarget.dispose();
+      depthTarget = null;
+    }
     if (bloomPass) {
       bloomPass.dispose();
       bloomPass = null;
@@ -222,6 +372,18 @@ export function createPostProcessing(renderer, scene, camera, quality) {
 
       outputPass = new OutputPass();
       composer.addPass(outputPass);
+
+      drawingSize.set(width, height);
+      gradePass.uniforms.uResolution.value.copy(drawingSize);
+      ensureDepthTarget(width, height);
+
+      // Remember which composer buffer holds the scene render (and its depth),
+      // then resolve that depth once the scene has finished drawing.
+      const originalRenderPassRender = renderPass.render.bind(renderPass);
+      renderPass.render = (rendererArg, writeBuffer, readBuffer, ...rest) => {
+        originalRenderPassRender(rendererArg, writeBuffer, readBuffer, ...rest);
+        if (dofStrength > 0.002) resolveSceneDepth(readBuffer);
+      };
     } catch {
       enabled = false;
       disposeResources();
@@ -237,7 +399,10 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     applyBloomScaledSize(width, height, pixelRatio);
     if (gradePass) {
       gradePass.uniforms.uAspect.value = width / Math.max(height, 1);
+      drawingSize.set(Math.max(1, Math.floor(width * pixelRatio)), Math.max(1, Math.floor(height * pixelRatio)));
+      gradePass.uniforms.uResolution.value.copy(drawingSize);
     }
+    ensureDepthTarget(drawingSize.x, drawingSize.y);
   }
 
   function setBloomEnabled(flag) {
@@ -247,11 +412,44 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     }
   }
 
+  // Called every frame by main.js with the active preset's resolved DoF config
+  // (null / disabled for panoramas, Medium/Low, telescope and free views).
+  function setDof(settings) {
+    if (!settings || !settings.enabled) {
+      dofTarget.enabled = false;
+      return;
+    }
+    dofTarget.enabled = true;
+    dofTarget.focusDistance = settings.focusDistance;
+    dofTarget.maxCocPx = settings.maxCocPx;
+  }
+
+  function getDofState() {
+    return {
+      available: dofAvailable,
+      healthy: dofDepthHealthy,
+      enabled: dofTarget.enabled,
+      strength: Number(dofStrength.toFixed(3)),
+      focusDistance: dofTarget.focusDistance,
+      maxCocPx: dofTarget.maxCocPx,
+      resolvedCocPx: Number(computeDofCocPixels(dofTarget.maxCocPx, drawingSize.y).toFixed(2)),
+      drawingBuffer: `${drawingSize.x}x${drawingSize.y}`,
+    };
+  }
+
   function render(elapsedTime, celestial) {
     if (!enabled || !composer) {
       renderer.render(scene, camera);
       return;
     }
+
+    // Smooth DoF in/out so camera switches never pop the blur.
+    const dt = lastRenderElapsed < 0 ? 1 / 60 : clamp(elapsedTime - lastRenderElapsed, 0, 0.1);
+    lastRenderElapsed = elapsedTime;
+    const targetStrength = dofAvailable && dofDepthHealthy && dofTarget.enabled ? 1 : 0;
+    dofStrength += (targetStrength - dofStrength) * Math.min(1, dt * 4.5);
+    if (dofStrength < 0.002) dofStrength = 0;
+    else if (dofStrength > 0.998) dofStrength = 1;
 
     if (bloomPass && bloomActive) {
       // Photographic time-of-day Bloom: high threshold & subtle in daylight so foam/clouds never bloom;
@@ -314,6 +512,13 @@ export function createPostProcessing(renderer, scene, camera, quality) {
       } else {
         u.uSunGlowIntensity.value = 0.0;
       }
+
+      // F7 close-up DoF: same pass, uniform-gated so non-DoF cameras pay ~0.
+      u.uNear.value = camera.near;
+      u.uFar.value = camera.far;
+      u.uFocusDistance.value = dofTarget.focusDistance;
+      u.uMaxCocPx.value = computeDofCocPixels(dofTarget.maxCocPx, drawingSize.y);
+      u.uDofStrength.value = dofStrength;
     }
 
     composer.render();
@@ -332,6 +537,8 @@ export function createPostProcessing(renderer, scene, camera, quality) {
     },
     setSize,
     setBloomEnabled,
+    setDof,
+    getDofState,
     render,
     dispose,
   };

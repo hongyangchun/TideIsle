@@ -1593,6 +1593,7 @@ export function createVegetationAndEcology(textures, disposables) {
       phase: rngGull() * Math.PI * 2,
       flapSpeed: lerp(4.8, 6.8, rngGull()),
       bobAmp: lerp(0.6, 1.35, rngGull()),
+      glideSpeed: (Math.PI * 2) / lerp(6.0, 10.0, rngGull()), // 6-10 s glide cycle
       scale: lerp(0.58, 0.84, rngGull()),
     });
   }
@@ -1814,18 +1815,24 @@ export function createVegetationAndEcology(textures, disposables) {
       const t = elapsedTime * g.angularSpeed * speedScale + g.phase;
       const x = g.centerX + Math.cos(t) * g.radiusX;
       const z = g.centerZ + Math.sin(t) * g.radiusZ;
-      const y = g.altitude + Math.sin(t * 2.0 + g.phase) * g.bobAmp;
+      // 2nd-order harmonic on top of the base bob: slow altitude swell + wing-beat bob.
+      const y =
+        g.altitude +
+        Math.sin(t * 2.0 + g.phase) * g.bobAmp +
+        Math.sin(t * 0.37 + g.phase * 1.7) * g.bobAmp * 0.75;
 
       const vx = -Math.sin(t) * g.radiusX * g.angularSpeed;
       const vz = Math.cos(t) * g.radiusZ * g.angularSpeed;
 
-      const glideCycle = Math.sin(elapsedTime * 0.48 + g.phase * 2.1);
+      const glideCycle = Math.sin(elapsedTime * g.glideSpeed + g.phase * 2.1);
       const flapBlend = clamp((glideCycle + 0.2) * 1.4, 0, 1);
       const beatPhase = elapsedTime * g.flapSpeed + g.phase;
-      const innerAngle = lerp(0.24, Math.sin(beatPhase) * 0.42 + 0.14, flapBlend);
+      const innerAngle = lerp(0.24, Math.sin(beatPhase) * 0.42 + Math.sin(beatPhase * 2.0) * 0.06 + 0.14, flapBlend);
       const outerAngle = lerp(-0.36, Math.sin(beatPhase - 0.6) * 0.48 - 0.24, flapBlend);
 
-      gullE.set(0, Math.atan2(vx, vz), Math.sign(g.angularSpeed) * 0.2);
+      // Bank into the turn (turn-rate proportional) with a slow roll wobble.
+      const bank = clamp(-g.angularSpeed * speedScale * 2.6 + Math.sin(elapsedTime * 0.6 + g.phase) * 0.12, -0.55, 0.55);
+      gullE.set(0, Math.atan2(vx, vz), bank);
       gullQ.setFromEuler(gullE);
       gullP.set(x, y, z);
       gullS.set(g.scale, g.scale, g.scale);

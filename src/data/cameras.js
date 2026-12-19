@@ -2,9 +2,20 @@
  * Pure cinematic camera presets, portrait aspect compensation, and transition helpers for TideIsle.
  * Contains 6 distinct photographic viewpoints: low bay panorama, sea-level village pier,
  * clifftop lighthouse, sea arch & cascade, ridge overlook, and starlit campfire cove.
+ *
+ * F7 adds a lightweight close-up depth-of-field config (`dof`) to the near-subject
+ * presets only (cam2 village pier, cam6 campfire, cam3 lighthouse optional) and a
+ * short `idleCaption` for the viewfinder auto-fade HUD state. Panoramas never get
+ * a tilt-shift style blur.
  */
 
 import { clamp } from './islandMath.js';
+
+/** CoC is authored at 1080p and scaled by the actual drawing-buffer height. */
+export const DOF_REFERENCE_HEIGHT = 1080;
+
+/** Quality tiers that may run close-up DoF (High only; Medium/Low are off). */
+export const DOF_ENABLED_TIERS = Object.freeze(['high']);
 
 export const CAMERA_PRESETS = Object.freeze([
   {
@@ -20,6 +31,8 @@ export const CAMERA_PRESETS = Object.freeze([
     recommendedHour: 16.83,
     driftAmp: [0.63, 0.25, 0.49],
     driftSpeed: 0.17,
+    dof: null,
+    idleCaption: '海湾全景 · 月牙湾',
   },
   {
     id: 'fishing-village',
@@ -34,6 +47,9 @@ export const CAMERA_PRESETS = Object.freeze([
     recommendedHour: 17.83,
     driftAmp: [0.29, 0.13, 0.24],
     driftSpeed: 0.22,
+    // Focus on the moored boats / pier head ~20 m out; f/2.8 close-up feel.
+    dof: { focusDistance: 20, maxCocPx: 7 },
+    idleCaption: '渔村栈桥 · 泊舟',
   },
   {
     id: 'cliff-lighthouse',
@@ -48,6 +64,9 @@ export const CAMERA_PRESETS = Object.freeze([
     recommendedHour: 18.83,
     driftAmp: [0.43, 0.21, 0.36],
     driftSpeed: 0.19,
+    // Optional third close-up: focus on the lighthouse shaft ~60 m away, gentler CoC.
+    dof: { focusDistance: 60, maxCocPx: 5 },
+    idleCaption: '悬崖灯塔 · 守夜人',
   },
   {
     id: 'arch-waterfall',
@@ -62,6 +81,8 @@ export const CAMERA_PRESETS = Object.freeze([
     recommendedHour: 15.67,
     driftAmp: [0.32, 0.14, 0.25],
     driftSpeed: 0.23,
+    dof: null,
+    idleCaption: '拱门飞瀑 · 垂藤',
   },
   {
     id: 'summit-overlook',
@@ -76,6 +97,8 @@ export const CAMERA_PRESETS = Object.freeze([
     recommendedHour: 6.67,
     driftAmp: [0.55, 0.2, 0.42],
     driftSpeed: 0.16,
+    dof: null,
+    idleCaption: '高崖俯瞰 · 晨雾',
   },
   {
     id: 'moonlit-camp',
@@ -90,6 +113,9 @@ export const CAMERA_PRESETS = Object.freeze([
     recommendedHour: 21.5,
     driftAmp: [0.24, 0.11, 0.2],
     driftSpeed: 0.21,
+    // Campfire / warm windows foreground at ~24 m (within the planned 22-26 m band).
+    dof: { focusDistance: 24, maxCocPx: 7 },
+    idleCaption: '星月营火 · 暖窗',
   },
 ]);
 
@@ -212,4 +238,58 @@ export function enforceCameraClearance(pos, getTerrainHeight, minTerrainClearanc
   const terrainY = getTerrainHeight(x, z);
   const minY = Math.max(terrainY + minTerrainClearance, minSeaClearance);
   return [x, Math.max(y, minY), z];
+}
+
+/**
+ * Resolves the effective close-up DoF settings for a camera preset on a quality tier.
+ * Medium/Low always disable DoF; panorama presets (dof: null) never blur.
+ * Returns a plain object so it stays unit-testable without a renderer.
+ */
+export function resolveDofSettings(preset, tier = 'high') {
+  const disabled = { enabled: false, focusDistance: 0, maxCocPx: 0 };
+  if (!preset || !preset.dof) return disabled;
+  if (!DOF_ENABLED_TIERS.includes(tier)) return disabled;
+  const { focusDistance, maxCocPx } = preset.dof;
+  if (!Number.isFinite(focusDistance) || focusDistance <= 0) return disabled;
+  if (!Number.isFinite(maxCocPx) || maxCocPx <= 0) return disabled;
+  return { enabled: true, focusDistance, maxCocPx };
+}
+
+/**
+ * Scales the authored 1080p CoC cap to the actual drawing-buffer height.
+ * Clamped to the 6-8 px @1080p design band for near-subject presets.
+ */
+export function computeDofCocPixels(maxCocPx, drawingBufferHeight, referenceHeight = DOF_REFERENCE_HEIGHT) {
+  const safeHeight = Number.isFinite(drawingBufferHeight) && drawingBufferHeight > 0 ? drawingBufferHeight : referenceHeight;
+  const safeCoc = Number.isFinite(maxCocPx) ? clamp(maxCocPx, 0, 8) : 0;
+  return safeCoc * (safeHeight / referenceHeight);
+}
+
+/**
+ * Validates the F7 DoF/idle-caption metadata: only near presets may blur, CoC stays
+ * within the 6-8 px @1080p band for close-ups, and idle captions stay <=14 chars.
+ */
+export function validateDofPresets(presets = CAMERA_PRESETS) {
+  const errors = [];
+  for (const preset of presets) {
+    if (preset.dof) {
+      const { focusDistance, maxCocPx } = preset.dof;
+      if (!['fishing-village', 'cliff-lighthouse', 'moonlit-camp'].includes(preset.id)) {
+        errors.push(`DoF must not be enabled on panorama preset: ${preset.id}`);
+      }
+      if (!Number.isFinite(focusDistance) || focusDistance < 4 || focusDistance > 120) {
+        errors.push(`Invalid DoF focus distance in ${preset.id}: ${focusDistance}`);
+      }
+      if (!Number.isFinite(maxCocPx) || maxCocPx <= 0 || maxCocPx > 8) {
+        errors.push(`Invalid DoF CoC cap in ${preset.id}: ${maxCocPx}`);
+      }
+      if (preset.id !== 'cliff-lighthouse' && (maxCocPx < 6 || maxCocPx > 8)) {
+        errors.push(`Close-up CoC must stay within 6-8 px @1080p in ${preset.id}: ${maxCocPx}`);
+      }
+    }
+    if (typeof preset.idleCaption !== 'string' || preset.idleCaption.length === 0 || preset.idleCaption.length > 14) {
+      errors.push(`Invalid idleCaption in ${preset.id}: ${preset.idleCaption}`);
+    }
+  }
+  return { valid: errors.length === 0, errors };
 }
