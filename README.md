@@ -16,6 +16,7 @@
 - **24 小时连续昼夜循环与纯 Web Audio 合成声景**：连续日夜光影与星月天穹，同步驱动室内窗光、灯串、灯塔光束与营火；纯 Web Audio API 实时合成多层海浪涌动、拍岸白沫与随昼夜节奏变化的海鸥滑音啼叫。**夜景生命化（M2-4）**：逐窗三色变体与 21:45–23:15 逐盏熄灯（守夜窗黎明前入睡）、灯串按实例微闪、灯塔光束距离衰减与昼关、营火余烬与烟、暖光地面光斑贴花、真夜湿润带萤火虫（3–7px 真闪烁），海鸥/昆虫/睡莲/贝壳合批与海星入池、夜间植被降饱和。**M2-5 潮汐 + 三层声景 + 瀑布/潮汐池**：与昼夜同源时间驱动的 12.42h 半日潮（±0.32，高潮 10:00/22:25、低潮 03:47/16:12，`src/data/tide.js` 纯函数可配置周期/极值/相位）驱动海面基准水位（叠加 M2-2 Gerstner 波谱）、潮间带湿沙线进退、高滩潮汐池注满/低滩缩圈露出、泊岸渔舟浮力与系缆；HUD 显示涨/退潮/高潮/低潮读数。崖壁瀑布正式化为弹道双水帘（内层快流青白水芯 + 外层 1.65× 宽慢速破边水膜，假法线 Fresnel/逆光，顶部嵌入岩唇、底部插入深潭）配深潭冲击水雾/水花与上游溪流固定水路（不受潮汐影响）。三层程序化声景（海浪层随潮位/风力调制、风与植被层联动 `wind.js`、生命层白天海鸥/林鸟/夜晚虫鸣 + 瀑布溪流按镜头距离淡入与立体声定位）默认静音、首次交互解锁、HUD 开关与音量、零每帧音频节点分配。
 - **M2-6 摄影机位重设 + 竖屏收口**：6 个机位全部改为低机位长焦镜头语言（低空 16 m / 船视高 3 m / 崖下仰拍 / 水面 4.2 m / 山脊 25 m / 营火 3 m，FOV 38–42°，等效 29–35 mm），每机位带 `lensMm` 与 `recommendedHour` 数据，HUD 提供「匹配 HH:MM」按钮（点击后暂停循环并对齐当前机位推荐时段，不自动跳时间）；转场 2.2 s、飞行弧高 `min(4, chord×0.05)`。竖屏补偿温和化（`fov=clamp(preset.fov+narrow×14, preset.fov, 62)`、`distanceScale=clamp(1.21+narrow×0.42, 1.21, 1.44)`），不再强求全岛入框。
 - **克制电影感响应式 HUD**：弱化底部提示条，将快捷操作收纳进顶部 `?` 弹出说明卡；随白昼/黄昏/深夜自适应磨砂玻璃透明度，桌面与移动端均无文案截断且触摸控件均 `≥ 44px`。**M2-6 窄屏/竖屏布局（≤820px，含 390×844 与 768×1024）**：常驻顶栏 44px（字标 + 实时时间/时段/潮汐 + `⋯`）+ 底部单行 52px 六机位数字键（6×44×44px，常驻合计 96px / 占 390×844 屏高 11.4%），时间滑杆、声景开关/音量、匹配机位时段、重置、帮助、隐藏收进 `⋯` 下拉面板；说明弹层与展开面板均不产生横向溢出。
+- **F7 收口：特写轻 DoF + 取景器淡出态**：High 档仅在近景机位启用轻量景深（cam2 渔村栈桥对焦 20 m、cam6 星月营火 24 m、cam3 悬崖灯塔可选 60 m，CoC 上限 6–8 px@1080p），全景机位不做移轴，Medium/Low 关闭；DoF 并入既有电影感 grade pass（一次深度 blit + 10 tap 金角圆盘采样），**不新增后处理 pass、不新增 draw call、不新增光源**。HUD 静止 7 s 自动进入极简取景器角标态（左上字标、右上时间码 + 英文时段、左下短题注 4 s 淡出、底部页码），任意指针/键盘/滚轮/触摸/聚焦输入立即恢复；`H` 键仍为纯画面截图模式，`prefers-reduced-motion` 下只保留淡入淡出。
 
 ## 场景预览
 
@@ -205,7 +206,122 @@
 | :---: | :---: |
 | ![栈桥头板缝收口](docs/screenshots/m2-jetty-head-seam-closed.png) | ![陡石板扶手与警示](docs/screenshots/m2-seg9-rails-steep-warn.png) |
 
-### 响应式 HUD 实拍（桌面窄屏 1280×768 / 移动 390×844）
+### F1 海面 B 批：实时反射 + 高度场 ray-march（前后对比 · 同机位同时刻 1440×900 High）
+
+低分辨率实时 `CubeCamera(128²)` 环境反射（**每 2 帧**更新，只渲染天空/地形/静态建筑与岩层层；海面自身、粒子、透明水体与生态层不入反射层），潮池/深潭平面镜像相机（High 1/2、Medium 1/4 分辨率，只渲静态层），以及沿反射方向 R 的 **5 步高度场 ray-march 岛影**（`REFLECTION_RAY_MARCH_STEPS = 5`，起点 8、步进 ×1.55）。Medium/Low 不跑 cube pass，改用预烘 PMREM 环境（6/3 档粗糙度）与解析大气混合；性能不足时按「cube 128→64 → 更新 2→4 帧 → cube 64→32 → 更新 4→6 帧 → 平面 1/2→1/4 → 关平面 → 关 cube」先于 DPR/Bloom 降级（`src/data/reflection.js` 可单测策略 + `src/scene/createReflections.js` 渲染通道）。
+
+实测（1440×900 High，`getPerfMetrics()` / `getRenderStats()`，同机位 cam1 @16:50 各 300 帧）：基线 avg 60 FPS / p95 17.7ms / 1% low 56.5 / draw calls 349 / 598,937 三角；本阶段 avg 60 FPS（0%）/ p95 18.6ms（+5.1%）/ 1% low 53.5（−5.3%）/ draw calls 349（**+0**）/ 三角不变。反射通道在主帧计数器之外（cube 每 2 帧 6 面约 252 draws / 834k 三角，平面 2×720×450），同会话内开/关反射的 p95 差仅 +0.5ms。
+
+| 海湾全景 cam1（海面远景）：前 → 后（海面映出真实天空与岛影） | 潮池近景（高潮 10:00）：前 → 后（平面镜像） | 深潭（瀑布潭，俯视）：前 → 后（平面镜像） |
+| :---: | :---: | :---: |
+| ![海面远景前](docs/screenshots/full-reflect-before-seaview.png) → ![海面远景后](docs/screenshots/full-reflect-after-seaview.png) | ![潮池前](docs/screenshots/full-reflect-before-tidepool.png) → ![潮池后](docs/screenshots/full-reflect-after-tidepool.png) | ![深潭前](docs/screenshots/full-reflect-before-plunge.png) → ![深潭后](docs/screenshots/full-reflect-after-plunge.png) |
+
+### F4 生活细节：渔村工作场院 / 沙嘴营地 / 汀步 / 栈道 / 听瀑台（前后对比 · 同机位同时刻 1440×900 High）
+
+| 渔村工作场院（晒鱼架 + 修网台）前 → 后 | 沙嘴营地（帐篷 + 躺椅 + 浮标串）前 → 后 |
+| :---: | :---: |
+| ![工作场院前](docs/screenshots/full-life-yard-before.png) → ![工作场院后](docs/screenshots/full-life-yard-after.png) | ![营地前](docs/screenshots/full-life-camp-before.png) → ![营地后](docs/screenshots/full-life-camp-after.png) |
+
+| 溪口汀步前 → 后 | 沙嘴低栈道前 → 后 | 水帘听瀑台前 → 后（16:30） |
+| :---: | :---: | :---: |
+| ![汀步前](docs/screenshots/full-life-stones-before.png) → ![汀步后](docs/screenshots/full-life-stones-after.png) | ![栈道前](docs/screenshots/full-life-walk-before.png) → ![栈道后](docs/screenshots/full-life-walk-after.png) | ![听瀑台前](docs/screenshots/full-life-listen-before.png) → ![听瀑台后](docs/screenshots/full-life-listen-after.png) |
+
+- **内容**：晒鱼架 18 条 `InstancedMesh` 小鱼干（顶点轻摆，1 draw call）+ 修网台（半铺渔网/线轴/浮标罐/木凳）+ 鱼篓鱼箱盘绳与 7 块散铺石板；帆布人字帐篷 + 2 把躺椅 + 7 浮子浮标串（秋千按裁决不做）；7 块湿顶汀步石；1.1 m 宽短桩低绳栏栈道（两端 4 级/3 级登记石阶）；深潭东侧 3 级石阶 + 原木凳 + 扶手绳 + 矮石灯笼。布局单一数据源 `src/data/lifeDetails.js`，全部由 `test/sceneGeometry.test.mjs` 的 4 个 F4 用例断言（踏步高/踏面/落面、汀步坐底与顶高、栈道坡度与湾屋净空、帐篷与小艇净空）。
+- **性能**（1440×900 High、cam2 机位、`?quality=high`、暂停于 10:00、`--disable-gpu-vsync` 解除垂直同步、交错轮换各 2 轮 9 s 窗口，`getPerfMetrics()`）：
+  - 基线 `2c47c4a`（F4 前）：avg **98.1 / 96.1 FPS**（均值 97.1）、p95 19.0–19.3 ms、1% low 49.5–50.8。
+  - F4 后：avg **95.9 / 95.4 FPS**（均值 95.65，**−1.5% ≤10%**）、p95 19.5–19.7 ms、1% low 49.5–50.5。
+  - 单趟绘制调用（`renderer.info.render.calls`，逐 render 采样）：p50 **250 → 256（+6 ≤6）**、p90 422 → 434、max 879 → 900；全帧合计（含 cube 六面反射 / 平面镜 / 阴影 passes）中位 8131 → 8338。逐桶对账：F4 新增 6 个静态批次（`spit-boardwalk` 木板、矮石灯笼石座、帆布、湿顶汀步 InstancedMesh、小鱼干 InstancedMesh、修网台渔网），并吸收了 1 个原有单件批次（净 +5）；上述批次会在反射/阴影 passes 中重复绘制，故全帧合计的增量大于主相机单趟口径。
+- **计数**：梯段 18 → **21**、级数 125 → **135**、平台 29（不变）、道具 23 → **34**、石板 59 → **79**、结构记录 87（不变）、栏杆记录 42（不变）；`LANDMARKS` / `ARCHITECTURAL_FOOTPRINTS` 未改动。
+
+### F5 生命与氛围：栖停鸥 / 候鸟 V 群 / 月相·流星 / 潮池生态 / 近岸鱼群（前后对比 · 同机位同时刻 1440×900 High）
+
+| 灯塔外廊栖停鸥前 → 后 | 候鸟 V 群前 → 后（18:18 黄昏，同机位 FOV20） |
+| :---: | :---: |
+| ![栖停鸥前](docs/screenshots/full-life2-perch-before.png) → ![栖停鸥后](docs/screenshots/full-life2-perch-after.png) | ![V群前](docs/screenshots/full-life2-migrant-before.png) → ![V群后](docs/screenshots/full-life2-migrant-after.png) |
+
+| 潮汐池生态前 → 后（高潮 10:00） | 近岸鱼群前 → 后（沙嘴浅滩 10:00） |
+| :---: | :---: |
+| ![潮池前](docs/screenshots/full-life2-tidepool-before.png) → ![潮池后](docs/screenshots/full-life2-tidepool-after.png) | ![鱼群前](docs/screenshots/full-life2-fish-before.png) → ![鱼群后](docs/screenshots/full-life2-fish-after.png) |
+
+| 月相盘（02:00，相位 0.70 凸月 + 月海噪声） | 流星（02:00 夜空，0.7s 短拖尾） |
+| :---: | :---: |
+| ![月相](docs/screenshots/full-life2-moon-after.png) | ![流星](docs/screenshots/full-life2-meteor-after.png) |
+
+- **内容**：① 栖停海鸥 6 只（栈桥桩顶 ×2 / 守塔屋屋脊 / 海蚀拱门顶 / 灯塔外廊栏杆 ×2），身体与头部两个实例批次，头颈偶作张望/啄羽、尾身随呼吸轻摆；飞行群保留 M2-4 的 3-draw 合批并升级运动：2 阶谐波航迹 + 高度缓变 + 滚转 + 6–10s 滑翔周期。② 候鸟 V 群 11 只（9–13 区间），单个 InstancedMesh + 顶点着色器慢振翅，黄昏/黎明按太阳高度角门控，跨天贝塞尔走廊每 45–70 s 过境一次（`src/data/lifeAmbience.js` 确定性时刻表）。③ 天穹月相盘按 24h 时钟压缩的月相裁切（明暗界线 + 月海噪声），月光带与银河共用 `mwCoord` 大圆坐标（银河加 2D 噪声与暗尘带，`nightFactor²` 门控）；流星按 14–38 s 槽位随机出现（低概率跳过；21:00–03:00、真夜、0.7 s 短拖尾），在天穹片元着色器内程序化绘制（0 draw）。④ 潮汐池生态：海葵 7 只（Low 6；短柱 + 20 触手顶点摆动，低潮收缩）、小螺 20 只 InstancedMesh、池面两组交叉噪声涟漪（升级原双正弦）。⑤ 近岸鱼群 52 条 12 面小鱼（Low 20）两处浅滩 Lissajous 游动，水下剪影随潮位限制在波面之下。⑥ 海豚跃出按计划实现但默认关闭（`DOLPHIN_CONFIG.enabled = false`，抛物线跃出 + 俯仰角纯函数已单测）。
+- **兼容 M2-4 夜间生态**：既有飞行海鸥 3-draw 群、萤火虫湿润带、潮池海星与干滩贝壳全部保留；新增栖停鸥是静态补充，小螺只生活在潮池水中（与滩面贝壳带分层），不重复任何既有批次。
+- **性能**（1440×900 CSS、High、cam2 机位、暂停 10:00、同浏览器交替 A/B 各 2 轮 9 s 窗口，`getPerfMetrics()`；基线为 `d474eed`（F4 HEAD）的临时 worktree 与同端口对比，测完删除）：
+  - 环境说明：本机 Agent Window 未获焦点，rAF 上限实测 30 Hz（两版相同），自适应档位稳定在 DPR 缩放 0.78、反射降级 7 级，两版同口径。
+  - 基线：avg **30 / 30 FPS**、p95 34.9 / 35.0 ms、1% low 28.3 / 28.3、单趟 draw calls 260 / 260。
+  - F5 后：avg **30 / 30 FPS（降幅 0% ≤10%）**、p95 35.3 / 34.8 ms、1% low 28.3 / 28.2、cam2 单趟 draw calls **265（+5 ≤6；6 个新批次中有一个在 cam2 视锥外被剔除）**、三角 368,027 → 374,151（+1.66%）。
+  - 结构保证：`test/lifeAmbience.test.mjs` 断言 `LifeAmbience` 组恰好 6 个 InstancedMesh 批次（Low 同）、海豚默认不注册；天穹新增内容全为片元着色器计算（0 新 draw）；每帧更新路径全部使用预分配 scratch（无每帧分配）。
+- **计数**：新增实例批次 6（栖停鸥身体/头、候鸟 V 群、海葵、小螺、鱼群）；LOW 鱼群 20；测试 175 → **188**（新增 12 条生活氛围断言 + 1 条月相断言）。
+
+### F6 交互与彩蛋：灯塔点灯 / 镜筒视角 / 隐藏彩蛋 / 热点小物 / 季节·节日·阵雨（1440×900 High 实机）
+
+| 灯塔门内螺旋梯微景（半开门 · 暖凹室 · 楔形踏步 · 扶手） | 点灯前 → 后（cam3 深夜 21:30，仅改既有材质系数） |
+| :---: | :---: |
+| ![螺旋梯](docs/screenshots/full-story-lighthouse-stair.png) | ![熄灯](docs/screenshots/full-story-lighthouse-lamp-before.png) → ![点灯](docs/screenshots/full-story-lighthouse-lamp-after.png) |
+
+| 望远镜道具（前） → 镜筒视角 FOV 18° + CSS 圆形暗角（后） | 阵雨前 → 后（cam1 16:48，High 1500 雨丝） |
+| :---: | :---: |
+| ![望远镜前](docs/screenshots/full-story-scope-before.png) → ![镜筒后](docs/screenshots/full-story-scope-after.png) | ![雨前](docs/screenshots/full-story-rain-before.png) → ![雨后](docs/screenshots/full-story-rain-after.png) |
+
+| 礁石海豹（周期性抬头 / 拍尾 / 滑水） | 门廊橘猫（尾尖慢摆） |
+| :---: | :---: |
+| ![海豹](docs/screenshots/full-story-seal.png) | ![橘猫](docs/screenshots/full-story-cat.png) |
+
+| 海湾节日纸灯笼（默认关闭，14 盏实例化） | 秋季调色（默认关闭，调色板外层相乘） |
+| :---: | :---: |
+| ![节日灯串](docs/screenshots/full-story-festival.png) | ![秋季](docs/screenshots/full-story-season-autumn.png) |
+
+- **内容**：① 灯塔门内微景——木门改半开 35°，门洞由实心门套改为真实门框（两侧壁柱 + 过梁），门内 1 m 进深凹室含暖色背板、地面灯带、7 块楔形踏步盘旋上升 + 铁扶手；因塔基为承重实心砌体，按「微景」口径在门洞进深内做浅浮雕式螺旋，而不是掏空塔基。② 点击灯室（世界球半径 2.0）切换点灯/熄灯：只改 `beamMat`/`lensGlow` 强度系数（熄灭时 0.08 / 0.22），并合成 2 声不同音高的「咔嗒」；帮助卡新增一行说明。③ 西崖观景台望远镜镜筒视角：1.2 s 缓动到眼位、FOV 18°、缓慢有界扫视（±0.13 rad 偏航 / ±0.04 rad 俯仰），HUD 纯 CSS 圆形暗角罩；点任意处 / `Esc` / 切机位恢复，override 期间禁用 OrbitControls（`createTelescopeOverride` 纯状态机）。④ 隐藏彩蛋组：礁石海豹（26 s 周期抬头 / 拍尾 / 滑水，1 个合批网格 + 顶点着色器）、门廊橘猫（尾尖慢摆）、树洞信箱、灯塔守则牌、潮汐池黄铜潮位牌（按虚拟潮位实时重绘）。⑤ 统一 `storyHotspots` 注册表：按下/抬起位移 < 6 px 才算点击，移动端命中直径 ≥44 px、桌面 hover 才显示 pointer；门廊灯 / 船头灯 / 营火热点只拨高既有材质系数，无新光源。⑥ 季节调色与节日灯串为默认关闭的彩蛋模式（`?season=autumn|winter|spring|summer`、`?festival=1`）；季节只把既有调色板外层乘色偏，节日复用 `festoonGlow` 漂 14 盏纸灯笼（InstancedMesh，随潮位上下浮动，不加光源）。⑦ 阵雨默认关闭（`?rain=1`）：云变暗加厚、雾 ×1.55、日光 ×0.55、相机局部雨丝顶点着色器循环（High 1500 / Medium 800 / Low 关），不做 SSR 积水/闪电。
+- **性能**（1440×900 CSS、High、cam1、暂停 16:48、同浏览器同标签页 A/B，`resetPerfMetrics()` 后 6 s 窗口）：环境 rAF 上限 30 Hz（两轮相同），自适应档位稳定在 DPR 0.78；基线（彩蛋/雨全关）avg **30 FPS** / p95 33.9 ms / 1% low 28.5；全开（节日灯串 + 阵雨）avg **30 FPS（降幅 0% ≤10%）** / p95 33.5 ms / 1% low 28.6。draw calls 275 → 277（节日灯串 +1、雨丝 +1）；连同常驻彩蛋（海豹/橘猫/守则牌/潮位牌各 1）故事层合计 **+6 ≤ 6**。`pointLights` **4 = 4（0 新增）**；全开三角 377,091 → 378,211（+0.30%）。
+- **不回滚既有不变量**：LANDMARKS、几何登记与 M2 特性不动；热点命中不影响键盘 `1–6` 机位与 OrbitControls 默认事件；每帧路径复用闭包 scratch（海豹/猫动画在顶点着色器、纸灯笼实例矩阵复用 4 个 scratch、潮位牌仅在潮位变化 >0.004 m 或 2 s 节流时重绘）。
+- **计数**：新增 5 个故事热点、14 盏节日纸灯笼、雨丝 High 1500 / Medium 800 / Low 0；测试 188 → **204**（新增 12 条故事模式纯函数断言 + 4 条场景故事层断言）。
+
+
+
+### F7 最终收口：特写轻 DoF + 取景器淡出态（1440×900 High 实机）
+
+| 取景器：完整 HUD（静止前） | 静止 7 s 后角标态（字标 / 时间码 + 时段 / 短题注 / 页码） |
+| :---: | :---: |
+| ![完整 HUD](docs/screenshots/full-final-idle-before.png) | ![取景器淡出态](docs/screenshots/full-final-idle-after.png) |
+
+| 特写 DoF：cam2 渔村栈桥（关 → 开，对焦 20 m） | 特写 DoF：cam6 星月营火（关 → 开，对焦 24 m） |
+| :---: | :---: |
+| ![cam2 DoF 前](docs/screenshots/full-final-dof-cam2-before.png) → ![cam2 DoF 后](docs/screenshots/full-final-dof-cam2-after.png) | ![cam6 DoF 前](docs/screenshots/full-final-dof-cam6-before.png) → ![cam6 DoF 后](docs/screenshots/full-final-dof-cam6-after.png) |
+
+| 390×844 竖屏：完整 HUD | 390×844 竖屏淡出态 |
+| :---: | :---: |
+| ![竖屏 HUD](docs/screenshots/full-final-portrait-idle-before.png) | ![竖屏淡出态](docs/screenshots/full-final-portrait-idle-after.png) |
+
+**特写轻 DoF（High 档，仅近景机位）**：
+
+| 机位 | 对焦主体距离 | CoC 上限 @1080p | 档位 |
+| :--- | :---: | :---: | :--- |
+| ② 渔村栈桥 Village & Pier | **20 m**（泊岸渔舟 / 栈桥头） | **7 px** | High 开 · Medium/Low 关 |
+| ⑥ 星月营火 Starlit Camp | **24 m**（计划带 22–26 m，营火 / 暖窗前景） | **7 px** | High 开 · Medium/Low 关 |
+| ③ 悬崖灯塔 Cliff Lighthouse（可选） | **60 m**（塔身） | **5 px** | High 开 · Medium/Low 关 |
+| ①④⑤ 全景 / 拱门 / 俯瞰 | — | 0 | **不做移轴**（`dof: null`） |
+
+- **实现（0 新 pass / 0 新 draw call / 0 新光源）**：场景仍以 MSAA 渲染，`RenderPass` 之后用一次 `blitFramebuffer(DEPTH_BUFFER_BIT)` 把多重采样深度解析到独立 `DepthTexture`，随后在既有 `CINEMATIC_GRADE_SHADER` 内做 **10 tap 金角圆盘 + 中心加权**采样（`uMaxCocPx` 按实际绘制缓冲高度从 1080p 口径缩放，`uDofStrength` 约 0.3 s 平滑淡入淡出）。非特写机位在 uniform 分支早退，全景像素成本≈0；后处理 pass 仍为 Render/Bloom/Grade/Output **4 个**，`PointLight = 4` 不变。`?dof=0`（或运行时 `setDofOverride(false)`）可做同构建 A/B。
+- **A/B 实测（1440×900 High，headless Chrome + Metal，`--disable-gpu-vsync`，同一页面同一机位同一时刻，DoF 开/关 ABBA 交错 5 对 × 6 s 窗口、反射通道固定关闭以隔离 DoF，DPR 0.78 全程稳定）**：
+  - cam2：DoF 开中位 **75.0 FPS** / 关中位 **78.1 FPS** → 成对中位降幅 **4.34%（≤10%）**；draw calls **273 = 273（增量 0）**、triangles 376,731 逐项相同。
+  - cam6：DoF 开中位 **80.8 FPS** / 关中位 **87.6 FPS** → 成对中位降幅 **7.76%（≤10%）**；draw calls **227 = 227（增量 0）**、triangles 364,109 逐项相同。
+  - 补充口径：全反射开启的多轮 A/B 中，cam2 窗口降幅 0.09%–9.38%，cam6 窗口被 headless rAF 节奏漂移主导（43–137 FPS 双向摆动）；两种口径均未超过 10% 预算。DoF 为既有全屏 pass 内的 10 次纹理采样，无新增批次/光源，计划预算 +0.5–1.0 ms。
+- **取景器淡出态（P1 可选项）**：静止 **7 s** 进入 `.hud.is-idle`，只保留四角极简角标——左上字标（潮屿 + TideIsle）、右上时间码 + 大写英文时段、左下短题注（≤14 字，4 s 自动淡出）、底部居中 `02 / 06` 页码；任意 `pointermove / pointerdown / keydown / wheel / touchstart / focusin` 立即恢复完整控件。帮助弹层、`⋯` 面板、时间滑杆拖拽、镜筒视角、焦点在控件内时不进入；`prefers-reduced-motion` 下只保留淡入淡出；`H` 键仍为纯画面截图模式。
+- **收尾闸门实测（Playwright headless Chromium + Metal，1440×900 DPR1 High 与 390×844 DPR1 touch Low 各一轮，`resetPerfMetrics()` 后 300 帧 rAF 窗口；控制台 / 页面 / 网络 / HTTP 错误均为 0）**：
+
+| 视口 | 画质 / 渲染缓冲 | avg FPS | p95 / 1% low | 默认机位 draw calls / triangles | pointLights | 常驻 HUD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| 1440×900 (DPR1) | High · 1123×702 | **60** | 16.8 ms / 59.5 FPS | **275** / **377,091** | 4 | 145 px（桌面上下叠放） |
+| 390×844 (DPR1, touch) | Low · 390×844 | **60** | 16.7 ms / 59.5 FPS | **363** / **442,416** | 4 | **96 px**（44 + 52） |
+
+  - 逐机位 draw calls / triangles（1440×900 High）：cam1 275 / 377,091 · cam2 273 / 376,731 · cam3 270 / 376,931 · cam4 258 / 375,283 · cam5 277 / 604,689 · cam6 232 / 364,317（随视锥/遮挡与 cube 反射更新相位变化）。
+  - 6 机位键盘/按钮切换与 HUD 标签、激活键一一匹配；声景按钮 `uninitialized → running → suspended`（三层均激活，主增益 0.517）；5 个故事热点（灯塔灯、望远镜、门廊灯、船头灯、营火）注册成功，灯塔点灯 on/off/toggle 正常；望远镜 overrode → `active/locked`、退出 → `idle`；昼夜/潮汐读数 11:30 白昼退潮 +0.23m / 17:40 黄昏涨潮 −0.24m / 22:30 深夜高潮 +0.32m，HUD 主题 day/dusk/night 同步。
+  - 390×844：常驻 HUD 44 + 52 = **96 px**、无横向溢出（`scrollWidth - innerWidth = 0`）、6 个机位键均 **44 px**、`⋯` 面板内声景开关可用、淡出态正常。
+
+
 
 | 桌面 1280×768 | 移动 390×844 |
 | :---: | :---: |
@@ -280,8 +396,12 @@ npm run preview   # 本地预览生产构建产物
 - HUD 右上角显示实时潮汐读数（涨潮/退潮/高潮/低潮 + 潮位米数），与 24h 时钟同源
 - `R`：重置当前机位至默认构图
 - `H`：隐藏 / 显示控制界面（沉浸观景模式）；≤820px 窄屏下 `⋯` 展开/收起时间与声景控制面板
+- 静止 7 s：HUD 自动淡出为取景器角标态（字标 / 时间码 + 时段 / 短题注 / 页码），任意输入恢复；特写机位（2/3/6）在 High 档带轻量景深，`?dof=0` 可关闭
 - `?`：打开 / 关闭快捷操作说明卡（`Esc` 可关闭）
 - 鼠标左键拖拽 / 滚轮缩放（触屏单指拖拽 / 双指缩放）：在当前机位基础上自由环绕观察
+- 点击灯塔灯室：点灯 / 熄灯（只改光束与透镜亮度，附两声合成「咔嗒」）；点击西崖观景台望远镜：进入 FOV 18° 镜筒视角，点任意处 / `Esc` / 切机位退出
+- 点击门廊灯 / 船头灯 / 营火：对应暖光或火焰短暂「旺一下」（仅调既有材质系数，不新增光源）
+- 彩蛋模式默认关闭，可用 URL 开启：`?season=autumn`（季节调色）、`?festival=1`（海湾纸灯笼）、`?rain=1`（阵雨，High/Medium 生效，Low 关闭）
 
 ## 技术栈与目录结构
 
@@ -299,6 +419,7 @@ TideIsle/
 │   │   ├── islandMath.js       # 确定性噪声、多峰高度场、建筑净空、瀑布溪流/拱门/潮汐池与海浪函数
 │   │   ├── quality.js          # 桌面/移动画质分级检测与自适应降级控制器
 │   │   ├── dayNight.js         # 24 小时天体轨迹、自然色时段配色与光照强度
+│   │   ├── lifeAmbience.js    # F5 生命氛围纯逻辑：栖停鸥锚点/候鸟 45-70s 时刻表与走廊/流星槽位/潮池生态布点/鱼群 Lissajous/默认关海豚跃出
 │   │   ├── nightLights.js      # M2-4 夜景生命化纯函数：逐窗熄灯曲线/萤火虫真夜门控/灯串微闪/光束脉冲（CPU 与 GLSL 单源口径）
 │   │   ├── tide.js             # M2-5 潮汐纯函数：12.42h 半日潮曲线/相位/可配置高-低极值/潮汐池注满与露出映射（零分配缓冲）
 │   │   ├── waterfall.js        # M2-5 瀑布规格与弹道水帘剖面纯函数（岩唇嵌入/深潭插入/与溪流水路联动，不受潮汐影响）
@@ -318,19 +439,20 @@ TideIsle/
 │   │   ├── cloudDrift.js       # 云层漂移：统一风场驱动的纯函数偏移推进（天穹与海面反射共用）
 │   │   ├── createArchitecture.js # 精雕灯塔、守塔木屋、渔村聚落、木拱溪桥、栈桥渔舟、吊锅营火与炊烟
 │   │   ├── createVegetation.js # 重做风动椰林、阔叶树、芭蕉、蕨类、花丛、草丛、芦苇、睡莲、海鸥与昆虫；M2-1 叶卡图集实例化批次与风场 uniforms 接线；M2-4 海鸥/昆虫/睡莲合批、萤火虫真夜湿润带重写、夜间植被降饱和
+│   │   ├── createLifeAmbience.js # F5 生命氛围装配：栖停鸥（身/头）/候鸟 V 群顶点振翅/海葵触手摆动/小螺/鱼群/海豚（默认关）
 │   │   ├── createProps.js      # 建筑与生态总装配入口
-│   │   ├── createPostProcessing.js # HDR EffectComposer + 克制 Bloom + 电影感调色与移动降级
+│   │   ├── createPostProcessing.js # HDR EffectComposer + 克制 Bloom + 电影感调色 / F7 特写 DoF（深度 blit 并入同一 pass）与移动降级
 │   │   ├── createSky.js        # 解析大气天穹（Rayleigh/Mie + 地平线雾霭 + 维纳斯带）、星空与投影 2D 云层（M2-3）
 │   │   └── createCameraRig.js  # 平滑飞镜控制器与 OrbitControls 融合
 │   ├── audio/
 │   │   └── soundEngine.js      # Web Audio API 实时合成引擎
 │   ├── ui/
-│   │   └── hud.js              # HUD 状态联动、大气主题同步、? 帮助弹层、匹配机位时段与窄屏 ⋯ 面板、快捷键绑定
+│   │   └── hud.js              # HUD 状态联动、大气主题同步、? 帮助弹层、匹配机位时段与窄屏 ⋯ 面板、快捷键绑定、F7 取景器淡出态
 │   └── styles/
 │       └── main.css            # 磨砂玻璃电影感样式、夜间柔和配色、<=820px 窄屏 96px 常驻 HUD 与 >=44px 触控适配
-├── test/                       # Node 内置单元测试套件（134 个单测，含真实场景 18 梯段/125 级/29 平台几何断言与零相交/净空校验、风场纯函数与植被实例注册断言、M2-4 光预算/夜景元素注册/昼夜淡入淡出断言、M2-5 潮汐周期/极值/相位/潮汐池/瀑布联动与三层声景增益/零节点分配断言、M2-6 机位元数据/视线区分度/竖屏公式断言）
+├── test/                       # Node 内置单元测试套件（211 个单测，含真实场景 21 梯段/135 级/29 平台几何断言与零相交/净空校验、风场纯函数与植被实例注册断言、M2-4 光预算/夜景元素注册/昼夜淡入淡出断言、M2-5 潮汐周期/极值/相位/潮汐池/瀑布联动与三层声景增益/零节点分配断言、M2-6 机位元数据/视线区分度/竖屏公式断言、F7 DoF 档位/对焦距离/CoC 缩放与取景器 idle 进入-退出断言）
 ├── docs/
 │   ├── ISLAND_LAYOUT.md        # 地形、建筑锚点、可达性步行网络与净空文档（与 LANDMARKS 单源同步）
-│   └── screenshots/            # 实机验证截图（86 张：11 张主视图 + 14 张 M1 近景证据 + 61 张 M2 各阶段证据：M2-0 2 / M2-1 6 / M2-2 6 / M2-3 24 / M2-4 12 / M2-5 8 / M2-6 3）
+│   └── screenshots/            # 实机验证截图（152 张：11 张主视图 + 14 张 M1 近景证据 + M2 各阶段证据 + F1–F6 前后对比与故事证据 + F7 DoF/取景器淡出态前后对照 8 张 full-final-*）
 └── .github/workflows/ci.yml    # GitHub Actions 自动化测试与构建
 ```

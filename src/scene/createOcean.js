@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { ISLAND_WORLD_SPAN, WAVE_COMPONENTS, bakeIslandHeightField } from '../data/islandMath.js';
+import {
+  REFLECTION_RAY_GROWTH,
+  REFLECTION_RAY_MARCH_STEPS,
+  REFLECTION_RAY_START,
+} from '../data/reflection.js';
 import { ATMOSPHERE_SKY_GLSL, CLOUD_LAYER_GLSL } from './atmosphereSky.js';
 import { getSharedCloudNoiseTexture } from './createProceduralTextures.js';
 import { getWindState, createWindStateBuffer } from '../data/wind.js';
@@ -7,6 +12,22 @@ import { CLOUD_CONFIG, advanceCloudOffset, createCloudOffsetState } from './clou
 import { createWaterNormalTextures, createFoamBubbleTexture } from './createProceduralTextures.js';
 
 const WAVE_COUNT = WAVE_COMPONENTS.length;
+
+/**
+ * Size-derived defines required by three's `cube_uv_reflection_fragment` chunk.
+ * ShaderMaterial does not receive them automatically like built-in env-map materials.
+ */
+function cubeUvSizeDefines(imageHeight) {
+  const maxMip = Math.log2(imageHeight) - 2;
+  return {
+    CUBEUV_MAX_MIP: `${maxMip}.0`,
+    CUBEUV_TEXEL_HEIGHT: `${1 / imageHeight}`,
+    CUBEUV_TEXEL_WIDTH: `${1 / (3 * Math.max(Math.pow(2, maxMip), 7 * 16))}`,
+  };
+}
+
+/** Default PMREM height (PMREMGenerator.fromScene(256) → 4×256 rows). */
+const DEFAULT_PMREM_HEIGHT = 1024;
 
 export const OCEAN_VERTEX_SHADER = /* glsl */ `
   #include <common>
@@ -26,6 +47,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
   varying float vWaterDepth;
   varying float vWaveCrest;
   varying float vFolding;
+  varying float vViewDepth;
 
   float sampleTerrainHeight(vec2 xz) {
     vec2 uv = xz / uIslandSpan + 0.5;
@@ -97,6 +119,7 @@ export const OCEAN_VERTEX_SHADER = /* glsl */ `
     // M2-2 ⑧ receiveShadow wiring for ShaderMaterial
     vec3 transformedNormal = normalMatrix * objectNormal;
     vec4 worldPosition = vec4(worldPos, 1.0);
+    vViewDepth = -( viewMatrix * worldPosition ).z;
     #include <shadowmap_vertex>
 
     gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
@@ -118,6 +141,20 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uBubbleTex;   // M2-2 ⑤ Voronoi bubble-cell foam mask
   uniform vec2 uWindDir;          // normalized swell bearing (world XZ)
 
+  // ---- 海面 B 批 / P1-02 reflections ----
+  uniform samplerCube uReflectCube;      // low-res realtime (High) or pre-baked cube
+  uniform float uHasCubeReflection;      // 0 = fall back to analytic/cube-uv sky
+  uniform float uCubeMipBias;            // roughness-driven blur into the cube mip chain
+  uniform float uCubeBlend;              // analytic sky -> cube mix
+  uniform float uUsePmrem;               // 0 = off
+  uniform float uPmremBlend;
+  uniform float uPmremRoughness;
+  uniform float uPmremLevels;            // 6 on Medium, 3 on Low
+  uniform float uIslandShadowStrength;   // height-field ray-march island shadow
+  uniform vec2 uCascadeBreaks;            // CSM cascade edges normalized by uShadowFar
+  uniform float uShadowFar;              // CSM shadow distance (matches createShadowSystem)
+  uniform float uDebugCube;             // QA: show the raw cube probe
+
   uniform vec3 uSunDir;
   uniform vec3 uMoonDir;
   uniform vec3 uSunColor;
@@ -127,6 +164,7 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform float uMoonIntensity;
   uniform float uSunsetFactor;
   uniform float uNightFactor;
+  uniform float uMoonPhase;
 
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
@@ -153,10 +191,15 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   varying float vWaterDepth;
   varying float vWaveCrest;
   varying float vFolding;
+  varying float vViewDepth;
 
   ${ATMOSPHERE_SKY_GLSL}
 
   ${CLOUD_LAYER_GLSL}
+
+  // Pre-baked PMREM environment (Medium/Low tier): CubeUV reflection lookup.
+  #include <envmap_common_pars_fragment>
+  #include <cube_uv_reflection_fragment>
 
   float hash12(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -211,6 +254,26 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       return vec4(0.0, 0.0, 0.0, 1.0);
     }
     return texture2D(uHeightMap, uv);
+  }
+
+  float sampleTerrainHeightForRay(vec2 xz) {
+    vec2 uv = xz / uIslandSpan + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+      return uMinH;
+    }
+    return mix(uMinH, uMaxH, texture2D(uHeightMap, uv).r);
+  }
+
+  // Height-field ray-march along the reflection ray: 5 exponentially spaced
+  // probes catch the island silhouette so its reflection is not sky-bright.
+  float islandReflectionShadow(vec3 origin, vec3 dir) {
+    float t = ${REFLECTION_RAY_START.toFixed(1)};
+    for (int i = 0; i < ${REFLECTION_RAY_MARCH_STEPS}; i += 1) {
+      vec3 p = origin + dir * t;
+      if (p.y < sampleTerrainHeightForRay(p.xz) + 0.2) return 1.0;
+      t *= ${REFLECTION_RAY_GROWTH.toFixed(2)};
+    }
+    return 0.0;
   }
 
   void main() {
@@ -315,7 +378,8 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       uSkyHorizon,
       uSunGlowColor,
       uSunsetFactor,
-      uNightFactor
+      uNightFactor,
+      uMoonPhase
     );
 
     // M2-3 ② mirror the same 2D cloud sheet the sky dome draws (one shared GLSL,
@@ -338,20 +402,69 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     );
     skyReflect = mix(skyReflect, cloudReflect.rgb, cloudReflect.a);
 
+    // ---- 海面 B 批: pre-baked PMREM (Medium/Low) or realtime cube (High) ----
+    #ifdef CUBEUV_MAX_MIP
+    if (uUsePmrem > 0.5) {
+      float roughQ = uPmremLevels > 1.0
+        ? floor(clamp(uPmremRoughness, 0.0, 1.0) * uPmremLevels) / (uPmremLevels - 1.0)
+        : uPmremRoughness;
+      vec4 pmrem = textureCubeUV(envMap, envMapRotation * R, roughQ);
+      skyReflect = mix(skyReflect, pmrem.rgb, uPmremBlend);
+    }
+    #endif
+    if (uHasCubeReflection > 0.5) {
+      vec3 cubeReflect = textureCube(uReflectCube, R, uCubeMipBias).rgb;
+      skyReflect = mix(skyReflect, cubeReflect, uCubeBlend);
+    }
+
+    // Island silhouette darkens its own reflection instead of reading as sky.
+    float islandShade = islandReflectionShadow(vWorldPos, R) * uIslandShadowStrength;
+    skyReflect = mix(skyReflect, skyReflect * vec3(0.42, 0.48, 0.40), islandShade);
+
     vec3 color = mix(waterBody, skyReflect, clamp(fresnel, 0.0, 1.0));
 
     // ---- M2-2 ③ roughness dual/tri-lobe sun & moon sparkle pathway ----
     float sunShadow = 1.0;
     #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
       if (receiveShadow) {
-        sunShadow = getShadow(
-          directionalShadowMap[0],
-          directionalLightShadows[0].shadowMapSize,
-          directionalLightShadows[0].shadowIntensity,
-          directionalLightShadows[0].shadowBias,
-          directionalLightShadows[0].shadowRadius,
-          vDirectionalShadowCoord[0]
-        );
+        // CSM (F2a): pick the cascade that contains this fragment so the glint
+        // occlusion matches the main shadow pass. Literal indices keep the
+        // sampler array valid on every GLSL ES version.
+        float oceanLinearDepth = vViewDepth / max( uShadowFar, 1.0 );
+        #if NUM_DIR_LIGHT_SHADOWS > 2
+          if (oceanLinearDepth >= uCascadeBreaks.y) {
+            sunShadow = getShadow(
+              directionalShadowMap[2],
+              directionalLightShadows[2].shadowMapSize,
+              directionalLightShadows[2].shadowIntensity,
+              directionalLightShadows[2].shadowBias,
+              directionalLightShadows[2].shadowRadius,
+              vDirectionalShadowCoord[2]
+            );
+          } else
+        #endif
+        #if NUM_DIR_LIGHT_SHADOWS > 1
+          if (oceanLinearDepth >= uCascadeBreaks.x) {
+            sunShadow = getShadow(
+              directionalShadowMap[1],
+              directionalLightShadows[1].shadowMapSize,
+              directionalLightShadows[1].shadowIntensity,
+              directionalLightShadows[1].shadowBias,
+              directionalLightShadows[1].shadowRadius,
+              vDirectionalShadowCoord[1]
+            );
+          } else
+        #endif
+        {
+          sunShadow = getShadow(
+            directionalShadowMap[0],
+            directionalLightShadows[0].shadowMapSize,
+            directionalLightShadows[0].shadowIntensity,
+            directionalLightShadows[0].shadowBias,
+            directionalLightShadows[0].shadowRadius,
+            vDirectionalShadowCoord[0]
+          );
+        }
       }
     #endif
     float sunUpGate = smoothstep(0.02, 0.16, Lsun.y) * clamp(uSunIntensity, 0.0, 1.0);
@@ -449,11 +562,17 @@ export const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       uSkyHorizon,
       uSunGlowColor,
       uSunsetFactor,
-      uNightFactor
+      uNightFactor,
+      uMoonPhase
     );
     vec3 horizonTarget = mix(uFogColor, skyHorizonView, 0.72);
     color = mix(color, horizonTarget, blendHorizon);
     alpha = mix(alpha, 1.0, blendHorizon);
+
+    if (uDebugCube > 0.5) {
+      color = textureCube(uReflectCube, R, 0.0).rgb;
+      alpha = 1.0;
+    }
 
     gl_FragColor = vec4(color, alpha);
     #include <tonemapping_fragment>
@@ -506,7 +625,7 @@ function createCircularOceanGeometry(maxRadius = 485, radialRings = 118, angular
   return geo;
 }
 
-export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSize = 512 } = {}) {
+export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSize = 512, cascadeBreaks = null, shadowFar = 150 } = {}) {
   const baked = bakeIslandHeightField(heightMapSize, ISLAND_WORLD_SPAN);
   const heightTex = new THREE.DataTexture(baked.data, baked.size, baked.size, THREE.RGBAFormat);
   heightTex.magFilter = THREE.LinearFilter;
@@ -534,6 +653,26 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uBubbleTex: { value: bubbleTex },
     uWindDir: { value: new THREE.Vector2(0.55, -0.83).normalize() },
 
+    // ---- 海面 B 批 reflection wiring (filled by setReflection) ----
+    uReflectCube: { value: null },
+    uHasCubeReflection: { value: 0 },
+    uCubeMipBias: { value: 0.2 },
+    uCubeBlend: { value: 0.9 },
+    uUsePmrem: { value: 0 },
+    uPmremBlend: { value: 0.55 },
+    uPmremRoughness: { value: 0.22 },
+    uPmremLevels: { value: 6 },
+    uIslandShadowStrength: { value: 1.0 },
+    uDebugCube: { value: 0.0 },
+    // CSM cascade selection for the glint shadow lookup (F2a)
+    uCascadeBreaks: { value: new THREE.Vector2(...(cascadeBreaks || [25 / 150, 65 / 150])) },
+    uShadowFar: { value: shadowFar },
+    // envmap_common_pars_fragment uniforms (PMREM CubeUV sampling)
+    envMap: { value: null },
+    envMapIntensity: { value: 1.0 },
+    flipEnvMap: { value: 1.0 },
+    envMapRotation: { value: new THREE.Matrix3() },
+
     uWavesA: { value: WAVE_COMPONENTS.map((w) => new THREE.Vector4(w.dirX, w.dirZ, w.amp, w.freq)) },
     uWavesB: { value: WAVE_COMPONENTS.map((w) => new THREE.Vector2(w.speed, w.steepness)) },
 
@@ -546,6 +685,7 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uMoonIntensity: { value: 0.0 },
     uSunsetFactor: { value: 0.5 },
     uNightFactor: { value: 0.0 },
+    uMoonPhase: { value: 0.62 },
 
     uDeepColor: { value: new THREE.Color(0.03, 0.18, 0.35) },
     uShallowColor: { value: new THREE.Color(0.1, 0.55, 0.58) },
@@ -568,12 +708,16 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     vertexShader: OCEAN_VERTEX_SHADER,
     fragmentShader: OCEAN_FRAGMENT_SHADER,
     uniforms,
+    defines: {
+      USE_ENVMAP: '',
+      ENVMAP_TYPE_CUBE_UV: '',
+      ...cubeUvSizeDefines(DEFAULT_PMREM_HEIGHT),
+    },
     transparent: true,
     depthWrite: true,
     lights: true,
     side: THREE.FrontSide,
   });
-
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'DynamicOcean';
   // Render ocean (1) strictly before transparent water overlays like creek mouth, waterfall & tide pools (2)
@@ -611,6 +755,7 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     uniforms.uMoonIntensity.value = celestial.moonLightIntensity;
     uniforms.uSunsetFactor.value = celestial.sunsetFactor;
     uniforms.uNightFactor.value = celestial.nightFactor;
+    uniforms.uMoonPhase.value = celestial.moonPhase ?? 0.62;
 
     uniforms.uDeepColor.value.setRGB(p.oceanDeep[0], p.oceanDeep[1], p.oceanDeep[2], THREE.SRGBColorSpace);
     uniforms.uShallowColor.value.setRGB(p.oceanShallow[0], p.oceanShallow[1], p.oceanShallow[2], THREE.SRGBColorSpace);
@@ -628,6 +773,41 @@ export function createOcean({ radialRings = 118, angularSegs = 176, heightMapSiz
     mesh,
     uniforms,
     update,
+    /**
+     * Reflection wiring (海面 B 批): realtime cube on High, pre-baked PMREM on
+     * Medium/Low. Kept as plain uniform updates so the material compiles once.
+     */
+    setReflection(state = {}) {
+      if ('cubeTexture' in state) uniforms.uReflectCube.value = state.cubeTexture || null;
+      if ('hasCube' in state) uniforms.uHasCubeReflection.value = state.hasCube ? 1 : 0;
+      if ('cubeMipBias' in state) uniforms.uCubeMipBias.value = Number(state.cubeMipBias) || 0;
+      if ('cubeBlend' in state) uniforms.uCubeBlend.value = Number(state.cubeBlend) || 0;
+      if ('pmremTexture' in state) {
+        uniforms.envMap.value = state.pmremTexture || null;
+        // CubeUV PMREM sampling needs the same size-derived defines the built-in
+        // env-map path generates; ShaderMaterial does not get them automatically.
+        const imageHeight = state.pmremTexture && state.pmremTexture.image
+          ? state.pmremTexture.image.height
+          : 0;
+        if (imageHeight > 0) {
+          const nextDefines = cubeUvSizeDefines(imageHeight);
+          let changed = false;
+          for (const [key, value] of Object.entries(nextDefines)) {
+            if (mat.defines[key] !== value) {
+              mat.defines[key] = value;
+              changed = true;
+            }
+          }
+          if (changed) mat.needsUpdate = true;
+        }
+      }
+      if ('usePmrem' in state) uniforms.uUsePmrem.value = state.usePmrem ? 1 : 0;
+      if ('pmremBlend' in state) uniforms.uPmremBlend.value = Number(state.pmremBlend) || 0;
+      if ('pmremRoughness' in state) uniforms.uPmremRoughness.value = Number(state.pmremRoughness) || 0;
+      if ('pmremLevels' in state) uniforms.uPmremLevels.value = Number(state.pmremLevels) || 0;
+      if ('islandShadowStrength' in state) uniforms.uIslandShadowStrength.value = Number(state.islandShadowStrength) || 0;
+      if ('debugCube' in state) uniforms.uDebugCube.value = state.debugCube ? 1 : 0;
+    },
     dispose: () => {
       geo.dispose();
       mat.dispose();

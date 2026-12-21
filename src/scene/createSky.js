@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, lerp } from '../data/islandMath.js';
+import { createMeteorStateBuffer, getMeteorState } from '../data/lifeAmbience.js';
 import { getWindState, createWindStateBuffer } from '../data/wind.js';
 import { ATMOSPHERE_SKY_GLSL, CLOUD_LAYER_GLSL } from './atmosphereSky.js';
 import { CLOUD_CONFIG, advanceCloudOffset, createCloudOffsetState } from './cloudDrift.js';
@@ -27,6 +28,12 @@ export const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSunsetFactor;
   uniform float uDayFactor;
   uniform float uNightFactor;
+  uniform float uMoonPhase;
+
+  // F5 meteor streak: head/tail unit directions on the sky sphere + fade.
+  uniform vec3 uMeteorHead;
+  uniform vec3 uMeteorTail;
+  uniform float uMeteorFade;
 
   uniform sampler2D uCloudTex;
   uniform vec2 uCloudOffset;
@@ -52,7 +59,8 @@ export const SKY_FRAGMENT_SHADER = /* glsl */ `
       uHorizonColor,
       uSunGlowColor,
       uSunsetFactor,
-      uNightFactor
+      uNightFactor,
+      uMoonPhase
     );
 
     // M2-3 ② shared 2D procedural cloud sheet — same module & offsets as the
@@ -75,6 +83,17 @@ export const SKY_FRAGMENT_SHADER = /* glsl */ `
     );
 
     gl_FragColor = vec4(mix(sky, clouds.rgb, clouds.a), 1.0);
+
+    // F5 meteor: thin tapered streak along the head->tail great-circle segment
+    // (fade 0 outside the 0.7 s event, so the cost is a handful of ALU ops).
+    if (uMeteorFade > 0.001) {
+      vec3 seg = uMeteorTail - uMeteorHead;
+      float segLen2 = max(dot(seg, seg), 1e-6);
+      float tSeg = clamp(dot(dir - uMeteorHead, seg) / segLen2, 0.0, 1.0);
+      float dSeg = length(dir - (uMeteorHead + seg * tSeg));
+      float streak = exp(-dSeg * dSeg * 42000.0) * (1.0 - tSeg) * (1.0 - tSeg);
+      gl_FragColor.rgb += vec3(0.85, 0.93, 1.0) * streak * uMeteorFade * 2.2;
+    }
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -194,6 +213,10 @@ export function createSky() {
     uSunsetFactor: { value: 0.5 },
     uDayFactor: { value: 0.5 },
     uNightFactor: { value: 0.0 },
+    uMoonPhase: { value: 0.62 },
+    uMeteorHead: { value: new THREE.Vector3(0, 1, 0) },
+    uMeteorTail: { value: new THREE.Vector3(0, 1, 0) },
+    uMeteorFade: { value: 0 },
     // M2-3 ② shared 2D cloud sheet (single projected layer, zero extra draw calls)
     uCloudTex: { value: getSharedCloudNoiseTexture() },
     uCloudOffset: { value: new THREE.Vector2(0, 0) },
@@ -225,6 +248,10 @@ export function createSky() {
   const cloudOffsetState = createCloudOffsetState();
   const cirrusOffsetState = createCloudOffsetState();
   const cirrusSpeedScale = CLOUD_CONFIG.cirrusSpeed / CLOUD_CONFIG.driftSpeed;
+  // F5 meteor scheduler state (night-gated deterministic slots, reused every frame)
+  const meteorState = createMeteorStateBuffer();
+  // F6 optional rain shower: darkens/thickens the cloud sheet without new textures.
+  let rainFactor = 0;
 
   function update(elapsedTime, dt, celestial) {
     const p = celestial.palette;
@@ -237,6 +264,19 @@ export function createSky() {
     uniforms.uSunsetFactor.value = celestial.sunsetFactor;
     uniforms.uDayFactor.value = celestial.dayFactor;
     uniforms.uNightFactor.value = celestial.nightFactor;
+    uniforms.uMoonPhase.value = celestial.moonPhase ?? 0.62;
+
+    // F5 meteor streak (21:00-03:00, night-gated, one 0.7 s event at a time).
+    getMeteorState(elapsedTime, celestial.hours, celestial.nightFactor, meteorState);
+    const mHead = uniforms.uMeteorHead.value;
+    const mTail = uniforms.uMeteorTail.value;
+    if (meteorState.active) {
+      mHead.set(meteorState.head[0], meteorState.head[1], meteorState.head[2]);
+      mTail.set(meteorState.tail[0], meteorState.tail[1], meteorState.tail[2]);
+      uniforms.uMeteorFade.value = meteorState.fade;
+    } else {
+      uniforms.uMeteorFade.value = 0;
+    }
 
     // Cloud drift follows the world wind (sea breeze by day, land breeze at
     // night); cirrus rides the same bearing slightly faster.
@@ -248,6 +288,11 @@ export function createSky() {
     // Day/night cloud tinting shares the dayNight palette with the sky & fog.
     uniforms.uCloudLit.value.setRGB(p.cloudTop[0], p.cloudTop[1], p.cloudTop[2], THREE.SRGBColorSpace);
     uniforms.uCloudShadow.value.setRGB(p.cloudBottom[0], p.cloudBottom[1], p.cloudBottom[2], THREE.SRGBColorSpace);
+    // F6 rain mood: thicker, darker cloud sheet (palette multiply only).
+    const cloudDim = 1 - 0.35 * rainFactor;
+    uniforms.uCloudLit.value.multiplyScalar(cloudDim);
+    uniforms.uCloudShadow.value.multiplyScalar(cloudDim);
+    uniforms.uCloudCoverage.value = CLOUD_CONFIG.coverage + 0.22 * rainFactor;
 
     stars.uniforms.uTime.value = elapsedTime;
     stars.uniforms.uOpacity.value = celestial.starOpacity;
@@ -257,6 +302,22 @@ export function createSky() {
   return {
     group,
     update,
+    // F5 QA hook: current meteor event (head/tail dirs + fade) for captures & tests.
+    getMeteorState: () => ({
+      active: meteorState.active,
+      fade: meteorState.fade,
+      head: meteorState.head.slice(),
+      tail: meteorState.tail.slice(),
+    }),
+    // F2c: live cloud-sheet state so ground cloud shadows drift with the sky.
+    getCloudState: () => ({
+      offset: cloudOffsetState,
+      cirrusOffset: cirrusOffsetState,
+      coverage: CLOUD_CONFIG.coverage,
+    }),
+    setRainFactor: (f) => {
+      rainFactor = Math.max(0, Math.min(1, Number(f) || 0));
+    },
     dispose: () => {
       domeGeo.dispose();
       domeMat.dispose();

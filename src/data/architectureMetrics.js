@@ -154,6 +154,51 @@ export function computeRailingPostCount(length, maxSpacing = 1.25) {
 }
 
 /**
+ * Plans a staggered shingle grid over one roof slope (F3 tiled roofs).
+ *
+ * Rows run downhill with a fixed overlap (`tileLength - pitch`), columns run
+ * across the slope, and every other row is offset by half a tile for a
+ * fish-scale bond. Pure arithmetic so the layout is unit-testable without a
+ * renderer; `createArchitecture` turns the result into InstancedMesh tiles.
+ *
+ * @param {object} opts
+ * @param {number} opts.acrossLen - Slope width across the eave/ridge direction (m)
+ * @param {number} opts.slopeLen - Slope length from ridge to eave (m)
+ * @param {number} [opts.tileWidth=0.34] - Nominal tile width (m)
+ * @param {number} [opts.rowPitch=0.28] - Row-to-row spacing (m); must be < tileLength
+ * @param {number} [opts.tileLength=0.42] - Tile length along the slope (m)
+ * @param {number} [opts.margin=0.06] - Edge inset so tiles never overhang the bargeboard (m)
+ */
+export function planShingleGrid({
+  acrossLen,
+  slopeLen,
+  tileWidth = 0.34,
+  rowPitch = 0.28,
+  tileLength = 0.42,
+  margin = 0.06,
+} = {}) {
+  const usableAcross = Math.max(0, (Number(acrossLen) || 0) - margin * 2);
+  const usableSlope = Math.max(0, (Number(slopeLen) || 0) - margin * 2);
+  const cols = Math.max(1, Math.ceil(usableAcross / Math.max(0.08, tileWidth)));
+  const stepX = usableAcross / cols;
+  const rows = Math.max(1, Math.ceil(Math.max(0, usableSlope - tileLength) / Math.max(0.06, rowPitch)) + 1);
+  const pitch = rows > 1 ? (usableSlope - tileLength) / (rows - 1) : 0;
+  const overlap = Math.max(0, tileLength - pitch);
+  return {
+    cols,
+    rows,
+    stepX,
+    pitch,
+    stagger: 0.5,
+    tileLength,
+    overlap,
+    tiles: cols * rows,
+    spanAcross: usableAcross,
+    spanSlope: usableSlope,
+  };
+}
+
+/**
  * Classifies a footpath segment by slope angle into 'flat', 'gentle', or 'stairs'.
  */
 export function classifyPathSlope(horizontalDist, elevationDelta, steepDeg = ARCH_METRICS.STEEP_PATH_DEG) {

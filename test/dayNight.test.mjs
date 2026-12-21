@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_START_HOUR,
+  MOON_PHASE_OFFSET,
+  computeCelestialState,
   formatTime,
   getCelestialState,
+  getMoonIllumination,
+  getMoonPhase,
   getTimePhase,
   normalizeHours,
 } from '../src/data/dayNight.js';
@@ -64,4 +68,21 @@ test('getCelestialState computes realistic sun/moon arcs and night lighting', ()
   // Continuous wraparound between 0 and 24
   const wrap = getCelestialState(24);
   assert.deepEqual(midnight.palette.skyZenith, wrap.palette.skyZenith);
+});
+
+test('moon phase cycles on the 24h clock, wraps seamlessly and drives illumination', () => {
+  assert.ok(Math.abs(getMoonPhase(0) - MOON_PHASE_OFFSET) < 1e-12);
+  assert.ok(Math.abs(getMoonPhase(24) - getMoonPhase(0)) < 1e-12, 'midnight wrap is seamless');
+  assert.ok(Math.abs(((getMoonPhase(6) - getMoonPhase(0) + 1) % 1) - 0.25) < 1e-12, 'phase advances 0.25 per 6h');
+  for (let h = -30; h < 60; h += 0.7) {
+    const phase = getMoonPhase(h);
+    assert.ok(phase >= 0 && phase < 1, `phase ${phase} outside [0,1)`);
+    const illum = getMoonIllumination(phase);
+    assert.ok(illum >= 0 && illum <= 1, `illumination ${illum} outside [0,1]`);
+  }
+  assert.ok(Math.abs(getMoonIllumination(0.5) - 1) < 1e-12, 'full moon is fully lit');
+  assert.ok(Math.abs(getMoonIllumination(0)) < 1e-12, 'new moon is dark');
+  const state = computeCelestialState(21.5);
+  assert.ok(state.moonPhase >= 0 && state.moonPhase < 1);
+  assert.equal(state.moonIllumination, getMoonIllumination(state.moonPhase));
 });

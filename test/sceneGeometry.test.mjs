@@ -10,8 +10,18 @@ import {
   BRANCH_FOOTPATHS,
   FOOTPATH_POINTS,
   LANDMARKS,
+  getCreekProximity,
   getIslandHeight,
 } from '../src/data/islandMath.js';
+import {
+  CREEK_STEPPING_STONES,
+  LIFE_METRICS,
+  SPIT_BOARDWALK,
+  SPIT_CAMP,
+  WATERFALL_LISTEN_PERCH,
+  boardwalkSegmentSlopes,
+  computeBoardwalkFlights,
+} from '../src/data/lifeDetails.js';
 import { computeRenderPixelRatio, QUALITY_TIERS } from '../src/data/quality.js';
 import {
   getPadEdgePoint,
@@ -341,8 +351,8 @@ test('planStairFlight auto-derives ergonomic steps and rejects overly steep runs
   assert.ok(tooSteep.requiredRun > 2.5);
 });
 
-test('scene inventory is exact: 18 stair flights, 29 landing pads and documented step counts', () => {
-  assert.equal(stairs.length, 18, `expected exactly 18 stair flights, got ${stairs.length}`);
+test('scene inventory is exact: 21 stair flights, 29 landing pads and documented step counts', () => {
+  assert.equal(stairs.length, 21, `expected exactly 21 stair flights, got ${stairs.length}`);
   assert.equal(pads.length, 29, `expected exactly 29 landing pads, got ${pads.length}`);
 
   const expectedCounts = {
@@ -365,6 +375,9 @@ test('scene inventory is exact: 18 stair flights, 29 landing pads and documented
     'path-seg-8': 8,
     'path-seg-15': 7,
     'jetty-head-2': 2,
+    'spit-boardwalk-start': 4,
+    'spit-boardwalk-end': 3,
+    'waterfall-listen-3': 3,
   };
   assert.deepEqual([...new Set(stairs.map((s) => s.name))].sort(), Object.keys(expectedCounts).sort());
   for (const [name, count] of Object.entries(expectedCounts)) {
@@ -1831,17 +1844,17 @@ test('footpath data stays in sync with bridge/stair landing nodes and has no bri
 
 test('repeated scene builds do not accumulate geometry registry records', () => {
   const before = { stairs: stairs.length, pads: pads.length, props: props.length };
-  assert.deepEqual(before, { stairs: 18, pads: 29, props: 23 });
+  assert.deepEqual(before, { stairs: 21, pads: 29, props: 34 });
   resetSceneGeometryLog();
   assert.equal(getSceneGeometryLog().stairs.length, 0);
   createArchitecture(undefined, []);
   const rebuilt = getSceneGeometryLog();
-  assert.equal(rebuilt.stairs.length, 18);
+  assert.equal(rebuilt.stairs.length, 21);
   assert.equal(rebuilt.pads.length, 29);
-  assert.equal(rebuilt.props.length, 23);
+  assert.equal(rebuilt.props.length, 34);
   // Also safe without an explicit reset because createArchitecture resets per build.
   createArchitecture(undefined, []);
-  assert.equal(getSceneGeometryLog().stairs.length, 18);
+  assert.equal(getSceneGeometryLog().stairs.length, 21);
   assert.equal(getSceneGeometryLog().pads.length, 29);
 });
 
@@ -1854,4 +1867,214 @@ test('computeRenderPixelRatio enables 0.78x internal scaling at DPR=1 while keep
   assert.ok(computeRenderPixelRatio(1, high, 0.78, 0.78) < 0.78);
   // Low tier base scale 1 at DPR 1 stays 1
   assert.equal(computeRenderPixelRatio(1, QUALITY_TIERS.low, QUALITY_TIERS.low.defaultResolutionScale, 1), 1);
+});
+
+// ---- F3: instanced tiled roofs & 48-segment lighthouse banding -------------------
+test('F3 tiled roofs: ~1500 instanced shingles batched to one draw per roof material', () => {
+  const stats = archGroup.userData.roofTileStats;
+  assert.ok(stats, 'roof tile stats recorded on the architecture group');
+  assert.ok(stats.totalTiles >= 1200 && stats.totalTiles <= 2400, `total tiles ${stats.totalTiles} outside plan range`);
+  assert.ok(stats.totalRidgeCaps >= 80, `expected a ridge-cap run per gable, got ${stats.totalRidgeCaps}`);
+  for (const building of ['keepers-cottage', 'boat-repair-shed', 'fisherman-house', 'cove-cottage']) {
+    const b = stats.perBuilding[building];
+    assert.ok(b, `missing tiled roof for ${building}`);
+    assert.ok(b.tiles >= 150 && b.tiles <= 400, `${building}: ${b.tiles} tiles outside the 150-400 plan range`);
+  }
+  for (const [key, r] of Object.entries(stats.perRoof)) {
+    assert.ok(r.rows >= 2 && r.cols >= 2, `${key}: degenerate grid ${r.rows}x${r.cols}`);
+    assert.ok(r.tiles > 0, `${key}: no tiles`);
+  }
+  // Every shingle shares one 2-triangle geometry and the static batcher collapsed them
+  // into exactly one InstancedMesh per roof material (the draw-call guarantee).
+  const shingleMeshes = [];
+  archGroup.traverse((o) => {
+    if (!o.isMesh || !o.geometry?.userData?.roofShingle) return;
+    shingleMeshes.push(o);
+    assert.equal(o.geometry.index.count / 3, 2, 'each shingle is 2 triangles (allowed 2-4)');
+  });
+  assert.equal(shingleMeshes.length, 3, `expected 3 batched shingle InstancedMeshes (terracotta/slate/cedar), got ${shingleMeshes.length}`);
+  const instances = shingleMeshes.reduce((sum, m) => {
+    assert.ok(m.isInstancedMesh, 'every shingle must end up in an InstancedMesh');
+    return sum + m.count;
+  }, 0);
+  assert.equal(instances, stats.totalTiles + stats.totalRidgeCaps, 'batched instance count matches the recorded tile + ridge-cap tally');
+});
+
+test('F3 lighthouse: 48-segment shaft in six red/white bands plus cornice', () => {
+  const meta = archGroup.userData.lighthouse;
+  assert.ok(meta, 'lighthouse metadata recorded on the architecture group');
+  assert.equal(meta.shaftSegments, 48);
+  assert.equal(meta.bands.length, 6);
+  assert.deepEqual(meta.bands.map((b) => b.tone), ['white', 'red', 'white', 'red', 'white', 'red']);
+  assert.equal(meta.bands[0].t0, 0, 'bands start at the shaft foot');
+  assert.equal(meta.bands[5].t1, 1, 'bands reach the gallery');
+  for (let i = 1; i < meta.bands.length; i += 1) {
+    assert.ok(Math.abs(meta.bands[i].t0 - meta.bands[i - 1].t1) < 1e-9, `band ${i} does not start where band ${i - 1} ends`);
+  }
+
+  const tower = archGroup.getObjectByName('SculptedLighthouse');
+  assert.ok(tower, 'lighthouse group present');
+  const white = tower.getObjectByName('LighthouseShaftWhite');
+  const red = tower.getObjectByName('LighthouseShaftRed');
+  assert.ok(white && red, 'both band meshes present');
+  assert.notEqual(white.material.uuid, red.material.uuid, 'red and white keep independent materials');
+
+  // Geometric proof of 48 radial segments: distinct ring angles at the lowest ring.
+  const ringAngles = (geometry) => {
+    const pos = geometry.attributes.position;
+    let minY = Infinity;
+    for (let i = 0; i < pos.count; i += 1) minY = Math.min(minY, pos.getY(i));
+    const angles = new Set();
+    for (let i = 0; i < pos.count; i += 1) {
+      if (Math.abs(pos.getY(i) - minY) > 1e-6) continue;
+      const a = ((Math.atan2(pos.getX(i), pos.getZ(i)) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      angles.add(Math.round(a * 1000));
+    }
+    return angles.size;
+  };
+  assert.equal(ringAngles(white.geometry), 48, 'white band ring has 48 radial segments');
+  assert.equal(ringAngles(red.geometry), 48, 'red band ring has 48 radial segments');
+
+  const cornice = tower.getObjectByName('LighthouseShaftCornice');
+  assert.ok(cornice, 'shaft cornice present');
+  assert.equal(cornice.geometry.parameters.radialSegments, 48);
+});
+
+// ---------------------------------------------------------------------------
+// F4 living details: work yard, spit camp, stepping stones, boardwalk, listen perch
+// ---------------------------------------------------------------------------
+function segmentDistance(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  let t = len2 > 0 ? ((px - ax) * dx + (pz - az) * dz) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+}
+
+function pointRectDistance(px, pz, rect) {
+  const yaw = rect.yaw || 0;
+  const dx = px - rect.x;
+  const dz = pz - rect.z;
+  const lx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  const lz = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+  return Math.hypot(Math.max(Math.abs(lx) - rect.width * 0.5, 0), Math.max(Math.abs(lz) - rect.depth * 0.5, 0));
+}
+
+test('F4: village work yard & spit camp props are registered, low and separated', () => {
+  const names = new Set(props.map((p) => p.name));
+  for (const n of [
+    'fish-drying-rack',
+    'net-repair-table',
+    'yard-crate',
+    'yard-basket',
+    'yard-rope',
+    'netrack-fish-basket',
+    'camp-tent',
+    'camp-chair-a',
+    'camp-chair-b',
+    'camp-buoy-string',
+    'listen-lantern',
+  ]) {
+    assert.ok(names.has(n), `missing F4 prop record ${n}`);
+  }
+  // 18 dried fish in one instanced draw call.
+  const dryingFish = archGroup.getObjectByName('DryingFish');
+  assert.ok(dryingFish && dryingFish.isInstancedMesh, 'dried fish must be a single InstancedMesh');
+  assert.equal(dryingFish.count, LIFE_METRICS.fishCount);
+  // Camp tent keeps the plan's >=3 unit clearance from the beached skiff and stays under the
+  // 2.4 silhouette limit; the chairs keep a body's width from the tent.
+  const skiff = { x: 21.3, z: 23.1 };
+  assert.ok(
+    Math.hypot(SPIT_CAMP.tent.x - skiff.x, SPIT_CAMP.tent.z - skiff.z) >= LIFE_METRICS.tentSkiffClearance - 1e-6,
+    'tent too close to the beached skiff',
+  );
+  assert.ok(LIFE_METRICS.tentPeakHeight < LIFE_METRICS.lowStructureHeight, 'tent must stay below the 2.4m silhouette limit');
+  for (const chair of [SPIT_CAMP.chairA, SPIT_CAMP.chairB]) {
+    assert.ok(Math.hypot(chair.x - SPIT_CAMP.tent.x, chair.z - SPIT_CAMP.tent.z) >= 1.0, 'chair inside the tent');
+  }
+});
+
+test('F4: spit boardwalk deck is continuous, low-slope and its end flights are compliant', () => {
+  const deckSlabs = slabs.filter((s) => s.name === 'spit-boardwalk');
+  assert.equal(deckSlabs.length, SPIT_BOARDWALK.route.length - 1, 'one deck slab record per boardwalk segment');
+  const slopes = boardwalkSegmentSlopes();
+  assert.ok(Math.max(...slopes) <= LIFE_METRICS.boardwalkMaxRampDeg + 1e-6, `boardwalk ramp ${Math.max(...slopes).toFixed(1)}deg too steep`);
+  for (let i = 0; i < SPIT_BOARDWALK.route.length; i += 1) {
+    const p = SPIT_BOARDWALK.route[i];
+    assert.ok(
+      SPIT_BOARDWALK.deckY[i] - getIslandHeight(p.x, p.z) >= 0.19,
+      `boardwalk node ${i} is buried in the dune`,
+    );
+    if (i > 0) {
+      const q = SPIT_BOARDWALK.route[i - 1];
+      assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > 0.5, 'boardwalk nodes must be distinct');
+    }
+  }
+  const flights = computeBoardwalkFlights();
+  for (const [name, spec] of [
+    ['spit-boardwalk-start', flights.start],
+    ['spit-boardwalk-end', flights.end],
+  ]) {
+    const plan = planStairFlight(spec.startY, spec.endY, spec.run);
+    assert.ok(plan.feasible, `${name} entry is not a feasible flight (${plan.reason})`);
+    assert.ok(plan.stepRise >= ARCH_METRICS.RISER_MIN - 1e-6 && plan.stepRise <= ARCH_METRICS.RISER_MAX + 1e-6, `${name} riser ${plan.stepRise.toFixed(3)}`);
+    assert.ok(plan.stepRun >= ARCH_METRICS.TREAD_MIN - 1e-6, `${name} tread ${plan.stepRun.toFixed(3)}`);
+    const flight = stairs.find((s) => s.name === name);
+    assert.ok(flight, `missing registered flight ${name}`);
+    assert.equal(flight.stepCount, plan.stepCount, `${name} registered step count differs from plan`);
+    assert.equal(flight.startY, spec.startY);
+    assert.equal(flight.endY, spec.endY);
+  }
+  // Cove House clearance: the boardwalk keeps >1.7m from the cove-house lower flight line and
+  // >2m from its turn landing (stair half-widths 0.6 + deck half-width 0.55 = 1.15m minimum).
+  for (const p of SPIT_BOARDWALK.route) {
+    const d = segmentDistance(p.x, p.z, 13.64, 20.09, 10.09, 21.11);
+    assert.ok(d >= 1.9, `boardwalk node (${p.x},${p.z}) only ${d.toFixed(2)}m from the cove-house lower flight`);
+    assert.ok(Math.hypot(p.x - 13.64, p.z - 20.09) >= 2.2, `boardwalk node too close to the cove-house turn landing`);
+  }
+});
+
+test('F4: creek stepping stones are seated in the bed with wet tops above water and walkable gaps', () => {
+  const records = slabs.filter((s) => s.name === 'creek-stepping-stone');
+  assert.equal(records.length, CREEK_STEPPING_STONES.length, 'every stepping stone must be registered');
+  const bridge = structures.find((s) => s.name === 'creek-bridge-deck');
+  assert.ok(bridge, 'missing creek bridge deck record');
+  for (const st of CREEK_STEPPING_STONES) {
+    assert.ok(st.topY - st.bedY >= 0.1, `stone at (${st.x},${st.z}) does not rise out of the bed`);
+    assert.ok(st.embed >= 0.1, 'stone must sink into the bed');
+    assert.ok(pointRectDistance(st.x, st.z, bridge) >= st.radius + 0.4, 'stepping stone under the bridge deck');
+    const creek = getCreekProximity(st.x, st.z);
+    if (st.bedY < creek.waterY) {
+      const above = st.topY - creek.waterY;
+      assert.ok(above >= 0.15 - 1e-6 && above <= 0.25 + 1e-6, `wet stone top ${above.toFixed(2)}m above water (want 0.15-0.25)`);
+    }
+  }
+  for (let i = 1; i < CREEK_STEPPING_STONES.length; i += 1) {
+    const a = CREEK_STEPPING_STONES[i - 1];
+    const b = CREEK_STEPPING_STONES[i];
+    const gap = Math.hypot(b.x - a.x, b.z - a.z) - a.radius - b.radius;
+    assert.ok(gap <= LIFE_METRICS.steppingStoneGapMax, `stride gap ${gap.toFixed(2)}m too wide`);
+    assert.ok(gap >= -0.05, `stones ${i - 1}/${i} overlap by ${(-gap).toFixed(2)}m`);
+    assert.ok(Math.abs(b.topY - a.topY) <= 0.22, `stone top step ${Math.abs(b.topY - a.topY).toFixed(2)}m too tall`);
+  }
+});
+
+test('F4: waterfall listening perch is a compliant flight with a seated bench and grounded lantern', () => {
+  const flight = stairs.find((s) => s.name === WATERFALL_LISTEN_PERCH.stepFlight.name);
+  assert.ok(flight, 'missing waterfall-listening stair flight');
+  assert.equal(flight.stepCount, 3);
+  assert.ok(flight.stepRise >= ARCH_METRICS.RISER_MIN - 1e-6 && flight.stepRise <= ARCH_METRICS.RISER_MAX + 1e-6);
+  assert.ok(flight.stepRun >= ARCH_METRICS.TREAD_MIN - 1e-6);
+  assert.equal(flight.endY, WATERFALL_LISTEN_PERCH.ledge.topY, 'flight top must meet the ledge');
+  const seatAbove = WATERFALL_LISTEN_PERCH.bench.seatY - WATERFALL_LISTEN_PERCH.ledge.topY;
+  assert.ok(
+    Math.abs(seatAbove - ARCH_METRICS.BENCH_SEAT_HEIGHT) <= 0.06,
+    `bench seat ${seatAbove.toFixed(2)}m above the ledge (want ${ARCH_METRICS.BENCH_SEAT_HEIGHT})`,
+  );
+  const poolWater = getCreekProximity(WATERFALL_LISTEN_PERCH.ledge.x, WATERFALL_LISTEN_PERCH.ledge.z).waterY;
+  assert.ok(WATERFALL_LISTEN_PERCH.ledge.topY - poolWater >= 0.5, 'listening ledge must stand clear above the plunge pool');
+  const ln = WATERFALL_LISTEN_PERCH.lantern;
+  assert.ok(Math.abs(ln.baseY - getIslandHeight(ln.x, ln.z)) < 1e-9, 'lantern base must be sampled from terrain');
+  assert.ok(ln.height <= 0.8, 'low stone lantern stays low');
 });

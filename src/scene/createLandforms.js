@@ -420,8 +420,25 @@ export const TIDE_POOL_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uSunIntensity;
+  uniform sampler2D uReflectionTex;
+  uniform float uReflectionStrength;
   varying vec2 vUv;
   varying vec3 vWorldPos;
+  varying vec4 vReflectUv;
+
+  float poolHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+  float poolNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(poolHash(i), poolHash(i + vec2(1.0, 0.0)), u.x),
+      mix(poolHash(i + vec2(0.0, 1.0)), poolHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
 
   void main() {
     vec2 c = (vUv - 0.5) * 2.0;
@@ -429,9 +446,13 @@ export const TIDE_POOL_FRAGMENT_SHADER = /* glsl */ `
     if (r > 1.0) discard;
 
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float rip1 = sin(vWorldPos.x * 4.5 + uTime * 2.0) * 0.035;
-    float rip2 = cos(vWorldPos.z * 5.2 - uTime * 1.7) * 0.035;
-    vec3 N = normalize(vec3(rip1, 1.0, rip2));
+    // F5: two crossed noise-ripple groups drifting in opposing directions.
+    vec2 wp = vWorldPos.xz;
+    float n1 = poolNoise(wp * 2.3 + vec2(uTime * 0.22, uTime * 0.13));
+    float n2 = poolNoise(wp * 3.1 + vec2(-uTime * 0.17, uTime * 0.19) + 7.3);
+    float rip1 = (n1 - 0.5) * 2.0;
+    float rip2 = (n2 - 0.5) * 2.0;
+    vec3 N = normalize(vec3(rip1 * 0.10 + rip2 * 0.035, 1.0, rip2 * 0.10 - rip1 * 0.035));
 
     float fresnel = 0.08 + 0.92 * pow(max(1.0 - clamp(dot(N, V), 0.0, 1.0), 1e-4), 3.6);
     // High-tide pools read as deep turquoise basins; low-tide remnants read as shallow pale film.
@@ -446,7 +467,17 @@ export const TIDE_POOL_FRAGMENT_SHADER = /* glsl */ `
     float rimFoam = smoothstep(0.68, 0.9, r) * mix(0.42, 0.28, uFill);
     col = mix(col, vec3(0.92, 0.96, 0.98), rimFoam);
 
-    gl_FragColor = vec4(col, edgeFade * 0.82 * uAlpha * mix(0.72, 1.0, smoothstep(0.0, 0.5, uFill)));
+    // Planar mirror reflection (1/4 res on Medium; off on Low).
+    if (uReflectionStrength > 0.001) {
+      vec2 ruv = vReflectUv.xy / max(vReflectUv.w, 1e-4);
+      if (ruv.x > 0.0 && ruv.x < 1.0 && ruv.y > 0.0 && ruv.y < 1.0) {
+        vec3 refl = texture2D(uReflectionTex, ruv).rgb;
+        float reflFres = 0.05 + 0.95 * pow(max(1.0 - clamp(dot(N, V), 0.0, 1.0), 1e-4), 3.0);
+        col = mix(col, refl, clamp(uReflectionStrength * mix(0.16, 0.78, reflFres), 0.0, 0.85));
+      }
+    }
+
+    gl_FragColor = vec4(col, edgeFade * 0.72 * uAlpha * mix(0.72, 1.0, smoothstep(0.0, 0.5, uFill)));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -479,6 +510,9 @@ function createTidePoolWaters(disposables) {
       uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
       uSunColor: { value: new THREE.Color('#ffe5b4') },
       uSunIntensity: { value: 1.0 },
+      uReflectionTex: { value: null },
+      uReflectionMatrix: { value: new THREE.Matrix4() },
+      uReflectionStrength: { value: 0 },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -486,10 +520,13 @@ function createTidePoolWaters(disposables) {
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         varying vec3 vWorldPos;
+        varying vec4 vReflectUv;
+        uniform mat4 uReflectionMatrix;
         void main() {
           vUv = uv;
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vWorldPos = wp.xyz;
+          vReflectUv = uReflectionMatrix * wp;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
@@ -531,7 +568,7 @@ function createTidePoolWaters(disposables) {
     }
   }
 
-  return { group, update };
+  return { group, update, surfaces: entries.map((e) => ({ mesh: e.mesh, uniforms: e.uniforms, kind: 'tidePool' })) };
 }
 
 export const WATERFALL_VERTEX_SHADER = /* glsl */ `
@@ -643,6 +680,9 @@ function createWaterFeatures(textures, quality, disposables) {
     uSunDir: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
     uSunColor: { value: new THREE.Color('#ffe0a8') },
     uSunIntensity: { value: 1.0 },
+    uReflectionTex: { value: null },
+    uReflectionMatrix: { value: new THREE.Matrix4() },
+    uReflectionStrength: { value: 0 },
   };
 
   // ---- 1. Cascading Waterfall Curtain (M2-5 ballistic two-layer stream, single draw call) ----
@@ -713,10 +753,13 @@ function createWaterFeatures(textures, quality, disposables) {
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      varying vec4 vReflectUv;
+      uniform mat4 uReflectionMatrix;
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
+        vReflectUv = uReflectionMatrix * wp;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -725,8 +768,11 @@ function createWaterFeatures(textures, quality, disposables) {
       uniform vec3 uWaterColor;
       uniform vec3 uFoamColor;
       uniform vec3 uSkyColor;
+      uniform sampler2D uReflectionTex;
+      uniform float uReflectionStrength;
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      varying vec4 vReflectUv;
 
       void main() {
         vec2 d = (vUv - 0.5) * 2.0;
@@ -742,6 +788,16 @@ function createWaterFeatures(textures, quality, disposables) {
 
         vec3 col = mix(uWaterColor * 0.88, uSkyColor, 0.22);
         col = mix(col, uFoamColor, foam * 0.85);
+
+        // Planar mirror reflection of the static layers (1/2 on High, 1/4 on Medium).
+        if (uReflectionStrength > 0.001) {
+          vec2 ruv = vReflectUv.xy / max(vReflectUv.w, 1e-4);
+          if (ruv.x > 0.0 && ruv.x < 1.0 && ruv.y > 0.0 && ruv.y < 1.0) {
+            vec3 refl = texture2D(uReflectionTex, ruv).rgb;
+            col = mix(col, refl, clamp(uReflectionStrength * (1.0 - foam * 0.7), 0.0, 0.72));
+          }
+        }
+
         float alpha = (1.0 - smoothstep(0.74, 1.0, dist)) * mix(0.84, 0.96, foam);
 
         gl_FragColor = vec4(col, alpha);
@@ -981,7 +1037,11 @@ function createWaterFeatures(textures, quality, disposables) {
     lifeAttr.needsUpdate = true;
   }
 
-  return { group, update };
+  return {
+    group,
+    update,
+    surfaces: [{ mesh: poolMesh, uniforms: waterUniforms, kind: 'plungePool' }],
+  };
 }
 
 /**
@@ -1012,5 +1072,5 @@ export function createLandforms({ textures, quality }) {
     }
   }
 
-  return { group, update, dispose };
+  return { group, update, dispose, reflectionSurfaces: [...tidePools.surfaces, ...waterFeatures.surfaces] };
 }
