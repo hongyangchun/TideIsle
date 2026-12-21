@@ -402,7 +402,7 @@ export function getTidePoolInfo(x, z) {
 }
 
 /**
- * Procedural sculpted miniature-diorama island heightfield (y = 0 is sea level).
+ * Procedural sculpted island heightfield (y = 0 is sea level).
  * Features:
  * - Asymmetric volcanic twin-peak massif (Main Crag Peak ~26.8 + Eastern Twin Spur ~18.2)
  * - Stepped geological strata cliffs & western bluff with tide-pool rock shelf

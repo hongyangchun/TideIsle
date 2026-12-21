@@ -210,7 +210,7 @@
 
 低分辨率实时 `CubeCamera(128²)` 环境反射（**每 2 帧**更新，只渲染天空/地形/静态建筑与岩层层；海面自身、粒子、透明水体与生态层不入反射层），潮池/深潭平面镜像相机（High 1/2、Medium 1/4 分辨率，只渲静态层），以及沿反射方向 R 的 **5 步高度场 ray-march 岛影**（`REFLECTION_RAY_MARCH_STEPS = 5`，起点 8、步进 ×1.55）。Medium/Low 不跑 cube pass，改用预烘 PMREM 环境（6/3 档粗糙度）与解析大气混合；性能不足时按「cube 128→64 → 更新 2→4 帧 → cube 64→32 → 更新 4→6 帧 → 平面 1/2→1/4 → 关平面 → 关 cube」先于 DPR/Bloom 降级（`src/data/reflection.js` 可单测策略 + `src/scene/createReflections.js` 渲染通道）。
 
-实测（1440×900 High，`getPerfMetrics()` / `getRenderStats()`，同机位 cam1 @16:50 各 300 帧）：基线 avg 60 FPS / p95 17.7ms / 1% low 56.5 / draw calls 349 / 598,937 三角；本阶段 avg 60 FPS（0%）/ p95 18.6ms（+5.1%）/ 1% low 53.5（−5.3%）/ draw calls 349（**+0**）/ 三角不变。反射通道在主帧计数器之外（cube 每 2 帧 6 面约 252 draws / 834k 三角，平面 2×720×450），同会话内开/关反射的 p95 差仅 +0.5ms。
+实测（1440×900 High，`getPerfMetrics()` / `getRenderStats()`，同机位 cam1 @16:50 各 300 帧）：基线 avg 60 FPS / p95 17.7ms / 1% low 56.5 / draw calls 349 / 598,937 三角；本阶段 avg 60 FPS（0%）/ p95 18.6ms（+5.1%）/ 1% low 53.5（−5.3%）/ draw calls 349（**+0**）/ 三角不变。反射口径：上述 349 / 598,937 为主帧预算值（非 cube 帧）；cube 每 2 帧更新 6 面，全层可见时约 252 draws / 834k 三角，cam1 实测会向 `renderer.info` 原始计数叠加约 +100–108 draws / +245k 三角（随视锥/遮挡变化），平面镜 2×720×450，采样时须区分 cube 帧与非 cube 帧、勿与主帧数字混读。同会话内开/关反射的 p95 差仅 +0.5ms。
 
 | 海湾全景 cam1（海面远景）：前 → 后（海面映出真实天空与岛影） | 潮池近景（高潮 10:00）：前 → 后（平面镜像） | 深潭（瀑布潭，俯视）：前 → 后（平面镜像） |
 | :---: | :---: | :---: |
@@ -228,6 +228,7 @@
 
 - **内容**：晒鱼架 18 条 `InstancedMesh` 小鱼干（顶点轻摆，1 draw call）+ 修网台（半铺渔网/线轴/浮标罐/木凳）+ 鱼篓鱼箱盘绳与 7 块散铺石板；帆布人字帐篷 + 2 把躺椅 + 7 浮子浮标串（秋千按裁决不做）；7 块湿顶汀步石；1.1 m 宽短桩低绳栏栈道（两端 4 级/3 级登记石阶）；深潭东侧 3 级石阶 + 原木凳 + 扶手绳 + 矮石灯笼。布局单一数据源 `src/data/lifeDetails.js`，全部由 `test/sceneGeometry.test.mjs` 的 4 个 F4 用例断言（踏步高/踏面/落面、汀步坐底与顶高、栈道坡度与湾屋净空、帐篷与小艇净空）。
 - **性能**（1440×900 High、cam2 机位、`?quality=high`、暂停于 10:00、`--disable-gpu-vsync` 解除垂直同步、交错轮换各 2 轮 9 s 窗口，`getPerfMetrics()`）：
+  - 环境说明：本段为解除垂直同步的高帧率环境（基线均值 ≈98 FPS，即环境 rAF 上限高于 60 Hz，两版相同）；绝对 FPS 不可与 60 FPS 主表跨节横比，仅段内同环境交错 A/B 的降幅有效。
   - 基线 `2c47c4a`（F4 前）：avg **98.1 / 96.1 FPS**（均值 97.1）、p95 19.0–19.3 ms、1% low 49.5–50.8。
   - F4 后：avg **95.9 / 95.4 FPS**（均值 95.65，**−1.5% ≤10%**）、p95 19.5–19.7 ms、1% low 49.5–50.5。
   - 单趟绘制调用（`renderer.info.render.calls`，逐 render 采样）：p50 **250 → 256（+6 ≤6）**、p90 422 → 434、max 879 → 900；全帧合计（含 cube 六面反射 / 平面镜 / 阴影 passes）中位 8131 → 8338。逐桶对账：F4 新增 6 个静态批次（`spit-boardwalk` 木板、矮石灯笼石座、帆布、湿顶汀步 InstancedMesh、小鱼干 InstancedMesh、修网台渔网），并吸收了 1 个原有单件批次（净 +5）；上述批次会在反射/阴影 passes 中重复绘制，故全帧合计的增量大于主相机单趟口径。
@@ -304,6 +305,7 @@
 | ③ 悬崖灯塔 Cliff Lighthouse（可选） | **60 m**（塔身） | **5 px** | High 开 · Medium/Low 关 |
 | ①④⑤ 全景 / 拱门 / 俯瞰 | — | 0 | **不做移轴**（`dof: null`） |
 
+- **档位口径**：计划 §308 的 DoF 表为 high/medium 可选（medium 轻量）；实际实现为 **High 单档**（`DOF_ENABLED_TIERS = ['high']`，Medium/Low 的 `dofEnabled` 均为 false），medium 轻量档未实现。理由：DoF 只在近景机位启用、实测成本在 10% 预算内（见下），单档更简单且可用 `?dof=0` 做同构建 A/B；DoF 也不参与运行时 governor 降级（无动态关闭路径）。档位矩阵由 `test/quality.test.mjs` 与 `test/cameras.test.mjs` 断言。
 - **实现（0 新 pass / 0 新 draw call / 0 新光源）**：场景仍以 MSAA 渲染，`RenderPass` 之后用一次 `blitFramebuffer(DEPTH_BUFFER_BIT)` 把多重采样深度解析到独立 `DepthTexture`，随后在既有 `CINEMATIC_GRADE_SHADER` 内做 **10 tap 金角圆盘 + 中心加权**采样（`uMaxCocPx` 按实际绘制缓冲高度从 1080p 口径缩放，`uDofStrength` 约 0.3 s 平滑淡入淡出）。非特写机位在 uniform 分支早退，全景像素成本≈0；后处理 pass 仍为 Render/Bloom/Grade/Output **4 个**，`PointLight = 4` 不变。`?dof=0`（或运行时 `setDofOverride(false)`）可做同构建 A/B。
 - **A/B 实测（1440×900 High，headless Chrome + Metal，`--disable-gpu-vsync`，同一页面同一机位同一时刻，DoF 开/关 ABBA 交错 5 对 × 6 s 窗口、反射通道固定关闭以隔离 DoF，DPR 0.78 全程稳定）**：
   - cam2：DoF 开中位 **75.0 FPS** / 关中位 **78.1 FPS** → 成对中位降幅 **4.34%（≤10%）**；draw calls **273 = 273（增量 0）**、triangles 376,731 逐项相同。
@@ -318,6 +320,7 @@
 | 390×844 (DPR1, touch) | Low · 390×844 | **60** | 16.7 ms / 59.5 FPS | **363** / **442,416** | 4 | **96 px**（44 + 52） |
 
   - 逐机位 draw calls / triangles（1440×900 High）：cam1 275 / 377,091 · cam2 273 / 376,731 · cam3 270 / 376,931 · cam4 258 / 375,283 · cam5 277 / 604,689 · cam6 232 / 364,317（随视锥/遮挡与 cube 反射更新相位变化）。
+  - 资源计数（1440×900 High，cam1，`getRenderStats()`）：geometries **141** / textures **70** / pointLights 4（完整版最终值，独立复审在 31c0d20 实跑复核；M2-5/M2-6 段落的 127/64 为阶段记录，不代表最终值）。
   - 6 机位键盘/按钮切换与 HUD 标签、激活键一一匹配；声景按钮 `uninitialized → running → suspended`（三层均激活，主增益 0.517）；5 个故事热点（灯塔灯、望远镜、门廊灯、船头灯、营火）注册成功，灯塔点灯 on/off/toggle 正常；望远镜 overrode → `active/locked`、退出 → `idle`；昼夜/潮汐读数 11:30 白昼退潮 +0.23m / 17:40 黄昏涨潮 −0.24m / 22:30 深夜高潮 +0.32m，HUD 主题 day/dusk/night 同步。
   - 390×844：常驻 HUD 44 + 52 = **96 px**、无横向溢出（`scrollWidth - innerWidth = 0`）、6 个机位键均 **44 px**、`⋯` 面板内声景开关可用、淡出态正常。
 

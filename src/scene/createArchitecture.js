@@ -6099,7 +6099,7 @@ export function createArchitecture(textures, disposables, quality = null, option
   // ---- 9A. Lighthouse doorway: half-open door, warm alcove, spiral treads ----
   // The original solid door-housing block becomes a real opening (jambs +
   // header). The plinth behind it is structural solid masonry, so the spiral
-  // stair is staged as a shallow diorama inside the 1 m doorway recess: warm
+  // stair is staged as a shallow relief inside the 1 m doorway recess: warm
   // backlit alcove, seven wedge treads curling upward and an iron handrail.
   doorHousing.parent?.remove(doorHousing);
   for (const jx of [-0.64, 0.64]) {
